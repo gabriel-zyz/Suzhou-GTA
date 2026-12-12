@@ -959,6 +959,23 @@ html[lang='en'] .pause-brand .plate {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
   pointer-events: none;
 }
+#bigmap .bigmap-itinerary {
+  top: 18px;
+  left: 18px;
+  max-width: calc(100% - 184px);
+  padding: 10px 14px;
+  box-sizing: border-box;
+  font-size: clamp(14px, 1.45vw, 18px);
+  font-weight: 650;
+  letter-spacing: 0.025em;
+  line-height: 1.5;
+  white-space: pre-line;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  color: #e7fff9;
+  background: rgba(12, 20, 24, 0.93);
+  border-radius: 6px;
+}
 #bigmap .bigmap-key {
   position: absolute;
   right: 18px;
@@ -1001,3 +1018,22 @@ html[lang='en'] .pause-brand .plate {
     text-align: center;
   }
 }
+
+.underground #hud { display: none; }
+#metro {
+  position: fixed;
+  bottom: 5%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #0b1625df;
+  border-left: 6px solid;
+  color: #eff8fa;
+  white-space: pre;
+  font-size: clamp(12px, 1.35vw, 19px);
+  padding: .7em 1.5em;
+  line-height: 1.65;
+  z-index: 12;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+#metro::first-line { font-size: 1.15em; font-weight: bold; }

@@ -134,6 +134,8 @@ export interface BuildingData extends PolygonData {
   sr?: 1;
   /** A block bridging a lane (过街楼, ISSUES B103): its walls start this many metres up, the lane passing under it between columns. */
   lf?: number;
+  /** Lower floor subdivided to accommodate a metro entrance. */
+  arcade?: boolean;
   /** A Civic landmark's look (ISSUES B60): see CivicLook. */
   lm?: CivicLook;
   /** A stand (CivicLook.Stand): the edge of its ring that faces the field, where the seats step down; a toilet's: the edge with its door. */

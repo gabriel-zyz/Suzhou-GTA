@@ -8,7 +8,7 @@ const OPEN_PPM = 0.9;
 /** A click this close (px) to an icon picks its place; this close to the waypoint takes it off. */
 const PICK = 13;
 /** The kinds in the key, in order. */
-const KEY: IconKind[] = ['hospital', 'police', 'fire', 'ferry', 'bus', 'sight'];
+const KEY: IconKind[] = ['hospital', 'police', 'fire', 'ferry', 'bus', 'metro', 'sight'];
 
 /**
  * The full-screen map (M, ISSUES P47): north up, dragged to pan, wheel to zoom round the pointer;
@@ -27,6 +27,7 @@ export class BigMap {
   private ppm = OPEN_PPM;
   private player = { x: 0, y: 0, heading: 0 };
   private targetName = '';
+  private metroTarget = false;
   /** The key's words and the hint, put in the chosen language each time it opens (lang.ts). */
   private readonly labels: [HTMLElement, IconKind][] = [];
   private readonly hint = document.createElement('div');
@@ -121,6 +122,7 @@ export class BigMap {
 
   /** Icons shown at this zoom: bus stops only close in. */
   private shown(ic: MapIcon): boolean {
+    if(ic.kind==='metro'&&this.minimap.metro&&this.ppm<1.55)return false;
     return ic.kind !== 'bus' || this.ppm > 1.1;
   }
 
@@ -131,6 +133,11 @@ export class BigMap {
       if (Math.hypot(px - sx, py - sy - 10) < PICK + 4) { this.clear(); return; }
     }
     let best: MapIcon | null = null, bestD = PICK;
+    if(this.minimap.metro&&this.ppm<1.55)for(const stop of this.minimap.metro.stops.values()){
+      const [px,py]=this.toScreen(stop.x,stop.y);
+      const d=Math.hypot(px-sx,py-sy);
+      if(d<bestD){bestD=d;best=stop.icon;}
+    }
     for (const ic of this.minimap.icons) {
       if (!this.shown(ic)) continue;
       const [px, py] = this.toScreen(ic.x, ic.y);
@@ -139,11 +146,13 @@ export class BigMap {
     }
     const [mx, my] = best ? [best.x, best.y] : this.toMap(sx, sy);
     this.targetName = best ? iconName(best) : '';
+    this.metroTarget = best?.kind === 'metro';
     this.pick({ x: mx, y: my }, this.targetName);
   }
 
   private clear(): void {
     this.targetName = '';
+    this.metroTarget = false;
     this.pick(null, '');
   }
 
@@ -169,18 +178,33 @@ export class BigMap {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(m.map, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if(m.metro){
+      ctx.save();
+      ctx.globalAlpha=this.ppm<1.55?.91:.47;
+      ctx.lineCap=ctx.lineJoin='round';
+      for(const line of m.metro.links){
+        ctx.beginPath();
+        for(const name of line.stops){
+          const stop=m.metro.stops.get(name);
+          if(stop)ctx.lineTo(...this.toScreen(stop.x,stop.y));
+        }
+        ctx.lineWidth=5;ctx.strokeStyle='#172028';ctx.stroke();
+        ctx.lineWidth=3.1;ctx.strokeStyle=line.color;ctx.stroke();
+      }
+      ctx.restore();
+    }
     strokeRoute(ctx, m.route, (x) => this.toScreen(x, 0)[0], (y) => this.toScreen(0, y)[1], 4);
     // Icons, and the names of the places that matter (the sights' only close in).
     ctx.font = "600 12px 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif";
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const order: IconKind[] = ['bus', 'sight', 'ferry', 'fire', 'police', 'hospital'];
+    const order: IconKind[] = ['bus', 'sight', 'ferry', 'fire', 'police', 'hospital', 'metro'];
     for (const kind of order) for (const ic of m.icons) {
       if (ic.kind !== kind || !this.shown(ic)) continue;
       const [sx, sy] = this.toScreen(ic.x, ic.y);
       if (sx < -20 || sy < -20 || sx > W + 20 || sy > H + 20) continue;
       drawIcon(ctx, ic.kind, sx, sy, ic.kind === 'bus' ? 6 : ic.kind === 'sight' ? 6 : 8);
-      const named = ic.kind === 'sight' ? this.ppm > 1.4 : ic.kind !== 'bus' || this.ppm > 2.2;
+      const named = ic.kind === 'metro' ? this.ppm > 2 : ic.kind === 'sight' ? this.ppm > 1.4 : ic.kind !== 'bus' || this.ppm > 2.2;
       const name = named ? iconName(ic) : '';
       if (name) {
         ctx.lineWidth = 3;
@@ -188,6 +212,15 @@ export class BigMap {
         ctx.strokeText(name, sx + 11, sy);
         ctx.fillStyle = '#f3efe6';
         ctx.fillText(name, sx + 11, sy);
+      }
+    }
+    if(m.metro&&this.ppm<1.55)for(const [name,stop] of m.metro.stops){
+      const [x,y]=this.toScreen(stop.x,stop.y);
+      drawIcon(ctx,'metro',x,y,8);
+      if(this.ppm>.32){
+        ctx.lineWidth=3;ctx.strokeStyle='#102126';
+        ctx.strokeText(iconName({...stop.icon,name}),x+11,y);
+        ctx.fillStyle='#dcfff8';ctx.fillText(iconName({...stop.icon,name}),x+11,y);
       }
     }
     // The player, and the waypoint.
@@ -202,5 +235,12 @@ export class BigMap {
       drawPin(ctx, tx, ty, 7);
     }
     this.title.textContent = m.target ? L(`目的地：${this.targetName || '地图上标的点'}${m.route.length ? '' : '（找不到路）'}`, `Waypoint: ${this.targetName || 'marked on the map'}${m.route.length ? '' : ' (no route)'}`) : L('苏州古城', 'Suzhou Old Town');
+    // A station pin already appears at the end of the itinerary. Keep the
+    // destination on its own line only when it is a separate place.
+    const itinerary = m.target && m.routeHint;
+    this.title.classList.toggle('bigmap-itinerary', !!itinerary);
+    if (itinerary) {
+      this.title.textContent = this.metroTarget ? itinerary : this.title.textContent + '\n' + itinerary;
+    }
   }
 }

@@ -78,6 +78,8 @@ export class ThirdPersonCamera {
   targetHeight = 1.6;
   /** Ceiling height over a map point when it is indoors (a shop), else null: the camera stays under it. */
   roof: ((x: number, y: number) => number | null) | null = null;
+  /** Match the lens while a walker passes between the street and a stairwell. */
+  foyer: ((x:number,north:number,h:number,yaw:number)=>{amount:number;range:number;pitch?:number}|undefined)|null=null;
   /** Ground height at a map point near height `ref`: the camera never dips into it. */
   ground: ((x: number, y: number, ref: number) => number) | null = null;
   /** Bridges, gateways and viaducts overhead: the camera keeps under and out of them. */
@@ -381,17 +383,23 @@ export class ThirdPersonCamera {
     }
 
     // The pivot trails the target: sideways briskly (quicker the faster a vehicle goes), up and down more gently.
-    const tx = feet.x, ty = feet.y + this.targetHeight + this.bob * 0.55, tz = feet.z;
+    const foyer=driving?undefined:this.foyer?.(feet.x,-feet.z,feet.y,yaw),amount=foyer?.amount??0;
+    if(foyer){
+      distance=THREE.MathUtils.lerp(distance,foyer.range+.4,amount);
+      fov=THREE.MathUtils.lerp(fov,64+Math.max(0,2.3-foyer.range)*13,amount);
+      pitch=THREE.MathUtils.lerp(pitch,foyer.pitch??.19,amount);
+    }
+    const tx = feet.x, ty = feet.y + THREE.MathUtils.lerp(this.targetHeight+this.bob*.55,1.57,amount), tz = feet.z;
     if (this.snap) {
       this.pivot.set(tx, ty, tz);
       this.current = distance;
       this.shownFov = fov;
     } else {
-      const across = ease(driving ? 22 + Math.min(flat, 70) * 0.9 : 15, dt), up = ease(driving ? 12 : 8, dt);
+      const across = ease(driving ? 22 + Math.min(flat, 70) * 0.9 : 15+26*amount, dt), up = ease(driving ? 12 : 8+17*amount, dt);
       this.pivot.x += (tx - this.pivot.x) * across;
       this.pivot.z += (tz - this.pivot.z) * across;
       this.pivot.y += (ty - this.pivot.y) * up;
-      this.shownFov += (fov - this.shownFov) * ease(3, dt);
+      this.shownFov += (fov - this.shownFov) * ease(3+12*amount, dt);
     }
 
     if (this.inHood && this.hood) {
@@ -402,7 +410,7 @@ export class ThirdPersonCamera {
 
     // Over the shoulder on foot, closer in when a wall is beside it.
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    let side = driving ? 0 : this.shoulderWidth;
+    let side = driving ? 0 : this.shoulderWidth*(1-amount);
     if (side > 0 && this.collide) {
       const hit = this.walls.raycast(this.pivot.x, -this.pivot.z, this.pivot.y, this.pivot.x + rx * (side + 0.3), -(this.pivot.z + rz * (side + 0.3)), this.pivot.y);
       side = Math.max(0, Math.min(side, hit * (side + 0.3) - 0.3));

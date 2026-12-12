@@ -774,11 +774,17 @@ const avgOf = (shape: AvatarShape) => (['top', 'bottom', 'shoes', 'hair'] as con
  * shoes, hair, linear, the strength in alpha) about the avatar's own average colour, keeping the
  * photograph's folds, light and shade; the mask (bake-avatars.mjs) says what's where.
  */
-function avatarMaterial(look: AvatarLook, skin: THREE.Texture): THREE.MeshLambertMaterial {
-  const material = new THREE.MeshLambertMaterial({ map: look.map, alphaTest: 0.5, side: THREE.DoubleSide });
+const roomVariants = new WeakMap<THREE.Material, () => THREE.MeshStandardMaterial>();
+
+function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor: true): THREE.MeshStandardMaterial;
+function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor?: false): THREE.MeshLambertMaterial;
+function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor = false) {
+  const opts = { map: look.map, alphaTest: 0.5, side: THREE.DoubleSide };
+  const material = indoor ? new THREE.MeshStandardMaterial({ ...opts, roughness: 0.72 }) : new THREE.MeshLambertMaterial(opts);
+  if (!indoor) roomVariants.set(material, () => avatarMaterial(look, skin, true));
   material.onBeforeCompile = (shader) => {
     avatarSkinShader(shader, skin, true, look.batched);
-    withLampLight(shader, LAMP_PEOPLE);
+    if (!indoor) withLampLight(shader, LAMP_PEOPLE);
     Object.assign(shader.uniforms, { uMask: { value: look.mask }, uAvg: { value: look.average }, uCols: { value: look.cols }, uNight: NIGHT, uPrint: { value: look.print ?? null } });
     if (look.batched) {
       shader.vertexShader = shader.vertexShader
@@ -819,12 +825,44 @@ if (fract(vMapUv.x * uCols) < 0.3333) {
   diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.g, vTintBottom, uAvg[avg0 + 1], 2.5);
   diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.b, vTintShoes, uAvg[avg0 + 2], 2.5);
 } else diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintHair, uAvg[avg0 + 3], 5.0);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      // Preserve highlights from the overhead strips on hair and shoes, while keeping cotton matte.
+      float bodyUV = fract(vMapUv.x * uCols);
+      float cloth = bodyUV < .3333 ? max(worn.r, worn.g) : 0.;
+      float hair = bodyUV > .3333 ? worn.r : 0.;
+      roughnessFactor = clamp(.56 + .27 * cloth - .15 * hair - .10 * worn.b + (.31 - lum)*.085, .34, .91);`);
+    if (indoor) {
+      // Broad indirect ceiling light reaches vertical surfaces and the recesses of faces.
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+          vec3 wn = (vec4(normal, 0.) * viewMatrix).xyz;
+          float rim = pow(1. - max(0., dot(normal,normalize(vViewPosition))), 3.);
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * (vec3(.21,.205,.19) + .12*wn.y);
+          reflectedLight.indirectSpecular *= .68;
+          reflectedLight.indirectSpecular += vec3(.034,.036,.038) * rim * (.48 + .52*wn.y) * (.35 + .65*cloth);`);
+    } else shader.fragmentShader = shader.fragmentShader
       // After dark the shopfronts, lamps and lit rooms light people a little all round, so they aren't black
       // shapes against a lit shop (ISSUES B55; the scene's lights are only the moon and the sky).
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.28 * uNight;');
   };
-  material.customProgramCacheKey = () => (look.batched ? 'figure-avatar-batch' : look.print ? 'figure-avatar-print' : 'figure-avatar');
+  material.customProgramCacheKey = () => (indoor ? 'room-' : '') + (look.batched ? 'figure-avatar-batch' : look.print ? 'figure-avatar-print' : 'figure-avatar');
   return material;
+}
+
+// The city and underground passes share skinning and geometry, but have different lighting.
+export function figureRoomMaterials(group: THREE.Group) {
+  const swaps: { mesh: THREE.Mesh; street: THREE.Material; room: THREE.Material; receive: boolean }[] = [];
+  group.traverse((mesh) => {
+    if (!(mesh instanceof THREE.Mesh) || Array.isArray(mesh.material)) return;
+    const make = roomVariants.get(mesh.material);
+    if (make) swaps.push({ mesh, street: mesh.material, room: make(), receive: mesh.receiveShadow });
+  });
+  return (inside: boolean) => {
+    for (const { mesh, street, room, receive } of swaps) {
+      mesh.material = inside ? room : street;
+      mesh.receiveShadow = inside || receive;
+    }
+  };
 }
 
 /**
@@ -1752,7 +1790,7 @@ export class FigureBatch {
    * Adds a figure standing on `feet` (a transform at ground level, facing +z). `ground`: the height
    * of the ground under it when the feet may be off it (the player jumping), for the soft shadow.
    */
-  add(feet: THREE.Matrix4, look: Look, pose: Pose, ground?: number, dim = 1): void {
+  add(feet: THREE.Matrix4, look: Look, pose: Pose, ground?: number, dim = 1, contact?: (ankle: THREE.Matrix4) => void): void {
     if (this.count >= this.capacity) return;
     this.count++;
     const close = this.at.setFromMatrixPosition(feet).distanceTo(this.eye) < NEAR_DISTANCE;
@@ -2031,6 +2069,7 @@ export class FigureBatch {
         knee.copy(leg).multiply(t.makeTranslation(0, -THIGH, 0)).multiply(r.makeRotationX(kneeAngle));
         ankle.copy(knee).multiply(t.makeTranslation(0, -SHIN, 0)).multiply(r.makeRotationX(-(legAngle + kneeAngle) * flat + ((left ? q.footL : q.footR) ?? 0)));
       }
+      contact?.(ankle);
       if (this.probe) this.probe.ankles[left ? 0 : 1].setFromMatrixPosition(ankle);
       // The thigh bends into the hips, thigh and shin into each other, the hem with the foot; a skirt swings with each leg.
       const k = left ? 0 : 1;

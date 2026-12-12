@@ -7,6 +7,7 @@ import { STATION_Y } from './surfaceLevels';
 import { TreeKind, type WorldData } from './types';
 import { REAL_GREENS, REAL_HEDGE, hedgeRun } from './realGreens';
 import { GATE_PAVING, GATE_PLATFORM, SQUARE, corridorPieces, groveBoxes, pavilionBoxes, plazaRing, regionRing, type Box, type StationLayout } from './stationLayout';
+import { mountRailway } from './railway';
 import { buildStatues } from './statues';
 
 // 苏州站 and its south square (ISSUES B74), as photos, OSM and the satellite show them (2013-2026):
@@ -140,60 +141,6 @@ function pavingTexture(anisotropy: number): THREE.CanvasTexture {
     g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
   }
   grain(g, 512, 512, 14, 12);
-  return texture(c, anisotropy);
-}
-
-/** The glass front: 6 m × 15 m of dark panes between mullions, the sky's light on the upper panes, doors at the foot. */
-function glassTexture(anisotropy: number): THREE.CanvasTexture {
-  const [c, g] = canvas(256, 640);
-  const grd = g.createLinearGradient(0, 0, 0, 640);
-  grd.addColorStop(0, '#7c8b98');
-  grd.addColorStop(0.45, '#46525d');
-  grd.addColorStop(1, '#2a3036');
-  g.fillStyle = grd;
-  g.fillRect(0, 0, 256, 640);
-  // Inside: lights and the concourse showing through low down.
-  g.fillStyle = 'rgba(200,190,160,0.18)';
-  g.fillRect(0, 470, 256, 120);
-  g.fillStyle = '#1d2024';
-  for (let x = 0; x <= 256; x += 64) g.fillRect(x - 3, 0, 6, 640);
-  for (let y = 0; y <= 640; y += 128) g.fillRect(0, y - 3, 256, 6);
-  g.fillRect(0, 512 - 3, 256, 5);
-  grain(g, 256, 640, 10, 13);
-  return texture(c, anisotropy);
-}
-
-/** The eave's edge: pale grey diamond lattice (8 m × 4.5 m). */
-function latticeTexture(anisotropy: number): THREE.CanvasTexture {
-  const [c, g] = canvas(512, 288);
-  g.fillStyle = '#8f9396';
-  g.fillRect(0, 0, 512, 288);
-  g.strokeStyle = '#dcdedc';
-  g.lineWidth = 7;
-  const D = 64;
-  for (let x = -288; x < 512 + 288; x += D) {
-    g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 288, 288); g.stroke();
-    g.beginPath(); g.moveTo(x, 288); g.lineTo(x + 288, 0); g.stroke();
-  }
-  g.fillStyle = '#e4e5e2';
-  g.fillRect(0, 0, 512, 16);
-  g.fillRect(0, 272, 512, 16);
-  grain(g, 512, 288, 12, 14);
-  return texture(c, anisotropy);
-}
-
-/** Under the eave: warm timber in a diagonal grid of beams (16 m square). */
-function soffitTexture(anisotropy: number): THREE.CanvasTexture {
-  const [c, g] = canvas(512, 512);
-  g.fillStyle = '#7a5236';
-  g.fillRect(0, 0, 512, 512);
-  g.strokeStyle = '#4a2f1e';
-  g.lineWidth = 10;
-  for (let x = -512; x < 1024; x += 128) {
-    g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 512, 512); g.stroke();
-    g.beginPath(); g.moveTo(x, 512); g.lineTo(x + 512, 0); g.stroke();
-  }
-  grain(g, 512, 512, 18, 15);
   return texture(c, anisotropy);
 }
 
@@ -413,7 +360,7 @@ export function buildStationSquare(layout: StationLayout, terrain: Terrain, worl
   const wall = (u0: number, v0: number, u1: number, v1: number, top: number) => colliders.push(...f.at(u0, v0), ...f.at(u1, v1), top);
   const rectWalls = (b: Box, top: number) => { wall(b[0], b[2], b[1], b[2], top); wall(b[1], b[2], b[1], b[3], top); wall(b[1], b[3], b[0], b[3], top); wall(b[0], b[3], b[0], b[2], top); };
 
-  const plain = new Geo(), paving = new Geo(), glass = new Geo(), lattice = new Geo(), soffit = new Geo(), metal = new Geo(), plaster = new Geo(), canopy = new Geo(), signs = new Geo(), lamps = new Geo(), lampGlass = new Geo();
+  const plain = new Geo(), paving = new Geo(), metal = new Geo(), plaster = new Geo(), canopy = new Geo(), signs = new Geo(), lamps = new Geo(), lampGlass = new Geo();
   /** A box in the frame, sides and top. */
   const box = (geo: Geo, b: Box, h0: number, h1: number, color: THREE.Color, top = true) => {
     const [u0, u1, v0, v1] = b;
@@ -435,53 +382,12 @@ export function buildStationSquare(layout: StationLayout, terrain: Terrain, worl
 
   // ---------- the station ----------
   const H = SQUARE.hall, hb = base;
-  // The glass front, in 6 m bays.
-  glass.quad(S(-H.half, H.front, hb), S(H.half, H.front, hb), S(H.half, H.front, hb + H.glass), S(-H.half, H.front, hb + H.glass), COLOR.tile,
-    [[0, 0], [(2 * H.half) / 6, 0], [(2 * H.half) / 6, 1], [0, 1]]);
-  // Above it, up to the soffit: a dark band, the red-brown raking struts in front of it.
-  plain.quad(S(-H.half, H.front, hb + H.glass), S(H.half, H.front, hb + H.glass), S(H.half, H.front, hb + H.soffit), S(-H.half, H.front, hb + H.soffit), C('#2c2a28'));
-  for (let u = -H.half + 6; u <= H.half - 6; u += 12) {
-    for (const sd of [-1, 1]) {
-      const a = S(u, H.front - 1.2, hb + H.glass), b = S(u + sd * 5.5, H.front - 6, hb + H.soffit);
-      const a2 = S(u + sd * 0.5, H.front - 1.2, hb + H.glass), b2 = S(u + sd * 6, H.front - 6, hb + H.soffit);
-      plain.quad(a, a2, b2, b, COLOR.strut);
-    }
-    box(plain, [u - 0.35, u + 0.35, H.front - 1.55, H.front - 0.85], hb, hb + H.glass, COLOR.strut);
-  }
-  // The soffit, the lattice edge round the eave, the slab's top.
-  const ev = H.eave, ew = H.half + 2;
-  soffit.quad(S(-ew, ev, hb + H.soffit), S(ew, ev, hb + H.soffit), S(ew, H.back, hb + H.soffit), S(-ew, H.back, hb + H.soffit), COLOR.tile,
-    [[-ew / 16, ev / 16], [ew / 16, ev / 16], [ew / 16, H.back / 16], [-ew / 16, H.back / 16]]);
-  const latH = H.fascia - H.soffit;
-  lattice.quad(S(-ew, ev, hb + H.soffit), S(ew, ev, hb + H.soffit), S(ew, ev, hb + H.fascia), S(-ew, ev, hb + H.fascia), COLOR.tile, [[0, 0], [(2 * ew) / 8, 0], [(2 * ew) / 8, 1], [0, 1]]);
-  for (const sd of [-1, 1]) {
-    lattice.quad(S(sd * ew, ev, hb + H.soffit), S(sd * ew, H.back, hb + H.soffit), S(sd * ew, H.back, hb + H.fascia), S(sd * ew, ev, hb + H.fascia), COLOR.tile, [[0, 0], [(H.back - ev) / 8, 0], [(H.back - ev) / 8, 1], [0, 1]]);
-  }
-  void latH;
-  box(plain, [-ew, ew, ev, H.back], hb + H.fascia, hb + H.top, COLOR.slab);
-  // A pale strip of skylights down the roof's middle (aerial photos).
-  box(plain, [-6, 6, ev + 4, H.back - 2], hb + H.top, hb + H.top + 0.6, C('#d9d6c8'));
-  // The roof's long hips in rows, as the satellite shows them.
-  for (let v = ev + 6; v + 14 <= H.back; v += 16) {
-    const v0 = v, v1 = v + 14, vm = (v0 + v1) / 2, r = hb + H.top, ridge = r + 3;
-    // Either side of the skylights.
-    for (const [a0, a1] of [[-ew + 3, -8], [8, ew - 3]]) {
-      plain.quad(S(a0, v0, r), S(a1, v0, r), S(a1 - 7, vm, ridge), S(a0 + 7, vm, ridge), COLOR.roof);
-      plain.quad(S(a1, v1, r), S(a0, v1, r), S(a0 + 7, vm, ridge), S(a1 - 7, vm, ridge), COLOR.roof);
-      plain.tri(S(a0, v1, r), S(a0, v0, r), S(a0 + 7, vm, ridge), COLOR.roof);
-      plain.tri(S(a1, v0, r), S(a1, v1, r), S(a1 - 7, vm, ridge), COLOR.roof);
-    }
-  }
-  // 苏州站 in gold on the eave's edge.
+  mountRailway(layout, group, colliders);
   const sr = stationSigns(anisotropy);
   const sign = (kind: SignKind, pts: [V, V, V, V]) => {
     const [u0, v0, du, dv] = sr.rect[kind];
     signs.quad(pts[0], pts[1], pts[2], pts[3], COLOR.tile, [[u0, v0], [u0 + du, v0], [u0 + du, v0 + dv], [u0, v0 + dv]]);
   };
-  {
-    const { w, h } = SIGNS.station, y0 = hb + H.soffit + (H.fascia - H.soffit - h) / 2;
-    sign('station', [S(-w / 2, ev - 0.15, y0), S(w / 2, ev - 0.15, y0), S(w / 2, ev - 0.15, y0 + h), S(-w / 2, ev - 0.15, y0 + h)]);
-  }
   // The station's ends past the walkways, the platforms' roofs behind.
   for (const sd of [-1, 1]) {
     const A = SQUARE.annex, Cn = SQUARE.canopy;
@@ -499,7 +405,7 @@ export function buildStationSquare(layout: StationLayout, terrain: Terrain, worl
     // The hall's side wall.
     plain.quad(S(sd * H.half, H.front, 0), S(sd * H.half, H.back, 0), S(sd * H.half, H.back, hb + H.soffit), S(sd * H.half, H.front, hb + H.soffit), C('#b9b6ae'));
   }
-  wall(-H.half, H.front, H.half, H.front, hb + 18);
+
 
   // ---------- the square ----------
   const sq = plazaRing();
@@ -728,7 +634,7 @@ export function buildStationSquare(layout: StationLayout, terrain: Terrain, worl
 
   // ---------- materials ----------
   const lambert = (map?: THREE.Texture) => new THREE.MeshLambertMaterial({ vertexColors: true, map: map ?? null, side: THREE.DoubleSide });
-  /** After dark the station's glass front and its gold name glow warm (photos at night, 苏报 2021). */
+  /** After dark the landing signs glow warm (photos at night, 苏报 2021). */
   const lit = (map: THREE.Texture, strength: number) => {
     const m = new THREE.MeshLambertMaterial({ vertexColors: true, map, side: THREE.DoubleSide, emissive: new THREE.Color('#ffe0b0'), emissiveMap: map, emissiveIntensity: 0 });
     onNight((n) => { m.emissiveIntensity = n * strength; });
@@ -740,9 +646,6 @@ export function buildStationSquare(layout: StationLayout, terrain: Terrain, worl
   const meshes = [
     plain.mesh(lambert(), 'station-plain'),
     paving.mesh(lambert(pavingTexture(anisotropy)), 'station-paving'),
-    glass.mesh(lit(glassTexture(anisotropy), 1.4), 'station-glass'),
-    lattice.mesh(lambert(latticeTexture(anisotropy)), 'station-lattice'),
-    soffit.mesh(lambert(soffitTexture(anisotropy)), 'station-soffit'),
     metal.mesh(lambert(metalTexture(anisotropy)), 'station-roofs'),
     plaster.mesh(lambert(wallTexture(anisotropy)), 'station-walls'),
     canopy.mesh(lambert(canopyTexture(anisotropy)), 'station-canopies'),
@@ -791,7 +694,9 @@ export function gateFrame(world: WorldData): { at(u: number, w: number): [number
 function walkPaths(layout: StationLayout): { p: number[]; w: number }[] {
   const f = layout.frame;
   const N: Record<string, [number, number]> = {
-    A0: [0, 58], A1: [0, 40], A2: [0, 14], HW: [-72, 58], HE: [72, 58],
+    // Pass between the Y columns under the eaves and the projecting door jambs.
+    A0: [0, 54.5], A1: [0, 40], A2: [0, 14], HW: [-68, 59.5], HE: [68, 59.5],
+    SW: [-31,40],SE: [31,40],
     NW2: [-107, 40], NW1: [-72, 40], NW0: [-40, 40], NE0: [40, 40], NE1: [72, 40], NE2: [107, 40],
     MW1: [-69, 8], MW0: [-30, 8], MCW: [-8, 8], MCE: [8, 8], ME0: [30, 8], ME1: [69, 8],
     FW1: [-69, -10], FW0: [-20, -10], FCW: [-8, -10], FCE: [8, -10], FE0: [20, -10], FE1: [69, -10],
@@ -806,9 +711,18 @@ function walkPaths(layout: StationLayout): { p: number[]; w: number }[] {
     const pa = f.at(A[0], A[1]), pb = f.at(B[0], B[1]);
     out.push({ p: [pa, pb].flat().map((v) => Math.round(v * 10) / 10), w });
   };
+  // Side aisles and the clear central lane only. Keep pedestrians out of
+  // the station furniture, gate pedestals and stair railings.
+  const interior: [number,number][] = [N.A0,[0,65],[0,76],[0,87],[0,106],[0,125],[0,150],[0,173],[0,194],[0,212],[0,223.5],[0,234]];
+  for(let i=1;i<interior.length;i++)edge(interior[i-1],interior[i],2.05);
+  for(const side of [-1,1]){
+    for(const v of [76,223.5])edge([0,v],[side*21,v],2.4);
+    for(const v of [125,150,173])edge([0,v],[side*10,v],2);
+    edge([side*10,125],[side*10,150],2);edge([side*10,150],[side*10,173],2);
+  }
   const E: [string, string, number][] = [
-    ['A0', 'A1', 12], ['A1', 'A2', 12], ['A2', 'MCW', 6], ['A2', 'MCE', 6], ['HW', 'A0', 6], ['A0', 'HE', 6], ['HW', 'NW1', 5], ['HE', 'NE1', 5],
-    ['NW2', 'NW1', 5], ['NW1', 'NW0', 6], ['NW0', 'A1', 6], ['A1', 'NE0', 6], ['NE0', 'NE1', 6], ['NE1', 'NE2', 5],
+    ['A0', 'A1', 12], ['A1', 'A2', 12], ['A2', 'MCW', 6], ['A2', 'MCE', 6], ['HW', 'SW', 6], ['SE', 'HE', 6], ['HW', 'NW1', 5], ['HE', 'NE1', 5],
+    ['NW2', 'NW1', 5], ['NW1', 'NW0', 6], ['NW0','SW',6],['SW', 'A1', 6], ['A1', 'SE', 6], ['SE','NE0',6],['NE0', 'NE1', 6], ['NE1', 'NE2', 5],
     ['NW1', 'MW1', 5], ['NW0', 'MW0', 6], ['NE0', 'ME0', 6], ['NE1', 'ME1', 5],
     ['MW1', 'MW0', 6], ['MW0', 'MCW', 6], ['MCE', 'ME0', 6], ['ME0', 'ME1', 6],
     ['MW1', 'FW1', 5], ['MW0', 'FW0', 6], ['MCW', 'FCW', 6], ['MCE', 'FCE', 6], ['ME0', 'FE0', 6], ['ME1', 'FE1', 5],

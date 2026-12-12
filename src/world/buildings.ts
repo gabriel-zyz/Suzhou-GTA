@@ -2420,6 +2420,11 @@ function addBridgeBlock(builder: MeshBuilder, detail: MeshBuilder, b: BuildingDa
   }
   // A beam's edge along the underside, and the columns.
   addRing(builder, b.p, lf - 0.5, lf, COLOR.bridgeBeam, () => Facade.None, seed);
+  if (b.arcade) {
+    // Retain the pitched roof of the shop row above a recessed metro door.
+    if (b.g) addPitchedRoof(builder, b.g, b.h, pick(TINT.plaster, seed), kind, pick(TINT.roof, seed), seed, {pitch:.5}, detail);
+    return;
+  }
   const column = (x: number, y: number, ux: number, uy: number) => {
     const nx = -uy, ny = ux, r = 0.3;
     const P = (a: number, d: number, z: number) => v3(x + ux * a + nx * d, y + uy * a + ny * d, z);

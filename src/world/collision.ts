@@ -426,6 +426,7 @@ export class WallCollider {
 export class RoadIndex {
   private readonly named = new SegmentGrid(40);
   private readonly walkable = new SegmentGrid(40);
+  private maxRoadRadius = 0;
 
   /** `elevated`: roads on viaducts, left out of teleport snapping so the player lands on the street. */
   constructor(world: WorldData, elevated: ReadonlySet<number> = new Set()) {
@@ -433,9 +434,23 @@ export class RoadIndex {
       for (let i = 0; i + 3 < r.p.length; i += 2) {
         const [ax, ay, bx, by] = [r.p[i], r.p[i + 1], r.p[i + 2], r.p[i + 3]];
         if (r.n >= 0) this.named.add(ax, ay, bx, by, r.n);
-        if (r.k <= RoadClass.Pedestrian && !elevated.has(ri)) this.walkable.add(ax, ay, bx, by, r.n);
+        if (r.k <= RoadClass.Pedestrian && !elevated.has(ri)) {
+          const radius = r.k === RoadClass.Pedestrian ? 0 : r.w / 2;
+          this.maxRoadRadius = Math.max(this.maxRoadRadius, radius);
+          this.walkable.add(ax, ay, bx, by, radius);
+        }
       }
     });
+  }
+
+  /** Keep the central 2.6 m of pedestrian streets usable as well as the whole carriageway. */
+  verge(x: number, y: number): number {
+    const reach = this.maxRoadRadius + 5;
+    let gap = 5;
+    this.walkable.forEachNear(x-reach, y-reach, x+reach, y+reach, (i, s) => {
+      gap = Math.min(gap, nearestOnSegment(x, y, s, i) - (s[i+4] || 1.3));
+    });
+    return gap;
   }
 
   /** Name index of the closest named road within maxDist, or -1. */

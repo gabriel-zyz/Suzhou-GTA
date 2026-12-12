@@ -243,6 +243,17 @@ export class Player {
     this.syncObject();
   }
 
+  /** Resume surface physics at the exact point where the walker crosses the station threshold. */
+  resumeWalk(x: number, north: number, heading: number, floor: number, pace=0): void {
+    this.position.set(x, this.terrain.heightAt(x, north, floor), -north);
+    this.heading = heading;
+    this.speed = pace;
+    this.velocity.set(Math.sin(heading)*pace, Math.cos(heading)*pace);
+    this.grounded = true;
+    this.vy = 0;
+    this.syncObject();
+  }
+
   /** Map velocity (m/s, x east, y north). */
   get mapVx(): number { return this.velocity.x; }
   get mapVy(): number { return -this.velocity.y; }
@@ -500,6 +511,12 @@ export class Player {
     }
     this.speed = Math.hypot(this.velocity.x, this.velocity.y);
 
+    // This displacement belongs to the tread, not to gait or impact velocity.
+    const terminal=this.terrain.station;
+    if(terminal&&this.grounded){
+      const speed=terminal.beltAt(this.position.x,-this.position.z);
+      if(speed)this.slide(-terminal.frame.uy*speed*dt,-terminal.frame.ux*speed*dt,feet);
+    }
     const ground = this.terrain.heightAt(this.position.x, -this.position.z, feet);
     this.coyote = this.grounded ? COYOTE : this.coyote - dt;
     this.jumpBuffer = input.consume('Space') ? JUMP_BUFFER : this.jumpBuffer - dt;
@@ -632,6 +649,7 @@ export class Player {
   /** The vault jumping now would start (see tryVault), worked out without starting it. */
   private planVault(): Extract<Act, { kind: 'vault' }> | null {
     const feet = this.position.y, x = this.position.x, y = -this.position.z;
+    if(this.terrain.station?.onFlight(x,y))return null;
     // In the air, what counts is how high it stands off the ground they took off from.
     const floor = this.grounded ? feet : Math.min(feet, this.terrain.heightAt(x, y, feet));
     const fx = Math.sin(this.heading), fy = -Math.cos(this.heading);

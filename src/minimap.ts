@@ -24,11 +24,15 @@ const COLORS = {
 export interface MapExtras { plazas: number[][]; buildings: number[][]; routes: number[][] }
 
 /** The kinds of place marked on the maps with an icon (ISSUES P47). */
-export type IconKind = 'hospital' | 'police' | 'fire' | 'bus' | 'ferry' | 'sight';
+export type IconKind = 'hospital' | 'police' | 'fire' | 'bus' | 'ferry' | 'sight' | 'metro';
 export interface MapIcon { kind: IconKind; x: number; y: number; name: string }
+export interface MetroMap {
+  stops:Map<string,{x:number;y:number;icon:MapIcon}>;
+  links:{color:string;stops:string[]}[];
+}
 /** What each icon means, for the big map's key. */
 export const ICON_NAMES: Record<IconKind, [string, string]> = {
-  hospital: ['医院', 'Hospital'], police: ['派出所', 'Police'], fire: ['消防站', 'Fire station'], bus: ['公交站', 'Bus stop'], ferry: ['码头', 'Ferry pier'], sight: ['景点', 'Sight'],
+  metro: ['地铁', 'Metro'], hospital: ['医院', 'Hospital'], police: ['派出所', 'Police'], fire: ['消防站', 'Fire station'], bus: ['公交站', 'Bus stop'], ferry: ['码头', 'Ferry pier'], sight: ['景点', 'Sight'],
 };
 
 /** An icon's place name in the chosen language (lang.ts); a bus stop says so. */
@@ -73,6 +77,7 @@ export function drawIcon(ctx: CanvasRenderingContext2D, kind: IconKind, x: numbe
     ctx.fillText(text, 0, r * 0.06);
   };
   switch (kind) {
+    case 'metro': disc('#007e75'); glyph('M'); break;
     case 'hospital': {
       // A white square with a red cross, as on China's hospital signs.
       ctx.fillStyle = '#fff';
@@ -168,6 +173,9 @@ export function strokeRoute(ctx: CanvasRenderingContext2D, route: number[], px: 
 
 /** North-up map pre-rendered once, shown as a rotating radar around the player; the big map draws from it too. */
 export class Minimap {
+  metro?: MetroMap;
+  routeHint='';
+  readonly bounds:WorldData['bounds'];
   /** The whole map, north up, `scale` px per metre. */
   readonly map = document.createElement('canvas');
   readonly icons: MapIcon[];
@@ -181,7 +189,11 @@ export class Minimap {
   radius = VIEW_RADIUS_M;
 
   constructor(private readonly world: WorldData, canvas: HTMLCanvasElement, private readonly extras?: MapExtras) {
-    const { minX, minY, maxX, maxY } = world.bounds;
+    this.bounds={...world.bounds};
+    if(extras)for(const b of extras.buildings){
+      for(let i=1;i<b.length;i+=2)this.bounds.maxY=Math.max(this.bounds.maxY,b[i]+18);
+    }
+    const { minX, minY, maxX, maxY } = this.bounds;
     this.scale = MAP_PX / Math.max(maxX - minX, maxY - minY);
     this.map.width = Math.ceil((maxX - minX) * this.scale);
     this.map.height = Math.ceil((maxY - minY) * this.scale);
@@ -194,17 +206,12 @@ export class Minimap {
     this.ctx.scale(dpr, dpr);
   }
 
-  /** The map's extent (map metres). */
-  get bounds(): WorldData['bounds'] {
-    return this.world.bounds;
-  }
-
   px(x: number): number {
     return (x - this.world.bounds.minX) * this.scale;
   }
 
   py(north: number): number {
-    return (this.world.bounds.maxY - north) * this.scale;
+    return (this.bounds.maxY - north) * this.scale;
   }
 
   private tracePath(ctx: CanvasRenderingContext2D, flat: number[], close: boolean): void {

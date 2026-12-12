@@ -13,7 +13,7 @@ const TIPS: [string, string][] = [
   ['走到车门边按 F 上车；车开得慢的时候按 F，能把司机拽下来。', 'Press F by a car door to get in; press F at a slow car to pull the driver out.'],
   ['按 M 打开大地图，点一下标目的地，紫色的线带你去。', 'Press M for the big map and click to set a waypoint: the purple line takes you there.'],
   ['坐公交按空格直接到下一站，按 G 打出租车直接到目的地。', 'On a bus, Space skips to the next stop; press G to take a taxi straight to your waypoint.'],
-  ['去火车站南广场，只能坐平门码头的摆渡船。', 'The only way to the railway station’s South Square is the ferry from Ping Gate Pier.'],
+  ['去苏州站，可以乘地铁 4 号线，也可以在平门码头坐摆渡船。', 'Take Line 4 or the ferry from Ping Gate Pier to Suzhou Railway Station.'],
   ['掉进河里别慌：游到河埠头的台阶或岸边的爬梯就能上岸。', 'Fell in the river? Swim to waterside steps or a ladder to climb out.'],
   ['对着矮墙、栏杆、花箱按空格，翻过去。', 'Press Space at a low wall, railing or planter to vault it.'],
   ['城墙有马道，走得上去。', 'The city walls have ramps: you can walk along the top.'],

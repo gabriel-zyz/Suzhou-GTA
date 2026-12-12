@@ -37,7 +37,7 @@ export class Rescue {
     private readonly roads: RoadIndex,
     /** Parked vehicles, railings, posts, fittings: what else a person can't stand in. */
     private readonly solid: Solid,
-    private readonly pavements: { contains(x: number, y: number): boolean },
+    private readonly pavements: { contains(x: number, y: number): boolean; onMedian?(x: number, y: number): boolean },
     /** In a shop's room (its floor inside the building is walked on). */
     private readonly indoors: (x: number, y: number) => boolean,
     /** Where the player may be at all (the town, the station square). */
@@ -120,8 +120,14 @@ export class Rescue {
     return true;
   }
 
+  verge(x: number, y: number): number { return this.roads.verge(x,y); }
+
+  onMedian(x: number, y: number): boolean { return this.pavements.onMedian?.(x, y) ?? false; }
+
+  onPavement(x: number, y: number): boolean { return this.pavements.contains(x, y); }
+
   /** Whether someone could stand at (x, y): clear of everything, not in the water or a house, in the town. */
-  private clear(x: number, y: number): number | null {
+  clear(x: number, y: number): number | null {
     if (!this.allowed(x, y)) return null;
     const z = this.terrain.heightAt(x, y, 0);
     if (this.terrain.isOpenWater(x, y, z) || this.inBuilding(x, y, z) || this.indoors(x, y)) return null;

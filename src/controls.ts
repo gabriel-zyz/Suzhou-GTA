@@ -28,6 +28,7 @@ export const controls = (): ControlGroup[] => ([
       [['F'], '上车、抢车，扶起倒地的单车电动车'],
       [['F'], '坐公交（走到前门上车）、上摆渡船'],
       [['G'], '抢公交：走到前门上车，把司机拽下来'],
+      [['W', 'A', 'S', 'D'], '地铁口步行进出站，经站厅换乘，走过车门上下车，Q 换方向'],
       [['G'], '打出租车，直接到地图上标的目的地'],
     ],
   },
@@ -99,6 +100,7 @@ const KEYS: Record<string, string> = { 空格: 'Space', 左键: 'LMB', 右键: '
 /** The groups' headings and what each key does, in English. */
 const EN: Record<string, string> = {
   走路: 'On foot',
+  '地铁口步行进出站，经站厅换乘，走过车门上下车，Q 换方向': 'Walk to enter/leave metro, transfer via concourse, walk through doors, Q reverse',
   移动: 'Move',
   '按住跑，连按两下冲刺（会累）': 'Hold to run, double-tap to sprint (tiring)',
   '跳；对着矮墙、栏杆、花箱是翻过去': 'Jump; vault low walls, railings and planters',

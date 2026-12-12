@@ -1,4 +1,5 @@
 import type { StationData, WorldData } from './types';
+import plan from './railway.json';
 import { STATION_Y } from './surfaceLevels';
 
 // 苏州站南广场 laid out (ISSUES B74): where each part of the square stands in its frame (u along the station front,
@@ -35,7 +36,7 @@ export type Box = [number, number, number, number];
 /** The parts of the square (u, v metres; heights above the square's paving unless said). */
 export const SQUARE = {
   /** The main hall: its glass front at v = front, the roof's eave out to v = eave, 24.5 m to the top of the roof. */
-  hall: { half: 112, front: 62, back: 190, eave: 46, glass: 15, soffit: 19.5, fascia: 24, top: 25 },
+  hall: { half: 112, front: plan.front, back: plan.back, eave: 46, glass: 15, soffit: 19.5, fascia: 24, top: 25 },
   /** The platforms' roofs either side behind it (white, diamond lattice) and the low white blocks at its ends. */
   canopy: { u0: 112, u1: 262, v0: 118, v1: 236, h: 14 },
   annex: { u0: 112, u1: 142, v0: 62, v1: 118, h: 9 },
@@ -182,6 +183,28 @@ export class StationLayout {
   readonly platforms: Platform[];
   private readonly region: [number, number][];
   private readonly plaza: [number, number][];
+  private travel=0;
+  readonly stepPitch=plan.run/plan.steps;
+
+  /** Vertical alignment and the tread under a standing foot use the same clock. */
+  advance(dt:number) {
+    this.travel=(this.travel+plan.belt*dt)%this.stepPitch;
+  }
+  stepOffset(end:number,side:number) {
+    return (this.stepPitch+end*side*this.travel)%this.stepPitch;
+  }
+  onFlight(x:number,y:number){
+    const [u,v]=this.frame.uv(x,y);
+    const d=Math.min(v-plan.front,plan.back-v)-plan.lobby;
+    return Math.abs(u)<plan.halfStairs && d>=-1.4 && d<=plan.run+1.4;
+  }
+  /** Speed along the station axis. The right-hand belt facing either hall ascends. */
+  beltAt(x:number,y:number) {
+    const [u,v]=this.frame.uv(x,y);
+    if(Math.abs(Math.abs(u)-plan.track)>.855)return 0;
+    const d=Math.min(v-plan.front,plan.back-v)-plan.lobby;
+    return d>=-.36&&d<=plan.run+.36?Math.sign(u)*plan.belt:0;
+  }
 
   constructor(readonly data: StationData, private readonly gate: StationFrame | null = null) {
     this.frame = stationFrame(data);
@@ -218,7 +241,7 @@ export class StationLayout {
 
   /** Where the player may be at the station: the square and its walk, or a landing on its side of the moat (not 平门's). */
   contains(x: number, y: number): boolean {
-    if (this.inRegion(x, y)) return true;
+    if (this.inRegion(x, y) || this.inHall(x,y)) return true;
     const d = this.dockAt(x, y, 0.3);
     return d >= 0 && this.data.docks[d].n !== '平门码头';
   }
@@ -233,6 +256,7 @@ export class StationLayout {
       if (inBox(gu, gw, GATE_PLATFORM)) return GATE_PAVING;
     }
     const [u, v] = this.frame.uv(x, y);
+    if (v >= plan.front-.02) return this.hallHeight(u,v) ?? (v <= plan.front && inRing(u, v, this.plaza) ? STATION_Y.plaza : null);
     const { walk, steps } = SQUARE;
     if (u < walk.u0 - 1 || u > walk.u1 + 1 || v < this.data.quay - this.data.platform[1] - 1 || v > SQUARE.north[3] + 1) return null;
     if (inRing(u, v, this.plaza)) return STATION_Y.plaza;
@@ -242,6 +266,41 @@ export class StationLayout {
     }
     if (inRing(u, v, this.region)) return STATION_Y.walk;
     return null;
+  }
+
+  // At both ends the steps are the only connection to the upper hall.
+  // No overlap in plan between the two levels. The player's regular step
+  // collision, gravity and camera therefore keep working on the entire route.
+  private hallHeight(u: number, v: number): number | null {
+    const d = Math.min(v - plan.front, plan.back - v);
+    if (d < -0.02) return null;
+    if (d <= plan.lobby) return Math.abs(u)<=plan.halfLobby ? STATION_Y.plaza : null;
+    if (d >= plan.lobby + plan.run)
+      return Math.abs(u)<=plan.halfWaiting ? STATION_Y.plaza + plan.rise : null;
+    if (Math.abs(u)>plan.halfStairs) return null;
+    const offset=Math.abs(u)>3.91?this.stepOffset(v<(plan.front+plan.back)*.5?1:-1, Math.sign(u)):0;
+    const tread=Math.ceil((d-plan.lobby-offset)/this.stepPitch)*this.stepPitch+offset;
+    return STATION_Y.plaza + plan.rise*Math.min(1,Math.max(0,tread/plan.run));
+  }
+  inHall(x:number,y:number):boolean {
+    const [u,v]=this.frame.uv(x,y);
+    return this.hallHeight(u,v)!==null;
+  }
+  stairCamera(x:number,y:number,yaw:number){
+    const [u,v]=this.frame.uv(x,y);
+    if(Math.abs(u)>plan.halfStairs+.9)return;
+    const s=v<150?1:-1,d=Math.min(v-plan.front,plan.back-v)-plan.lobby;
+    const a=Math.max(0,Math.min(1,1+Math.min(d,plan.run-d)/5));
+    if(a<=0)return;
+    const facing=Math.cos(yaw-this.data.a)*s;
+    // Keep the descending view above both handrails at the lower comb.
+    return {amount:a*a*(3-2*a),range:3.27,pitch:.182-.212*facing};
+  }
+  ceilingAt(x:number,y:number):number|null {
+    const [u,v]=this.frame.uv(x,y);
+    if(Math.abs(u)<12.8&&Math.abs(v-plan.front+1.7)<2.85)return STATION_Y.plaza+2.93;
+    if(this.hallHeight(u,v)===null)return null;
+    return STATION_Y.plaza+19.2;
   }
 
   /** Inside a box of the frame. */

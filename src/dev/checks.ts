@@ -2398,7 +2398,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   // ---------- 苏州站南广场和摆渡船（ISSUES B74） ----------
 
   // B74：南广场站得上、出不去：广场、台阶、岸边步道、浮码头和跳板的高度对；跳板过岸不被岸墙挡；浮码头外是水；
-  // 只有广场和它这边的码头算「在南广场」；广场上给行人走的步道不穿墙。不对的处数。
+  // 站房、广场和它这边的码头可通行，北站房尽头仍封闭；广场上给行人走的步道不穿墙。不对的处数。
   await check('station-square', () => {
     const st = g.station, f = st?.frame;
     if (!st || !f) return { value: 1, detail: ['没有南广场（数据里没有 station）'] };
@@ -2406,6 +2406,9 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
     const at = (u: number, v: number) => f.at(u, v) as [number, number];
     const heights: [string, number, number, number][] = [
+      ['南进站厅', 0, 73, 1], ['候车厅', 0, 150, 9.7], ['北站房', 0, 225, 1],
+      ['南楼梯', 0, 97.1, 5.52], ['北楼梯', 0, 202.9, 5.52],
+      ['南侧地铁通道', 16, 81, 1], ['北侧地铁通道', -16, 219, 1],
       ['广场', 30, 30, 1.0], ['范仲淹像南', 0, -10, 1.0], ['台阶中', 20, -28, 0.53], ['岸边步道', 50, -34, 0.06], ['观景平台', 0, -46, 0.06], ['连廊里', -107, 40, 1.0],
     ];
     for (const [name, u, v, h] of heights) {
@@ -2413,7 +2416,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       if (!near(z, h, 0.13)) bad.push(`${name}高 ${z.toFixed(2)}，应为 ${h}`);
       if (!st.contains(x, y)) bad.push(`${name}不算在南广场里`);
     }
-    for (const [name, u, v] of [['车站里', 0, 100], ['连廊后面', -120, 30], ['东头铁门外', 150, -34], ['水里', 40, -60]] as [string, number, number][]) {
+    for (const [name, u, v] of [['铁路站台区', 20, 100], ['北站房以北', 0, 239], ['站房侧墙外', -53, 120], ['连廊后面', -120, 30], ['东头铁门外', 150, -34], ['水里', 40, -60]] as [string, number, number][]) {
       const [x, y] = at(u, v);
       if (st.contains(x, y)) bad.push(`${name}算在南广场里`);
     }

@@ -92,7 +92,11 @@ const PAGE = `(() => {
     // a joint or a bend the next edge's ribbon and the mitre cover it.)
     if (g.paved.paves(x, y, false) || (g.paved.paves(x, y) && !deadEndBy(x, y))) return 3;
     if (g.pavements.contains(x, y)) return 4;
-    if (inPlaza(x, y)) return 5;
+    // The raised granite apron and the vestibule are paved in the game,
+    // including sites originally recorded as earth or grass. Use the same
+    // finite polygon as foot support. Still flag exposed ground, turf and
+    // water by applying the normal paved-plaza test to the drawn pixels.
+    if (inPlaza(x, y) || g.metro?.floors.at(x, y) != null) return 5;
     if (inGreen(x, y)) return 7;
     return 8;
   };
@@ -105,6 +109,9 @@ const PAGE = `(() => {
     // (The streamed building details round the tile all built first, whatever the time it takes: else a wall at a
     // lane's end, not yet streamed in, shows the ground under it one run and not the next.)
     g.houseDetails.update(cx, cy, Infinity);
+    // Stream this tile's actual pavilions before both passes. A street camera
+    // left over from the preceding tile may be outside the visibility radius.
+    g.metro?.stream({x:cx,z:-cy});
     const B = g.scene.children.filter((c) => c.name === 'buildings' || c.name === 'building-details'), was = B.map((c) => c.visible);
     window.__td(cx, cy, half, px, true);
     const buf = window.__pixels;

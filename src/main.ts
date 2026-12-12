@@ -1,3 +1,6 @@
+import { stationName } from './metro/network';
+import { Metro } from './metro/metro';
+import { reserveEntrances } from './metro/sites';
 import * as THREE from 'three';
 import './style.css';
 import { ColourGrade } from './grade';
@@ -74,6 +77,9 @@ import { BALL_RADIUS, PavedStreets } from './world/pavedStreets';
 import { LeafSpray } from './world/leafSpray';
 import { LeafLitter } from './world/leafLitter';
 import { addCorridors } from './world/corridors';
+import { reflectInRail, railReflection } from './world/railwayLight';
+import { RailwayCrowd } from './world/railwayCrowd';
+import { loadRailway, moveRailway } from './world/railway';
 import { buildStationSquare, ownBanks, stationMap } from './world/station';
 import { Ferry } from './world/ferry';
 import { Input } from './player/input';
@@ -349,6 +355,7 @@ async function main(): Promise<void> {
   const sanqing = loadSanqing();
   // 苏州博物馆's, the whole museum in one model (ISSUES B202; ?museum=old: the old generated museum).
   const museum = loadMuseum();
+  const stationBuilding = loadRailway();
   // 盘门's tower (ISSUES B204; ?panmen=old: the old generated tower).
   const panmen = loadPanmen();
   const zhuozhengGate = loadZhuozhengGate();
@@ -369,6 +376,7 @@ async function main(): Promise<void> {
   await fangta;
   await sanqing;
   await museum;
+  await stationBuilding;
   await panmen;
   await zhuozhengGate;
   await zhuozhengGarden;
@@ -379,6 +387,7 @@ async function main(): Promise<void> {
   clearShizilinGateFront(world);
   // 盘门: no trees on the water gates' piers and the paved strip between them (ISSUES B204 盲判第一轮后).
   clearPanmenTrees(world);
+  reserveEntrances(world);
   hud.setLoading(L('正在生成街区…', 'Building the streets…'));
   title.progress(null);
   await nextFrame();
@@ -438,7 +447,7 @@ async function main(): Promise<void> {
   const dry = (x: number, y: number) => !terrain.inWater(x, y);
   // Traffic and walkers stay on their own side of the town's edge.
   const graph = new RoadGraph(world, terrain.elevated, boundary ? (pts) => boundary.crossesLine(pts) : undefined);
-  // 苏州站南广场 across the moat (ISSUES B74): reached only on the ferry from 平门码头; walked over by travellers.
+  // 苏州站南广场 across the moat (ISSUES B74): reached by Line 4 or the ferry from 平门码头; walked over by travellers.
   const station = terrain.station;
   const square = station ? buildStationSquare(station, terrain, world, anisotropy) : null;
   const stationBanks = station ? ownBanks(world, station) : null;
@@ -716,7 +725,9 @@ async function main(): Promise<void> {
     : type !== VehicleType.Car || (!nearJunction(x, y, 22) && !nearBend(x, y)));
   scene.add(fleet.group);
   // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
-  const figures = new FigureBatch(320);
+  const figures = new FigureBatch(384);
+  reflectInRail(figures.group);
+  const railCrowd = station ? new RailwayCrowd(station,scene) : null;
   // 瑞光塔's midnight legend (world/ruiguangLegend.ts, ISSUES B197): once a night at one o'clock, or ?legend=<s>.
   const guanqianSitters = new GuanqianSitters(world, terrain);
   guanqianSitters.addPingjiang(pjBenchSpots, PJ_BENCH_TOP);
@@ -1011,7 +1022,10 @@ async function main(): Promise<void> {
   const gradeAmount = grade?.amount ?? 0, gradeExposure = grade?.exposure ?? 1;
   const input = new Input();
   // On foot the player bumps into parked and moving vehicles alike.
-  const player = new Player(walls, terrain, world.bounds, {
+  // Only the station building extends beyond the original terrain tile.
+  // footFence and atStation still check the precise walkable polygons.
+  const footBounds = station ? {...world.bounds,maxY:Math.max(world.bounds.maxY,station.frame.at(112,240)[1])} : world.bounds;
+  const player = new Player(walls, terrain, footBounds, {
     resolveCircle: (pos, radius, z) => {
       fleet.resolveCircle(pos, radius, undefined, z);
       traffic.resolveCircle(pos, radius, false, z);
@@ -1042,7 +1056,8 @@ async function main(): Promise<void> {
   scene.matrixWorldAutoUpdate = false;
   const view = new ThirdPersonCamera(camera, renderer.domElement, walls);
   if (params.get('cam') === 'near') Object.assign(view, NEAR_FOLLOW);
-  view.roof = (x, y) => shops.roomAt(x, y)?.ceiling ?? museumHall?.ceilingAt(x, y) ?? gardenVisit?.ceilingAt(x, y) ?? lionVisit?.ceilingAt(x, y) ?? null;
+  view.foyer=(x,y,h,yaw)=>metro.framing(x,y,h,yaw)??station?.stairCamera(x,y,yaw);
+  view.roof = (x, y) => metro.ceilingAt(x, y) ?? station?.ceilingAt(x, y) ?? shops.roomAt(x, y)?.ceiling ?? museumHall?.ceilingAt(x, y) ?? gardenVisit?.ceilingAt(x, y) ?? lionVisit?.ceilingAt(x, y) ?? null;
   // (Swimming under a bridge, the ground behind is the water, not the deck overhead: ISSUES P46.)
   view.ground = (x, y, ref) => {
     const h = terrain.heightAt(x, y, ref);
@@ -1094,16 +1109,31 @@ async function main(): Promise<void> {
   let routeTimer = 0;
   /**
    * The way from (x, y) to the waypoint: driving along what the vehicle can use, else on foot. Between the
-   * town and the station's square it goes by the ferry (ISSUES B74): to the landing, across, on from the other.
+   * town and station square favour the ferry. A trip to or from the railway
+   * building uses the Line 4 crossing and a walk at each end.
    */
   const planRoute = (x: number, y: number) => {
     const t = minimap.target;
-    if (!t) { minimap.route = []; return; }
+    if (!t) {
+      minimap.route = [];
+      metro.guide.clear();
+      bigMap.draw();
+      return;
+    }
     const v = driver?.vehicle;
     const drivable = v ? (e: GraphEdge) => traffic.canDrive(v.type, e) : undefined;
     const fromSquare = atStation(x, y), toSquare = atStation(t.x, t.y);
     let route: number[] | null;
-    if (ferry && station && fromSquare !== toSquare) {
+    const train=metro.service||station&&fromSquare!==toSquare&&
+      (station.inHall(x,y)||station.inHall(t.x,t.y)||clock.minutes<540||clock.minutes>=1050);
+    const trip=train&&metro.guide.plan({x,y},t,fromSquare,toSquare,metro.service);
+    if(!train)metro.guide.clear();
+    if(trip){
+      const {from,to,path}=trip;
+      const a=metro.service?[]:router.route(x,y,from.x,from.y);
+      const b=router.route(to.x,to.y,t.x,t.y);
+      route=[...(a??[]),from.x,from.y,...path,to.x,to.y,...(b??[])];
+    } else if (ferry && station && fromSquare !== toSquare) {
       // Landing 0 is 南广场's, 1 平门's; the ferry's first round runs from 南广场 to 平门.
       const here = ferry.gates[fromSquare ? 0 : 1], there = ferry.gates[fromSquare ? 1 : 0];
       const across = [...station.data.routes[0]];
@@ -1120,10 +1150,15 @@ async function main(): Promise<void> {
   const bigMap = new BigMap(minimap, (at, name) => {
     minimap.target = at;
     routeTimer = 0;
-    planRoute(player.position.x, -player.position.z);
+    const p=metro.service?metro.surface:player.position;
+    planRoute(p.x, -p.z);
     if (at) hud.flash(name ? L(`目的地：${name}`, `Waypoint: ${name}`) : L('标好目的地了', 'Waypoint set'));
   });
-  const openMap = () => bigMap.open(player.position.x, -player.position.z, driver ? driver.vehicle.heading : player.heading);
+  const openMap = () => {
+    const p=metro.service?metro.surface:player.position;
+    if(metro.service&&minimap.target)planRoute(p.x,-p.z);
+    bigMap.open(p.x,-p.z,driver?driver.vehicle.heading:player.heading);
+  };
 
   // ---------- pause (ISSUES P48) ----------
   const pause = new PauseMenu(view, openMap, () => {
@@ -1238,9 +1273,21 @@ async function main(): Promise<void> {
     fences.resolveCircle(pos, radius, z);
     interiors.resolveCircle(pos, radius);
     posts.resolveCircle(pos, radius, z);
-  }, { contains: (x, y) => pavements.contains(x, y) },
+  }, pavements,
   (x, y) => shops.roomAt(x, y) !== null || (station?.floorAt(x, y) ?? null) !== null || !!museumHall?.inside(x, y),
   (x, y) => inTown(x, y) || atStation(x, y), gardenRooms);
+  const metro = new Metro(scene, rescue, minimap, inTown, figures, player, station);
+  if(station){
+    const [x,y]=station.frame.at(0,150);
+    rain.cover?.shelter(x,y,station.data.a,228,208,24);
+  }
+  for(const e of metro.entries){
+    if(e.hub||e.architecture==='basin'||e.architecture==='cut')continue;
+    rain.cover?.shelter(e.x-2*Math.sin(e.angle),e.y+2*Math.cos(e.angle),e.angle,3.4*(e.widthScale??1),4.27,e.z+3.56);
+  }
+  terrain.setFloors((x,y)=>shops.roomAt(x,y)?.floor ?? station?.floorAt(x,y) ?? metro.floors.at(x,y));
+  walls.addSolid(metro.barriers);
+  traffic.addObstacles(metro.obstacles);
   const rescueFoot = (trouble: string) => {
     const x = player.position.x, y = -player.position.z;
     player.recover();
@@ -1975,7 +2022,7 @@ async function main(): Promise<void> {
   const hailTaxi = (id: number) => {
     const t = minimap.target, px = player.position.x, py = -player.position.z;
     if (!t) { hud.flash(L('先按 M 在地图上标好目的地，再打车', 'Set a waypoint on the map (M) first, then hail a taxi')); return; }
-    if (atStation(t.x, t.y) || atStation(px, py)) { hud.flash(L('出租车去不了南广场，坐摆渡船', 'Taxis can’t get to South Square: take the ferry')); return; }
+    if (atStation(t.x, t.y) || atStation(px, py)) { hud.flash(L('出租车去不了南广场，请乘 4 号线或摆渡船', 'To South Square, take Line 4 or the ferry')); return; }
     const route = router.route(px, py, t.x, t.y, (e: GraphEdge) => traffic.canDrive(VehicleType.Car, e));
     if (!route || route.length < 4) { hud.flash(L('师傅说那儿开不进去', 'The driver says he can’t get in there')); return; }
     let length = 0;
@@ -2079,8 +2126,14 @@ async function main(): Promise<void> {
   player.teleport(spawn.x, spawn.y, Math.PI / 2 + spawn.heading);
   view.yaw = player.heading + Math.PI;
   const spawnParam = params.get('spawn');
-  if (spawnParam) teleportTo(spawnParam);
-  {
+  const metroSpawn = metro.entries.find(e => spawnParam === stationName(e.station) + e.number + '口');
+  if (metroSpawn) {
+    view.yaw = metroSpawn.angle;
+    player.teleport(metroSpawn.x + 1.6 * Math.sin(view.yaw), metroSpawn.y - 1.6 * Math.cos(view.yaw), view.yaw + Math.PI, metroSpawn.z);
+    Object.assign(lastInside, { x: metroSpawn.x, y: metroSpawn.y });
+    view.cut();
+  } else if (spawnParam) teleportTo(spawnParam);
+  if (!metroSpawn) {
     // A scooter waiting beside the player, so riding is one key press away.
     const h = player.heading;
     const bike = { x: player.position.x - Math.cos(h) * 1.4 + Math.sin(h) * 1.2, y: -player.position.z - Math.sin(h) * 1.4 - Math.cos(h) * 1.2 };
@@ -2304,7 +2357,7 @@ async function main(): Promise<void> {
   /** For measuring (scripts/fps-compare.mjs): leave out the water's reflection or the colour grade. */
   const tweaks = { noReflection: false, noGrade: false };
   (window as unknown as { __game: unknown }).__game = {
-    world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, ruiguangLegend, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
+    metro, world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, ruiguangLegend, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
     pavements, fronts, signs, posts, danceHall, amenities, finds, sites, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
@@ -2388,7 +2441,10 @@ async function main(): Promise<void> {
     const esc = input.consume('Escape'), pKey = input.consume('KeyP');
     if (pause.isOpen) {
       // The frame as it stood, once more, copied in behind the menu.
-      if (pause.needsShot) {
+      if (pause.needsShot && metro.service) {
+        metro.render(renderer);
+        pause.snap(renderer.domElement);
+      } else if (pause.needsShot) {
         scene.updateMatrixWorld();
         uploadSkinRows(renderer);
         if (!tweaks.noReflection) reflection?.render(renderer, scene, camera, waterInView);
@@ -2402,8 +2458,32 @@ async function main(): Promise<void> {
       prof?.lap('paused');
       return;
     }
+    const underground = !!metro.service;
+    if (underground) {
+      if(input.consume('KeyM')||(bigMap.isOpen&&esc)){
+        if(bigMap.isOpen)bigMap.close();else openMap();
+        input.endFrame();return;
+      }
+      if(bigMap.isOpen){input.endFrame();return;}
+      if (esc || pKey) { pause.open(); input.endFrame(); return; }
+      const exit = metro.update(dt, input);
+      if (exit) {
+        routeTimer=0;
+        player.resumeWalk(exit.x, exit.y, exit.heading, exit.z,exit.pace);
+        view.yaw = exit.yaw;
+        view.pitch=exit.pitch;
+        Object.assign(lastInside, { x: exit.x, y: exit.y });
+        rescue.reset();
+        view.cut();
+        hud.flash(L(stationName(exit.station)+' '+exit.number+'口',placeName(exit.station)+' · Exit '+exit.number));
+        input.endFrame();
+        return;
+      }
+      // Stream the city around the current station without putting a second player on its streets.
+      metro.focusStreet(camera);
+    }
     // The big map (M, ISSUES P47): while it is open the game stands still.
-    if (input.consume('KeyM') || (bigMap.isOpen && esc)) {
+    if (!underground && (input.consume('KeyM') || (bigMap.isOpen && esc))) {
       if (bigMap.isOpen) bigMap.close();
       else openMap();
     } else if ((esc || pKey) && !bigMap.isOpen) pause.open();
@@ -2414,6 +2494,7 @@ async function main(): Promise<void> {
     }
     // The time of day goes on (and with it the weather and the light), but not while paused or on the map.
     clock.tick(dt);
+    if(station)moveRailway(station,dt,player.position.x,-player.position.z,clock.minutes,crowd.peds);
     weather.tick((clock.minutes - weatherAt + 1440) % 1440, clock.day, clock.minutes);
     weatherAt = clock.minutes;
     danceHall?.update(clock.minutes, dt);
@@ -2436,9 +2517,9 @@ async function main(): Promise<void> {
 
     // On the ferry (ISSUES B74): sat aboard till it comes alongside, then off by its gate.
     let sailing = ferry && ferry.riding >= 0 ? ferry.ride() : null;
-    if (input.consume('KeyT') && tour.length) {
-      // From the station's square the ferry is the only way back (ISSUES B74).
-      if (sailing || atStation(player.position.x, -player.position.z)) hud.flash(L('南广场只能坐摆渡船回古城', 'From South Square the only way back is the ferry'));
+    if (!underground && input.consume('KeyT') && tour.length) {
+      // The guided tour cannot take the player off the station island.
+      if (sailing || atStation(player.position.x, -player.position.z)) hud.flash(L('乘地铁 4 号线或摆渡船回古城', 'Take Line 4 or the ferry back to Old Town'));
       else {
         if (riding) alight();
         const stop = tour[tourIndex++ % tour.length];
@@ -2448,7 +2529,7 @@ async function main(): Promise<void> {
     if (input.consume('KeyH')) hud.toggleHelp(controlMode());
     else if (hud.helpShown) hud.setHelpMode(controlMode());
     // The camera (ISSUES P46): V steps through the views, C held looks back, [ and ] the mouse's sensitivity.
-    if (input.consume('KeyV')) hud.flash(`${L('视角：', 'View: ')}${view.cycleView()}`);
+    if (!underground && input.consume('KeyV')) hud.flash(`${L('视角：', 'View: ')}${view.cycleView()}`);
     view.lookBack = input.isDown('KeyC');
     if (input.consume('BracketLeft')) hud.flash(`${L('镜头灵敏度', 'Mouse sensitivity')} ${view.nudgeSensitivity(false)}%`);
     if (input.consume('BracketRight')) hud.flash(`${L('镜头灵敏度', 'Mouse sensitivity')} ${view.nudgeSensitivity(true)}%`);
@@ -2460,7 +2541,7 @@ async function main(): Promise<void> {
 
     const ridden = riding ? traffic.bus(riding) : null;
     if (riding && !ridden) alight();
-    const swimming = !!player.swim, fPressed = input.consume('KeyF') && !swimming, gPressed = input.consume('KeyG') && !swimming;
+    const swimming = !!player.swim, fPressed = !underground && input.consume('KeyF') && !swimming, gPressed = !underground && input.consume('KeyG') && !swimming;
     // Space on a bus or the ferry: on to the next stop, across to the other side (ISSUES P49).
     const skip = (sailing || ridden) && !boarding && input.consume('Space');
     if (sailing) {
@@ -2536,7 +2617,8 @@ async function main(): Promise<void> {
     if (driver && !boarding && driver.vehicle.type === VehicleType.Bike) driver.fresh = player.pedal(dt, driver.rise > 0.5 && !driver.air && driver.speed > 2);
     hud.setStamina(boarding || sailing || ridden || (driver && driver.vehicle.type !== VehicleType.Bike) ? null : player.stamina);
     let heading: number;
-    if (boarding) {
+    if (underground) heading = player.heading;
+    else if (boarding) {
       if (player.rag) abortBoarding();
       else stepBoarding(dt);
       heading = boarding?.v.heading ?? player.heading;
@@ -2628,8 +2710,13 @@ async function main(): Promise<void> {
       const fallen = traffic.fallenNear(px, py, FALLEN_REACH, pz);
       const boat = ferry?.boardable(px, py, pz) ?? null;
       const landing = station && !player.rag ? station.dockAt(px, py, 0.3) : -1;
+      const gate = metro.near(px, py, pz);
       if (player.rag) hud.setPrompt('');
       else if (player.swim) hud.setPrompt(player.afloat ? swimPrompt(px, py) : '');
+      else if (gate) {
+        hud.setPrompt(L(stationName(gate.station)+' '+gate.number+'口 · 步行进站',placeName(gate.station)+' · Entrance '+gate.number+' · Walk inside'));
+        if (playing) metro.approach(gate, renderer, view.yaw,view.sensitivity,view.invertY);
+      }
       else if (boat) hud.setPrompt(boat.wait > 60 ? L(`摆渡船 9:00–17:30 开，末班已过 · 明早 ${ferryFirst(boat.wait)} 开往${boat.to}：按 F 上船等`, `Ferry runs 9:00–17:30, last boat gone · next to ${placeName(boat.to)} at ${ferryFirst(boat.wait)} tomorrow: Press F to board and wait`)
         : L(`摆渡船开往${boat.to}（免费）· ${Math.ceil(boat.wait)} 秒后开船：按 F 上船`, `Ferry to ${placeName(boat.to)} (free) · leaves in ${Math.ceil(boat.wait)} s: Press F to board`));
       else if (landing === 0 || landing === 1) {
@@ -2653,9 +2740,9 @@ async function main(): Promise<void> {
       swimTime = player.swim ? swimTime + dt : 0;
     }
 
-    if (boundary && !sailing) {
+    if (!underground && boundary && !sailing) {
       const x = player.position.x, y = -player.position.z;
-      // In the town, or on the station's square (the ferry's the only way between, ISSUES B74).
+      // In the town, or on the station precinct (the ferry and Line 4 cross the moat).
       if (inTown(x, y) || atStation(x, y)) Object.assign(lastInside, { x, y });
       else if (driver) {
         // (Only what boundaryBrake can't stop: off the ground, tumbling, knocked over the line.)
@@ -2670,7 +2757,7 @@ async function main(): Promise<void> {
         player.teleport(lastInside.x, lastInside.y, player.heading, player.position.y);
       }
     }
-    if (!driver && !boarding && !sailing && !riding && !player.swim) {
+    if (!underground && !driver && !boarding && !sailing && !riding && !player.swim) {
       const pressing = !player.rag && input.isDown('KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight');
       const trouble = rescue.watch(dt, player.position.x, -player.position.z, player.position.y, pressing);
       if (trouble) rescueFoot(trouble);
@@ -2683,7 +2770,7 @@ async function main(): Promise<void> {
       if (titleView.done) titleView = null;
     }
 
-    const p = player.position;
+    const p = underground ? metro.surface : player.position;
     // The sun's shadow box slid a third of its reach ahead of the camera (ISSUES B102): most of it then covers
     // what is in view instead of the street behind, a third finer where it shows; its centre snapped to a texel
     // of the map in the sun's own frame, so the shadows' edges don't crawl as the player walks or turns.
@@ -2738,13 +2825,13 @@ async function main(): Promise<void> {
       // Inside a shop its name stands in for the landmark.
       const shop = driver || riding ? null : interiors.shopAt(mapX, mapY);
       // Across the moat: the station's square, or out on the water on the ferry (ISSUES B74).
-      const place = ferry && ferry.riding >= 0 ? '外城河' : atStation(mapX, mapY) ? '苏州站南广场' : street >= 0 ? world.names[street] : '';
+      const place = ferry && ferry.riding >= 0 ? '外城河' : station?.inHall(mapX,mapY) ? '苏州火车站' : atStation(mapX, mapY) ? '苏州站南广场' : street >= 0 ? world.names[street] : '';
       // (A shop's name is its sign's: Chinese either way, ISSUES P52.)
-      hud.setLocation(placeName(place), shop?.name ?? (place === '苏州站南广场' && landmark === place ? '' : placeName(landmark)), place === '苏州站南广场' ? L('苏州站 · SUZHOU RAILWAY STATION', 'SUZHOU RAILWAY STATION') : undefined);
+      hud.setLocation(placeName(place), shop?.name ?? (place === '苏州站南广场' && landmark === place ? '' : placeName(landmark)), place === '苏州站南广场' || place === '苏州火车站' ? L('苏州站 · SUZHOU RAILWAY STATION', 'SUZHOU RAILWAY STATION') : undefined);
     }
     prof?.lap('place name');
     // The route follows the player; there, the waypoint goes.
-    if (minimap.target) {
+    if (!underground && minimap.target) {
       if (Math.hypot(minimap.target.x - mapX, minimap.target.y - mapY) < (driver ? 25 : 12)) {
         minimap.target = null;
         minimap.route = [];
@@ -2754,7 +2841,7 @@ async function main(): Promise<void> {
         planRoute(mapX, mapY);
       }
     }
-    minimap.draw(mapX, mapY, view.yaw, heading, driver ? driver.speed : ridden && riding ? ridden.speed : sailing ? sailing.speed : player.speed, dt);
+    if (!underground) minimap.draw(mapX, mapY, view.yaw, heading, driver ? driver.speed : ridden && riding ? ridden.speed : sailing ? sailing.speed : player.speed, dt);
     prof?.lap('minimap');
 
     prof?.lap('signals');
@@ -2762,7 +2849,7 @@ async function main(): Promise<void> {
     figures.begin(camera.position, timer.getElapsed());
     ruiguangLegend?.frame(dt, clock, figures);
     guanqianSitters.frame(camera.position, clock.minutes, timer.getElapsed(), figures);
-    const who = ridden && riding
+    const who = underground ? { x: mapX, y: mapY, z: p.y - 14, speed: 0, vehicle: null } : ridden && riding
       ? { x: ridden.x, y: ridden.y, z: ridden.z, speed: ridden.speed, vehicle: null, riding }
       : { x: mapX, y: mapY, z: driver ? driver.vehicle.z : player.position.y, speed: driver ? driver.speed : player.speed, vehicle: driver ? driver.vehicle : null };
     traffic.update(dt, camera, who);
@@ -2779,9 +2866,9 @@ async function main(): Promise<void> {
     if (driver) movers.push(driver.mover(true));
     for (const d of loose) movers.push(d.mover());
     fleet.movers(movers);
-    traffic.movers(mapX, mapY, 120, who.z, movers, true);
+    traffic.movers(mapX, mapY, 120, underground ? p.y : who.z, movers, true);
     // The player on foot: run into by any of them, or by traffic, hard enough, and down they go.
-    if (!driver && !riding && !player.rag) {
+    if (!underground && !driver && !riding && !player.rag) {
       const px = mapX, py = mapY, pz = player.position.y;
       hitters.length = 0;
       traffic.movers(px, py, 0.35, pz, hitters, false, true);
@@ -2929,10 +3016,13 @@ async function main(): Promise<void> {
     // Someone being pulled out of their seat (ISSUES P29).
     drawBoarding();
     // The player is drawn with everyone else, wherever its transform is (on foot, or on a scooter).
-    if (player.object.visible && player.object.parent) {
+    const footHeight=underground||driver||!player.object.visible?undefined:terrain.heightAt(player.position.x,-player.position.z,player.position.y);
+    const railContact=railCrowd?.begin(player.position,footHeight,underground);
+    if (!underground && player.object.visible && player.object.parent) {
       player.object.updateWorldMatrix(true, false);
-      figures.add(player.object.matrixWorld, player.look, player.pose, driver ? undefined : terrain.heightAt(player.position.x, -player.position.z, player.position.y));
+      figures.add(player.object.matrixWorld, player.look, player.pose,footHeight,1,railContact);
     }
+    railCrowd?.update(figures,p,dt,timer.getElapsed(),underground,camera);
     figures.end();
     prof?.lap('figures');
     // Bowling people over jolts the view (it took their momentum: crowd.ts struck).
@@ -2967,6 +3057,13 @@ async function main(): Promise<void> {
     // Everything moved this frame (and whatever was streamed in) in place, once, for both views.
     scene.updateMatrixWorld();
     uploadSkinRows(renderer);
+    if (underground) {
+      metro.render(renderer);
+      input.endFrame();
+      prof?.lap('metro');
+      return;
+    }
+    metro.streetView(renderer, camera.position,dt);
     prof?.gpuBegin();
     // The canals' mirror image every other frame on the middle tier (it keeps the last one; the ripples hide
     // a frame's lag): a whole second pass of the town, ISSUES F19.
@@ -2976,6 +3073,7 @@ async function main(): Promise<void> {
     // (A face every sixth frame on the middle tier, the ordinary computer, every third on the high: the whole street
     // again within a second either way.)
     if (!tweaks.noReflection && frameNo % (quality.tier === 'high' ? 3 : 6) === 0) streetCube?.step(renderer, scene, camera);
+    railReflection(renderer, scene, camera, station, tweaks.noReflection);
     frameNo++;
     prof?.lap('reflection');
     renderer.shadowMap.needsUpdate = true;

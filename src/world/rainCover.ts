@@ -27,6 +27,12 @@ export class RainCover {
   private cx = Infinity;
   private cy = Infinity;
   private readonly xs: number[] = [];
+  private readonly canopies: {x:number;y:number;sn:number;cs:number;w:number;d:number;h:number}[]=[];
+
+  shelter(x:number,y:number,yaw:number,width:number,depth:number,h:number) {
+    this.canopies.push({x,y,sn:Math.sin(yaw),cs:Math.cos(yaw),w:width/2,d:depth/2,h});
+    this.cx=Infinity;
+  }
 
   constructor(private readonly world: WorldData, private readonly overhead: Overhead | null) {
     this.texture = new THREE.DataTexture(this.data, N, N, THREE.RedFormat, THREE.FloatType);
@@ -94,6 +100,19 @@ export class RainCover {
           }
         }
       }
+    // Standalone structures are outside the generated building polygons.
+    // Rasterise only their rotated rectangles that intersect this 48 m tile.
+    for(const {x,y,sn,cs,w,d,h} of this.canopies){
+      const a=Math.abs(cs)*w+Math.abs(sn)*d,b=Math.abs(cs)*d+Math.abs(sn)*w;
+      if(Math.abs(x-ex)>a+N*CELL/2+CELL||Math.abs(y-ey)>b+N*CELL/2+CELL)continue;
+      const u=Math.max(0,Math.floor((x-a-x0)/CELL)),v=Math.min(N,Math.ceil((x+a-x0)/CELL));
+      const t=Math.max(0,Math.floor((y-b-y0)/CELL)),q=Math.min(N,Math.ceil((y+b-y0)/CELL));
+      for(let j=t;j<q;j++)for(let i=u;i<v;i++){
+        const dx=x0+(i+.5)*CELL-x,dy=y0+(j+.5)*CELL-y;
+        if(Math.abs(dx*cs+dy*sn)<=w&&Math.abs(dy*cs-dx*sn)<=d)
+          roofs[j*N+i]=Math.max(roofs[j*N+i],h);
+      }
+    }
     // The eaves: a texel out from every wall, down to the eaves' height.
     const out = this.data;
     out.set(roofs);

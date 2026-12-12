@@ -1,0 +1,5 @@
+{
+  "front": 62, "back": 238, "rise": 8.7, "steps": 52,
+  "lobby": 26, "run": 18, "halfLobby": 30, "halfWaiting": 48, "halfStairs": 6,
+  "thresholdInset": 18, "thresholdSpan": 16, "track": 4.93, "belt": 0.495
+}

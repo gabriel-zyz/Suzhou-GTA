@@ -126,6 +126,7 @@ const PLACES: Record<string, string> = {
   沧浪派出所: 'Canglang Police Station',
   因果巷消防站: 'Yinguo Lane Fire Station',
   苏州站: 'Suzhou Railway Station',
+  苏州火车站: 'Suzhou Railway Station',
   苏州站南广场: 'Suzhou Station South Square',
   南广场: 'South Square',
   南广场码头: 'South Square Pier',
