@@ -1,3 +1,59 @@
+// Exercise the real bindings on a landing while both sides of the door are
+// visible. The menu and the map must leave the walker exactly where it was.
+async function landingControls() {
+  const { metro, view, renderer, hud, pause, bigMap } = window.__game;
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const key = (code, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }));
+  const tap = async (code) => {
+    key(code, true);
+    key(code, false);
+    await frame();
+  };
+  const x = metro.x,
+    z = metro.z,
+    station = metro.service;
+  await tap('KeyH');
+  const keys = [...document.querySelectorAll('#help kbd')].map((k) => k.textContent);
+  if (!hud.helpShown || keys.includes('T') || !['C', 'V', 'Q', 'M'].every((k) => keys.includes(k))) return 'help';
+  await tap('KeyH');
+  if (hud.helpShown) return 'dismiss help';
+  const yaw = metro.model.camera.rotation.y;
+  key('KeyC', true);
+  await frame();
+  if (!view.lookBack || Math.cos(metro.model.camera.rotation.y - yaw) > -0.99) return 'look back';
+  key('KeyC', false);
+  await frame();
+  if (view.lookBack || Math.cos(metro.model.camera.rotation.y - yaw) < 0.99) return 'look forward';
+  const start = view.views.footView;
+  for (let i = 1; i <= view.views.foot.length; i++) {
+    await tap('KeyV');
+    if (view.views.footView !== (start + i) % view.views.foot.length) return 'cycle view';
+  }
+  const distance = view.distance;
+  const wheel = (deltaY) => renderer.domElement.dispatchEvent(new WheelEvent('wheel', { deltaY, cancelable: true }));
+  wheel(-200);
+  await frame();
+  if (view.distance >= distance) return 'zoom';
+  wheel(250);
+  await frame();
+  if (Math.abs(view.distance - distance) > 1e-5) return 'restore zoom';
+  await tap('KeyM');
+  if (!bigMap.isOpen) return 'map';
+  await tap('KeyM');
+  if (bigMap.isOpen) return 'dismiss map';
+  await tap('Escape');
+  if (!pause.isOpen || pause.needsShot) return 'pause';
+  const time = metro.clock;
+  const shot = document.querySelector('.pause-shot');
+  const pixels = shot.getContext('2d').getImageData(0, 0, shot.width, shot.height).data;
+  if (!pixels.some((v, index) => index % 4 !== 3 && v > 70)) return 'empty pause frame';
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  if (metro.clock !== time) return 'clock during pause';
+  await tap('Escape');
+  if (pause.isOpen || metro.service !== station || x !== metro.x || z !== metro.z) return 'resume';
+  return 'ok';
+}
+
 // A fresh spawn sets up each independent test. Everything from one entrance
 // to the next uses the in-game movement controller and the normal return path.
 export async function accessTrip({ evaluate, run, check, snap, sleep, walk }) {
@@ -32,16 +88,20 @@ export async function accessTrip({ evaluate, run, check, snap, sleep, walk }) {
     await snap('entry-' + name);
   };
   await snap('entry-basin');
-  // The nearby projection must cover the far treads, and those treads
-  // must not be carried inside where they could close off the staircase.
-  await check('m.preview.window.visible');
+  // The very same stairs and railings are present on both sides of the
+  // threshold. The low-detail cap must never cover the live treads.
+  await check('m.opening?.e?.station==="北寺塔" && m.model.optics.street.active');
+  await run('window.entryHall=m.hall;window.entryShell=m.buildings.get(m.opening.e)');
   await check(
     'm.buildings.get(m.near(g.player.position.x,-g.player.position.z,g.player.position.y)).getObjectByName("surface-only")?.children.length>0',
   );
   await enter('北寺塔');
   await snap('entry-basin-top');
-  await check('!m.preview.window.visible');
-  await check('m.balustrade && !m.balustrade.getObjectByName("surface-only")');
+  await check('m.hall===window.entryHall && m.buildings.get(m.opening.e)===window.entryShell');
+  await check('window.entryShell.getObjectByName("surface-only").visible===false');
+  const controls = await evaluate('(' + landingControls.toString() + ')()');
+  if (controls !== 'ok') throw Error('Landing controls: ' + controls);
+  console.log('Landing controls, map, pause snapshot and resume passed');
   await walk(-P / 2, 'x', -21);
   await snap('entry-basin-mid');
   await walk(-P / 2, 'x', -11);

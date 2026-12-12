@@ -243,14 +243,25 @@ export class Player {
     this.syncObject();
   }
 
+  get walkPhase(): number { return this.phase; }
+
+  /** Stairs and trains move in a local frame, but breath still recovers on the same clock. */
+  indoorStep(dt: number, speed: number) {
+    this.breathe(dt, speed > 3 ? 0 : speed > 0.3 ? 1 / RECOVER : 1 / REST);
+    this.sprint *= Math.max(0, 1 - 3 * dt);
+  }
+
   /** Resume surface physics at the exact point where the walker crosses the station threshold. */
-  resumeWalk(x: number, north: number, heading: number, floor: number, pace=0): void {
+  resumeWalk(x: number, north: number, heading: number, floor: number, pace = 0, phase = this.phase, dt = 0): void {
     this.position.set(x, this.terrain.heightAt(x, north, floor), -north);
     this.heading = heading;
     this.speed = pace;
-    this.velocity.set(Math.sin(heading)*pace, Math.cos(heading)*pace);
+    this.phase = phase;
+    this.velocity.set(Math.sin(heading) * pace, Math.cos(heading) * pace);
     this.grounded = true;
     this.vy = 0;
+    this.carriage.reset();
+    this.animate(dt);
     this.syncObject();
   }
 

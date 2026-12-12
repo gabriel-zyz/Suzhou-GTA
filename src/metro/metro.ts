@@ -6,6 +6,8 @@ import { headstart, porch } from './porch';
 import { escalatorTime } from './escalator';
 import * as T from 'three';
 import type { Input } from '../player/input';
+import type { ThirdPersonCamera } from '../player/camera';
+import type { Hud } from '../hud';
 import type { Rescue } from '../player/rescue';
 import type { Player } from '../player/player';
 import type { FigureBatch } from '../people/figures';
@@ -16,12 +18,16 @@ import linkExits from './passage-exits.json';
 import exits from './exits.json';
 import { L, place } from '../lang';
 import type { StationLayout } from '../world/stationLayout';
+import type { StreetCube } from '../world/shading';
+import { prepareRailway } from '../world/railwayLight';
 import rail from '../world/railway.json';
 import { STATION_Y } from '../world/surfaceLevels';
 import { Service, serving, railHub, stationName } from './network';
 import { MetroModel, unloadRoom } from './model';
 import { concourse } from './hall';
-import { StairView, EntranceFloors, matchStair, type Entrance, local, pavilion, pavement, site } from './entrance';
+import type { ColourGrade } from '../grade';
+import type { Opening } from './opening';
+import { EntranceFloors, landingHeight, matchStair, type Entrance, local, pavilion, pavement, site } from './entrance';
 import { streetBelt } from './path';
 import {
   railDoors,
@@ -46,6 +52,29 @@ import {
 
 const P = Math.PI,
   clamp = T.MathUtils.clamp;
+
+// The rear of an open cut is a low beam across the flight. Duck the
+// lens under it, using the same clear height from either side of the sill.
+function lensCap(e: Entrance, d: number, facing: number) {
+  // A wall opposite a narrow entrance may have raised the orbit above
+  // head height. The ceiling starts at the lens, not at the walker's feet.
+  if (d < 0) return (e.architecture === 'lift' ? 2.28 : 2.43) + 3 * T.MathUtils.smoothstep(-d, 0, 2.6);
+  if (e.architecture === 'lift') return 2.28;
+  if (headstart(e)) {
+    const floor = -0.5 * clamp(d - 0.55, 0, 12);
+    const up = 1 - T.MathUtils.smoothstep(facing, -0.8, 0.3);
+    const low = T.MathUtils.smoothstep(d, up * 1.92, 1.65 + up * 2.65) * (1 - T.MathUtils.smoothstep(d, 4.1, 6.9));
+    return floor + 2.43 - 1.31 * low;
+  }
+  return 2.43 - 0.48 * T.MathUtils.smoothstep(d, 1.55, 3.75) * (1 - T.MathUtils.smoothstep(d, 4.05, 5.4));
+}
+
+function approachRange(e: Entrance, facing: number) {
+  const up = 1 - T.MathUtils.smoothstep(facing, -0.75, 0.75);
+  if (e.architecture === 'lift') return T.MathUtils.lerp(1.31, 1.8, up);
+  if (headstart(e)) return T.MathUtils.lerp(3.42, 2.72, up);
+  return T.MathUtils.lerp(2.78, 3.42, up);
+}
 export class Metro {
   readonly guide: MetroGuide;
   readonly floors = new EntranceFloors();
@@ -53,20 +82,48 @@ export class Metro {
   readonly barriers: number[] = [];
   readonly obstacles: number[] = [];
   service?: Service;
-  private model?: MetroModel;
+  private model!: MetroModel;
   private buildings = new Map<Entrance, T.Group>();
-  private balustrade?: T.Group;
-  private cutting?: Entrance;
-  private preview: StairView;
+  private opening?: Opening;
+  private preview?: Service;
+  private cover?: T.Object3D;
+  get cityVisible() {
+    return !this.service || !!this.opening;
+  }
+  get streetReflections() {
+    if (!this.opening) return !this.service;
+    const e = this.opening.e,
+      eye = this.view.camera.position;
+    // Below the parapet there is no line of sight to a canal. A cube
+    // captured here would project the underside of the pavement onto cars.
+    return eye.y > e.z + 1.55 && (!!headstart(e) || local(e, eye.x, -eye.z).d < 0);
+  }
+  get visible() {
+    return !!this.service || !!this.opening;
+  }
   private halls = new Map<string, T.Group>();
+  private nextSurvey = 0;
+  private pendingSigns: T.CanvasTexture[] = [];
   private hall?: T.Group;
-  private panel = document.createElement('div');
   private lift = new LiftRide();
   private car?: T.Object3D;
-  private yaw = 0;
-  private pitch = -0.21;
-  private sensitivity = 0.0028;
-  private invert = 1;
+  private get yaw() {
+    return this.view.yaw;
+  }
+  private set yaw(yaw: number) {
+    this.view.yaw = yaw;
+  }
+  private frameAngle = 0;
+  get mapYaw() {
+    return this.yaw + this.frameAngle;
+  }
+  get mapHeading() {
+    return this.heading + this.frameAngle;
+  }
+  get speed() {
+    return this.pace;
+  }
+  private feet = new T.Vector3();
   private heading = 0;
   private x = 0;
   private z = 0;
@@ -76,14 +133,11 @@ export class Metro {
   private branches: Branch[] = [];
   private reverse = false;
   private transfer = false;
-  private crowd?: Passengers;
+  private crowd!: Passengers;
   private exchange = 0;
   private lastPhase: Service['phase'] = 'arrive';
   readonly surface = new T.Vector3();
   private anchor!: Entrance;
-  private streetCam = new T.PerspectiveCamera();
-  private street = new T.WebGLRenderTarget(1, 1);
-
   constructor(
     private scene: T.Scene,
     rescue: Rescue,
@@ -92,8 +146,10 @@ export class Metro {
     private figures: FigureBatch,
     private player: Player,
     railway: StationLayout | null,
+    private view: ThirdPersonCamera,
+    private sun: T.DirectionalLight,
+    private sky: T.HemisphereLight,
   ) {
-    this.preview = new StairView(scene);
     for (const [station, points] of Object.entries({ ...exits, ...linkExits })) {
       for (const [number, [x, y, osm]] of Object.entries(points)) {
         // Search around the surveyed point first. Snapping to a pavement before
@@ -161,14 +217,6 @@ export class Metro {
         });
       }
     this.guide = new MetroGuide(map, this.entries);
-    this.panel.id = 'metro';
-    this.panel.hidden = true;
-    document.body.appendChild(this.panel);
-    window.addEventListener('mousemove', (e) => {
-      if (!this.service || (!document.pointerLockElement && !e.buttons)) return;
-      this.yaw -= e.movementX * this.sensitivity;
-      this.pitch = clamp(this.pitch - e.movementY * this.sensitivity * this.invert, -0.72, 0.31);
-    });
   }
   private streetBuilding(e: Entrance) {
     let g = this.buildings.get(e);
@@ -204,7 +252,6 @@ export class Metro {
     this.halls.set(name, layout);
     if (this.halls.size > 3) {
       const [key, old] = this.halls.entries().next().value!;
-      this.preview.release(key);
       unloadRoom(old);
       this.halls.delete(key);
       if (this.hall === old) {
@@ -214,19 +261,230 @@ export class Metro {
     }
     return layout;
   }
-  streetView(renderer: T.WebGLRenderer, eye: T.Vector3, dt = 0) {
+  /** Build both rolling stocks, the light probe and the shared skin and
+   * reflection programs behind the existing loading screen. Never allocate
+   * a train, a passenger rig or an HDR pipeline on a collision callback. */
+  prepare(renderer: T.WebGLRenderer, cube: StreetCube | null, samples: number, details: T.Object3D[], railway?: T.Group) {
+    const m = (this.model = new MetroModel(renderer));
+    const crowd = (this.crowd = new Passengers(m, this.figures));
+    const p = this.player.position,
+      e = this.near(p.x, -p.z, p.y, 40);
+    const name = e ? hallFor(e.station, e.number) : '南门';
+    const s = new Service(name, serving(name)[0]);
+    this.mount(name, false);
+    // An arriving train starts 140 m away, outside the loader's view.
+    // Include the open cars and their window reflections at the platform.
+    s.phase = 'dwell';
+    m.update(s);
+    const out = renderer.getRenderTarget();
+    // The graphics driver also builds pipelines per attachment format and
+    // sample count. Match the real street target, including its stencil.
+    const buffer = new T.WebGLRenderTarget(32, 32, {
+      type: T.HalfFloatType,
+      stencilBuffer: true,
+      samples,
+      depthTexture: new T.DepthTexture(32, 32, T.UnsignedInt248Type),
+    });
+    buffer.depthTexture!.format = T.DepthStencilFormat;
+    const cam = m.camera;
+    cam.aspect = this.view.camera.aspect;
+    cam.updateProjectionMatrix();
+    try {
+      m.optics.street.prepare(renderer, samples);
+      renderer.setRenderTarget(buffer);
+      this.stream(p);
+      this.prepareStreet(renderer, cube, details, e);
+      if (railway) prepareRailway(renderer, this.scene, railway, this.figures.group);
+      // Glass, the polished concourse floor and the street landing use
+      // different clipping planes and lights. Prime each real view.
+      let preparedUpper: boolean | undefined;
+      for (const [x, y, z, yaw, upper, landing] of [
+        [0, 0, 5, 0, false, false],
+        [0, 0, 0, -P / 2, false, false],
+        [2, 6, 25, 0, false, false],
+        [0, 6, 33, 1.45, true, false],
+        [0, 6, 33, 1.45, true, true],
+      ] as const) {
+        cam.position.set(x, y + 1.8, z);
+        cam.rotation.set(-0.18, yaw, 0, 'YXZ');
+        m.hideTracks(this.hall!, upper);
+        m.lightFor(x, y, z);
+        crowd.draw(renderer, s, false, 0, 0, { x, z, heading: P, pace: 0, look: this.player.look, landing: upper });
+        if (preparedUpper !== upper) {
+          renderer.compile(this.figures.group, cam, m.scene);
+          preparedUpper = upper;
+        }
+        this.warmShadows(() => m.optics.draw(renderer, m.scene, cam, cam, landing));
+      }
+    } finally {
+      crowd.street();
+      this.scene.add(this.figures.group);
+      this.figures.begin(p, 0);
+      this.figures.end();
+      renderer.setRenderTarget(out);
+      buffer.dispose();
+    }
+  }
+  // Shadow variants depend on which pieces of clothing are visible. Prime
+  // the ordinary one- and two-sided casters even with no one wearing them.
+  private warmShadows(draw: () => void) {
+    const hidden = new Map<T.Material, { part: T.InstancedMesh; before: T.Object3D['onBeforeShadow'] }>();
+    this.figures.group.traverse((part) => {
+      if (
+        part instanceof T.InstancedMesh &&
+        part.castShadow &&
+        !part.visible &&
+        !part.count &&
+        !part.customDepthMaterial &&
+        !hidden.has(part.material)
+      ) {
+        const before = part.onBeforeShadow;
+        hidden.set(part.material, { part, before });
+        part.visible = true;
+        // THREE reuses one depth material across ordinary casters. Force
+        // the loader to request both sides even when two coloured instance
+        // batches are adjacent. Otherwise a change of draw order on the
+        // stairs can be the first use of the double-sided program.
+        part.onBeforeShadow = function (renderer, scene, eye, shadow, geometry, depth, group) {
+          before.call(this, renderer, scene, eye, shadow, geometry, depth, group);
+          depth.needsUpdate = true;
+        };
+      }
+    });
+    try {
+      draw();
+    } finally {
+      for (const { part, before } of hidden.values()) {
+        part.onBeforeShadow = before;
+        part.visible = false;
+      }
+    }
+  }
+  private prepareStreet(renderer: T.WebGLRenderer, cube: StreetCube | null, details: T.Object3D[], e?: Entrance) {
+    this.scene.updateMatrixWorld();
+    const outwards = this.view.camera.clone();
+    if (e) {
+      const walk = pavement(e, 0, 3.45);
+      outwards.position.set(walk.x, e.z + 1.15, -walk.y);
+      outwards.rotation.set(0.09, e.angle + P, 0, 'YXZ');
+    } else {
+      outwards.position.copy(this.player.position);
+      outwards.position.y += 1.75;
+      outwards.rotation.set(-0.12, this.view.yaw + P, 0, 'YXZ');
+    }
+    outwards.fov = 100;
+    outwards.updateProjectionMatrix();
+    const culled: T.Mesh[] = [];
+    const distant: T.Object3D[] = [];
+    try {
+      for (const group of details) {
+        if (!group.visible) {
+          distant.push(group);
+          group.visible = true;
+        }
+        group.traverse((part) => {
+          if (part instanceof T.Mesh && part.frustumCulled) {
+            culled.push(part);
+            part.frustumCulled = false;
+          }
+        });
+      }
+      // Prime the projected and reflected views, which differ in lighting
+      // and shadow variants. Only the small loader target is drawn here.
+      this.warmShadows(() => {
+        if (cube) for (let i = 0; i < 6; i++) cube.step(renderer, this.scene, outwards, true);
+        for (let i = 0; i < 2; i++) {
+          renderer.shadowMap.needsUpdate = true;
+          renderer.render(this.scene, outwards);
+          outwards.rotation.y += P;
+        }
+      });
+    } finally {
+      for (const part of culled) part.frustumCulled = true;
+      for (const group of distant) group.visible = false;
+    }
+  }
+  private setOpening(through?: Opening) {
+    this.opening = through;
+    const cover =
+      through && headstart(through.e) ? this.streetBuilding(through.e).getObjectByName('surface-only') : undefined;
+    if (this.cover !== cover) {
+      if (this.cover) this.cover.visible = true;
+      if (cover) cover.visible = false;
+      this.cover = cover;
+    }
+  }
+  // A game normally starts blocks from the first station. Build the next
+  // hall on approach, then upload its signs a few at a time. Keep the same
+  // three-hall limit when walking between neighbouring entrances.
+  private prefetch(renderer: T.WebGLRenderer, feet: T.Vector3) {
+    if (this.clock >= this.nextSurvey) {
+      this.nextSurvey = this.clock + 0.4;
+      const e = this.near(feet.x, -feet.z, feet.y, 44);
+      if (e) {
+        const name = hallFor(e.station, e.number);
+        if (!this.halls.has(name)) {
+          const hall = this.stationHall(name);
+          this.pendingSigns.length = 0;
+          hall.traverse((obj) => {
+            if (obj instanceof T.Mesh && obj.userData.roomSign && obj.material.map instanceof T.CanvasTexture)
+              this.pendingSigns.push(obj.material.map);
+          });
+          return;
+        }
+        if (!this.opening && this.preview?.station !== name) {
+          this.preview = new Service(name, serving(name)[0]);
+          this.model.update(this.preview);
+        }
+      }
+    }
+    for (let i = 0; i < 2 && this.pendingSigns.length; i++) renderer.initTexture(this.pendingSigns.pop()!);
+  }
+  streetView(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, dt: number) {
     this.clock += dt;
     escalatorTime(this.clock);
+    const eye = camera.position;
     this.stream(eye);
     const feet = this.player.position;
-    const e = this.near(feet.x, -feet.z, feet.y, 8) ?? this.near(eye.x, -eye.z, eye.y - 1.94, 14);
+    if (!this.service) this.prefetch(renderer, feet);
+    const e = this.service
+      ? this.anchor
+      : (this.near(feet.x, -feet.z, feet.y, 8) ?? this.near(eye.x, -eye.z, eye.y - 1.94, 14));
     if (!e) {
-      this.preview.draw(renderer, eye, undefined);
+      this.setOpening();
       return;
     }
-
-    const hall = hallFor(e.station, e.number);
-    this.preview.draw(renderer, eye, e, this.stationHall(hall));
+    const { u, d } = local(e, eye.x, -eye.z);
+    if (!this.service && !this.model.optics.street.inView(camera, e, u, d)) {
+      this.setOpening();
+      return;
+    }
+    const name = hallFor(e.station, e.number);
+    if (!this.service) {
+      if (this.preview?.station !== name) this.preview = new Service(name, serving(name)[0]);
+      this.mount(name, false);
+      this.lift.reset(e.architecture === 'lift');
+    }
+    const portal = threshold(e.station, e.number, false, name);
+    const shift = headstart(e);
+    const width = e.widthScale ?? 1;
+    const point = entryPoint(portal, u * width, d + shift);
+    const cam = this.model.camera;
+    cam.position.set(point.x, (e.hub ? 18 : 12) + eye.y - e.z, point.z);
+    cam.quaternion.copy(camera.quaternion);
+    cam.rotation.order = 'YXZ';
+    cam.rotation.y += Math.atan2(portal.dx, portal.dz) - e.angle;
+    cam.near = MetroModel.near;
+    cam.fov = camera.fov;
+    cam.aspect = camera.aspect;
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld(true);
+    if (!this.service) {
+      const player = local(e, feet.x, -feet.z);
+      const hero = entryPoint(portal, player.u * width, player.d + shift);
+      this.feet.set(hero.x, (e.hub ? 18 : 12) + feet.y - e.z, hero.z);
+    }
+    this.setOpening({ e, portal });
   }
   near(x: number, y: number, z: number, dist = 5) {
     let best: Entrance | undefined;
@@ -243,7 +501,7 @@ export class Metro {
     for (const e of this.entries) {
       if (Math.abs(x - e.x) > 5 || Math.abs(y - e.y) > 5) continue;
       const { u, d } = local(e, x, y);
-      if (!headstart(e) && Math.abs(u) < 1.7 && d > -0.34 && d < 4.3) return e.z + 2.46;
+      if (!headstart(e) && Math.abs(u) < 1.7 && d > -0.34 && d < 4.3) return e.z + (e.architecture === 'lift' ? 2.46 : 2.73);
     }
     return null;
   }
@@ -251,34 +509,40 @@ export class Metro {
     const e = this.near(x, y, h, 5.35);
     if (!e) return;
     const { u, d } = local(e, x, y),
-      open = headstart(e),
       lift = e.architecture === 'lift';
     if (d < -4 || d > 3.95 || Math.abs(u) > 1.49 || Math.abs(h - e.z) > 0.51) return;
     const facing = Math.cos(yaw - e.angle);
     const amount =
-      T.MathUtils.smoothstep(d, open || lift ? -3.61 : -2.19, open || lift ? 0.07 : 1.58) *
-      (1 - T.MathUtils.smoothstep(Math.abs(u), lift ? 0.61 : 1.21, 1.49));
-    const range = facing > 0 ? (lift ? 1.31 : open ? 3.42 : 2.78) : lift ? 1.8 : 3.42;
-    if (amount > 0) return { amount, range };
+      T.MathUtils.smoothstep(d, -3.61, 0.07) * (1 - T.MathUtils.smoothstep(Math.abs(u), lift ? 0.61 : 1.21, 1.49));
+    const range = approachRange(e, facing);
+    if (amount > 0)
+      return {
+        amount,
+        range,
+        pitch: clamp(this.view.pitch, -0.3, 0.85),
+        cap: (x: number, z: number) => {
+          const eye = local(e, x, -z);
+          if (Math.abs(eye.u) > 1.51) return Infinity;
+          return e.z + lensCap(e, eye.d, facing);
+        },
+      };
   }
-  approach(e: Entrance, renderer: T.WebGLRenderer, yaw: number, sensitivity = 1, invert = false) {
+  approach(e: Entrance) {
     const { u, d } = local(e, this.player.position.x, -this.player.position.z);
     const cut = headstart(e),
       lift = porch(e.station, e.number) === 'lift';
     if (
-      d <= (cut ? 0.39 : lift ? 1.45 : 2.96) ||
+      d <= (cut ? 0.39 : lift ? 0.27 : 2.96) ||
       d > (cut ? 1.47 : lift ? 2.29 : 3.68) ||
       Math.abs(u) > (lift ? 0.61 : 1.25) ||
       Math.abs(this.player.position.y - e.z) > 0.46
     )
       return;
-    if (!this.model) {
-      this.model = new MetroModel(renderer);
-      this.crowd = new Passengers(this.model, this.figures);
-    }
     this.anchor = e;
+    this.pendingSigns.length = 0;
+    this.surface.copy(this.player.position);
     const hall = hallFor(e.station, e.number);
-    this.service = new Service(hall, serving(hall)[0]);
+    this.service = this.preview?.station === hall ? this.preview : new Service(hall, serving(hall)[0]);
     this.station();
     this.lift.reset(lift);
     const portal = threshold(e.station, e.number, this.reverse, hall);
@@ -288,14 +552,11 @@ export class Metro {
     const point = entryPoint(portal, clamp(u * width, -usable, usable), d + cut);
     this.x = point.x;
     this.z = point.z;
-    this.yaw = yaw + a;
+    this.frameAngle = -a;
+    this.view.rebase(this.player.position, this.feet.set(this.x, this.floor(this.x, this.z), this.z), a);
     this.heading = this.player.heading + a;
-    this.pitch = -0.19;
-    this.sensitivity = 0.0028 * sensitivity;
-    this.invert = invert ? -1 : 1;
     this.pace = this.player.speed;
-    this.panel.hidden = false;
-    document.body.classList.add('underground');
+    this.crowd.hero.resume(this.player.walkPhase, this.pace);
   }
   private station() {
     const s = this.service!,
@@ -304,13 +565,19 @@ export class Metro {
     this.transfer = lines.length > 1;
     this.branches = layouts[s.station];
 
-    this.hall?.removeFromParent();
-    this.hall = this.stationHall(s.station);
-    this.hall.rotation.y = this.reverse ? P : 0;
-    this.hall.position.z = this.reverse ? 64 : 0;
-    this.model!.platform.add(this.hall);
-    this.car = this.hall.getObjectByName('lift-car');
+    this.mount(s.station, this.reverse);
+    this.preview = undefined;
     this.lift.reset(false);
+  }
+  private mount(name: string, reverse: boolean) {
+    if (this.hall && this.hall === this.halls.get(name) && this.hall.rotation.y === (reverse ? P : 0)) return;
+    const hall = this.stationHall(name);
+    this.hall?.removeFromParent();
+    this.hall = hall;
+    hall.rotation.y = reverse ? P : 0;
+    hall.position.z = reverse ? 64 : 0;
+    this.model.platform.add(hall);
+    this.car = hall.getObjectByName('lift-car');
   }
   private gate() {
     const station = this.service!.station;
@@ -329,23 +596,106 @@ export class Metro {
     const portal = threshold(owner, e.number, this.reverse, station);
     return { e, portal, ...doorLocal(portal, this.x, this.z), angle: e.angle - Math.atan2(portal.dx, portal.dz) };
   }
-  focusStreet(camera: T.PerspectiveCamera) {
-    if (this.figures.group.parent !== this.scene) this.scene.add(this.figures.group);
+  private floor = (x: number, z: number) => {
+    const h = height(x, z, this.branches, this.reverse, this.lift.y);
+    return this.branches === layouts[railHub] ? h : h + landingHeight * T.MathUtils.smoothstep(h, 11.82, 12);
+  };
+  /** Advance the same third-person camera in station coordinates. Its street
+   * counterpart is the rigid transform through this specific opening. */
+  focusStreet(camera: T.PerspectiveCamera, dt: number) {
     const s = this.service!,
       gate = this.gate();
-    if (gate) this.anchor = gate.e;
-    else if (this.anchor.station !== s.station) this.anchor = this.entries.find((e) => e.station === s.station)!;
+    if (gate) {
+      this.anchor = gate.e;
+      // Rotate the minimap gently as a different exit comes into view.
+      // At the top it must agree with the azimuth of the real street.
+      const delta = gate.angle - this.frameAngle;
+      this.frameAngle +=
+        Math.atan2(Math.sin(delta), Math.cos(delta)) * (1 - Math.exp(-dt * 2.4) * T.MathUtils.smoothstep(gate.d, 4, 10));
+    } else if (this.anchor.station !== s.station) this.anchor = this.entries.find((e) => e.station === s.station)!;
     const e = this.anchor;
-    this.surface.set(e.x, e.z, -e.y);
-    if (s.phase === 'travel' && s.next) {
-      const next = this.entries.find((p) => p.station === s.next)!;
-      const t = 0.5 - 0.5 * Math.cos((Math.PI * s.time) / 22);
-      this.surface.lerp(this.nextAnchor.set(next.x, next.z, -next.y), t);
+    const yaw = this.yaw + (this.view.lookBack ? P : 0);
+    const lift = gate?.e.architecture === 'lift' && gate.d <= 4;
+    const depth = gate ? gate.d - headstart(e) : Infinity;
+    const facing = Math.cos(yaw + (gate?.angle ?? this.frameAngle) - e.angle);
+    const edgeRange = approachRange(e, facing);
+    const range =
+      this.z < 1.94
+        ? 2.05
+        : T.MathUtils.lerp(edgeRange, lift ? 1.83 : this.view.indoorRange, T.MathUtils.smoothstep(depth, 3, 6));
+    let reach = range;
+    for (let d = 0.06; d <= range; d += 0.06) {
+      const x = this.x + d * Math.sin(yaw),
+        z = this.z + d * Math.cos(yaw);
+      if (gate && gate.d < 7) {
+        const at = doorLocal(gate.portal, x, z);
+        if (at.d < 3.99 && (!lift || this.lift.opening(true) > 0.86)) {
+          // The lens can still be on the pavement behind a walker on the stairs.
+          if (at.d < headstart(e) || Math.abs(at.u) < (lift ? 0.66 : (e.widthScale ?? 1) * 1.35)) continue;
+        }
+      }
+      if (!this.allows(x, z)) {
+        reach = Math.max(0, d - 0.06);
+        break;
+      }
     }
-    this.stream(this.surface);
-    camera.position.copy(this.surface);
-    camera.position.y += 1.65;
-    camera.rotation.set(-0.04, e.angle + Math.PI, 0, 'YXZ');
+    this.feet.set(this.x, this.floor(this.x, this.z), this.z);
+    this.view.onFoot(this.heading, this.pace);
+    this.view.update(dt, this.feet, {
+      range: reach,
+      floor: this.floor,
+      ceiling: (x, z, floor) => {
+        const roof = floor + (lift ? 2.33 : this.z < 1.94 ? 2.14 : 2.42);
+        if (!gate) return roof;
+        const d = doorLocal(gate.portal, x, z).d - headstart(e);
+        const cap = (e.hub ? 18 : 12) + lensCap(e, d, facing);
+        return d < 0 ? cap : Math.min(cap, roof);
+      },
+    });
+    const cam = this.model.camera;
+    cam.position.copy(camera.position);
+    cam.quaternion.copy(camera.quaternion);
+    // A grab pole can be at the lens when following a walker along the aisle.
+    cam.near = this.z < 1.94 ? 0.3 : MetroModel.near;
+    cam.fov = camera.fov;
+    cam.aspect = camera.aspect;
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+
+    // Track the actual exit at street level, both ends of a pedestrian
+    // link and the stop centres on the route while aboard. The origin of
+    // a different exit (sometimes a block away) must not jump onto the map.
+    const path = passageAt(this.x, this.z, this.branches, this.reverse);
+    const link = path?.clear ? path : undefined;
+    const here = this.guide.centre(link ? link.c.north : s.station);
+    this.surface.set(here.x, e.z, -here.y);
+    const destination = link?.c.south ?? (s.phase === 'travel' ? s.next : undefined);
+    if (destination) {
+      const next = this.guide.centre(destination);
+      const t = link ? clamp(link.along / link.c.length, 0, 1) : 0.5 - 0.5 * Math.cos((Math.PI * s.time) / 22);
+      this.surface.lerp(this.nextAnchor.set(next.x, e.z, -next.y), t);
+    }
+    if (gate && gate.d < 16) {
+      const p = pavement(e, gate.u / (e.widthScale ?? 1), depth);
+      this.surface.lerp(this.nextAnchor.set(p.x, e.z, -p.y), 1 - T.MathUtils.smoothstep(gate.d, 4, 16));
+    }
+    if (gate && gate.d < 13) {
+      const eye = doorLocal(gate.portal, cam.position.x, cam.position.z);
+      const street = pavement(e, eye.u / (e.widthScale ?? 1), eye.d - headstart(e));
+      camera.position.set(street.x, e.z + cam.position.y - (e.hub ? 18 : 12), -street.y);
+      camera.rotation.y += gate.angle;
+    } else {
+      camera.position.copy(this.surface);
+      camera.position.y += 1.65;
+      camera.rotation.set(-0.04, this.mapYaw, 0, 'YXZ');
+    }
+    this.stream(gate && gate.d < 13 ? camera.position : this.surface);
+    const eye = gate && doorLocal(gate.portal, cam.position.x, cam.position.z);
+    const behind = eye && eye.d > (headstart(e) ? 7.6 : 4.28) && facing > 0.78;
+    // At the lower lift doors the street remains hidden, including when
+    // standing just outside the cabin in the underground corridor.
+    const exterior = gate && gate.d < 13 && !behind && (e.architecture !== 'lift' || this.lift.opening(true) > 0.02);
+    this.setOpening(exterior ? gate : undefined);
     camera.updateMatrixWorld(true);
   }
   private nextAnchor = new T.Vector3();
@@ -371,114 +721,66 @@ export class Metro {
       s.phase === 'dwell' && (s.aboard || !!s.next),
     );
   }
-  render(renderer: T.WebGLRenderer) {
-    // Crossing the sill happens during the last street frame. That frame
-    // still draws the stair projection, so hide it here before the return
-    // view samples the street from inside the station.
-    this.preview.hide();
-    const m = this.model!,
-      s = this.service!,
-      cam = m.camera;
+  render(renderer: T.WebGLRenderer, streetCamera: T.PerspectiveCamera, grade: ColourGrade | null) {
+    const m = this.model,
+      s = this.service ?? this.preview!;
+    const cam = m.camera,
+      street = m.optics.street;
     m.update(s);
     if (this.car) moveLift(this.car, this.lift);
     escalatorTime(this.clock);
-    const y = height(this.x, this.z, this.branches, this.reverse, this.lift.y),
-      sin = Math.sin(this.yaw),
-      cos = Math.cos(this.yaw);
-    const gate = this.gate();
-    let dist = 0,
-      cy = y + 1.57;
-    const insideLift = this.car && gate?.e.architecture === 'lift' && gate.d <= 4;
-    const range = this.z < 1.94 ? 2.05 : insideLift ? 1.83 : 3.42;
-    for (let d = 0.06; d <= range; d += 0.06) {
-      const x = this.x + d * sin,
-        z = this.z + d * cos;
-      if (!this.allows(x, z) || (gate && doorLocal(gate.portal, x, z).d < 0.2)) break;
-      dist = d;
-      cy = height(x, z, this.branches, this.reverse, this.lift.y) + 1.57 + Math.min(0.63, d * 0.19);
+    const { x, y, z } = this.feet;
+    const gate = this.service && this.gate();
+    const closedLift = gate?.e.architecture === 'lift' && gate.d <= 4.1 && this.lift.opening(false) < 0.02;
+    const landing = !!this.opening || (y > 7 && !!gate) || closedLift;
+    // Through the concourse floor only the stair by the paid gates can
+    // see the platform. Retain the floor mirror throughout the hall, but
+    // omit the train and its lights until approaching those gates.
+    const upper = landing || m.aboveTracks(x, y, z);
+    m.hideTracks(this.hall!, upper);
+    m.lightFor(x, y, z);
+    street.clear();
+    const lens = this.opening ? streetCamera : cam;
+    // Match the street's Lambert light through the landing, then let the
+    // overhead strips take over during the first metres of the descent.
+    const light = this.crowd.daylight;
+    light.doorPlane.value.w = 0;
+    if (this.opening) {
+      const {
+        e,
+        portal: { x, z, dx, dz },
+      } = this.opening;
+      const lift = e.architecture === 'lift';
+      const start = lift ? 0.39 : headstart(e) ? 4 : 3.12;
+      light.doorPlane.value.set(dx, dz, x * dx + z * dz - start, lift ? 1.5 : 3.5);
+      light.streetDirection.value
+        .subVectors(this.sun.position, this.sun.target.position)
+        .transformDirection(streetCamera.matrixWorldInverse);
+      light.streetSun.value.copy(this.sun.color).multiplyScalar(this.sun.intensity);
+      light.streetSky.value.copy(this.sky.color).multiplyScalar(this.sky.intensity);
+      light.streetGround.value.copy(this.sky.groundColor).multiplyScalar(this.sky.intensity);
     }
-    // When backed against a wall, raise the lens over the shoulder instead of entering the head.
-    const close = 1 - T.MathUtils.smoothstep(dist, 0.15, 1.4);
-    cy += close * (this.z < 2 ? 0.44 : 0.68);
-    if (insideLift) cy = Math.min(y + 2.33, cy);
-    const delta = cy - y;
-    cam.position.set(this.x + sin * dist, cy, this.z + cos * dist);
-    cam.rotation.set(
-      this.pitch - 0.39 * close - Math.atan2(delta - 1.57 - Math.min(0.63, dist * 0.19), dist + 1.3),
-      this.yaw,
-      0,
-      'YXZ',
-    );
-    cam.aspect = renderer.domElement.width / renderer.domElement.height;
-    cam.fov = 64 + Math.max(0, 2.3 - dist) * 13;
-    cam.updateProjectionMatrix();
-    m.lightFor(this.x, y, this.z);
-    // Keep the balustrade visible above the first treads from inside.
-    const cut = gate && headstart(gate.e) && gate.d < 13 ? gate.e : undefined;
-    if (cut !== this.cutting) {
-      this.balustrade?.removeFromParent();
-      this.balustrade?.traverse((o) => {
-        if (o instanceof T.InstancedMesh) o.dispose();
-      });
-      this.cutting = cut;
-      this.balustrade = cut ? this.streetBuilding(cut).clone() : undefined;
-      this.balustrade?.getObjectByName('surface-only')?.removeFromParent();
-      if (this.balustrade) m.scene.add(this.balustrade);
-    }
-    if (cut && this.balustrade && gate) {
-      const edge = entryPoint(gate.portal, 0, headstart(cut)),
-        b = this.balustrade;
-      b.position.set(edge.x, 12, edge.z);
-      b.rotation.y = Math.atan2(gate.portal.dx, gate.portal.dz);
-      // Looking out, the surface pass already contains the balustrade.
-      // Its retaining wall would otherwise pass between the lens and head.
-      b.scale.set(cut.widthScale ?? 1, 1, 1);
-      b.visible = doorLocal(gate.portal, cam.position.x, cam.position.z).d < gate.d;
-      // The rear parapet folds out of the shot when the follow camera
-      // crosses its near face. It remains present in the city and ascent.
-      const rear = b.getObjectByName('cut-rear');
-      if (rear) rear.visible = gate.d < 6.76;
-    }
-    const bg = m.scene.background;
-    m.optics.opening();
-    if (gate && gate.d < (cut ? 13 : 9) && (gate.e.architecture !== 'lift' || this.lift.opening(true) > 0.02)) {
-      const c = this.streetCam.copy(cam),
-        { u, d } = doorLocal(gate.portal, cam.position.x, cam.position.z);
-      const shift = headstart(gate.e);
-      const p = pavement(gate.e, u / (gate.e.widthScale ?? 1), Math.min(3.5, d - shift));
-      c.position.set(p.x, gate.e.z + clamp(cy - (gate.e.hub ? 18 : 12), 1.45, 2.18), -p.y);
-      c.rotation.y += gate.angle;
-      // The city's sky dome has a radius of 2500 m. Match its main lens.
-      c.near = 0.16;
-      c.far = 16000;
-      c.updateProjectionMatrix();
-      this.street.setSize(renderer.domElement.width, renderer.domElement.height);
-      const previous = renderer.getRenderTarget();
-      renderer.setRenderTarget(this.street);
-      const streetShell = cut && this.balustrade?.visible ? this.buildings.get(cut) : undefined;
-      if (streetShell) streetShell.visible = false;
-      try {
-        renderer.render(this.scene, c);
-      } finally {
-        if (streetShell) streetShell.visible = true;
-      }
-      renderer.setRenderTarget(previous);
-      m.scene.background = this.street.texture;
-      if (cut) m.optics.opening(this.street.texture, gate.portal, cut.widthScale);
+    grade?.begin(renderer, lens);
+    if (this.opening) street.capture(renderer, this.scene, streetCamera, this.opening, grade?.target.samples ?? 0);
+    else if (gate && (this.lift.busy || this.pace > 0.01 || streetBelt(x, z, this.branches, this.reverse))) {
+      street.prime(renderer, this.scene, streetCamera, gate.e, this.clock);
     }
     try {
-      this.crowd!.draw(renderer, s, this.reverse, this.clock, this.exchange, {
-        x: this.x,
-        z: this.z,
+      this.crowd.draw(renderer, s, this.service ? this.reverse : false, this.clock, this.exchange, {
+        x,
+        z,
         heading: this.heading,
         pace: this.pace,
         look: this.player.look,
         floor: y,
+        outside: !this.service,
+        landing: upper,
       });
-      m.optics.draw(renderer, m.scene, cam);
+      m.optics.draw(renderer, m.scene, cam, lens, landing);
+      grade?.present(renderer);
     } finally {
-      this.crowd!.street();
-      m.scene.background = bg;
+      this.crowd.street();
+      this.scene.add(this.figures.group);
     }
   }
   update(dt: number, input: Input) {
@@ -496,12 +798,25 @@ export class Metro {
     }
     this.lastPhase = s.phase;
     if (!s.aboard && this.z > 2 && this.z < 9.3 && input.consume('KeyQ') && s.next) s.select(s.line, -s.direction);
-    this.yaw += dt * 1.8 * (+input.isDown('ArrowLeft') - +input.isDown('ArrowRight'));
-    const dx = +input.isDown('KeyD') - +input.isDown('KeyA'),
-      dz = +input.isDown('KeyS') - +input.isDown('KeyW');
+    const dx = +input.isDown('KeyD', 'ArrowRight') - +input.isDown('KeyA', 'ArrowLeft'),
+      dz = +input.isDown('KeyS', 'ArrowDown') - +input.isDown('KeyW', 'ArrowUp');
     const running = input.isDown('ShiftLeft', 'ShiftRight');
     const stairs = flightAt(this.x, this.z, this.branches, this.reverse, this.clock);
-    const speed = this.lift.busy ? 0 : stairs ? (running ? 1.54 : 0.92) : running ? 4.4 : 2.25;
+    const entry = this.gate();
+    const atLanding = entry && entry.e.architecture !== 'lift' && entry.d < 4;
+    const speed = this.lift.busy
+      ? 0
+      : stairs
+        ? running
+          ? 1.54
+          : 0.92
+        : atLanding
+          ? running
+            ? 4.2
+            : 1.4
+          : running
+            ? 4.4
+            : 2.25;
     const step = (dt * speed) / Math.max(1, Math.hypot(dx, dz)),
       n = Math.max(1, Math.ceil(step / 0.065));
     const vx = (step * (dx * Math.cos(this.yaw) + dz * Math.sin(this.yaw))) / n,
@@ -525,6 +840,7 @@ export class Metro {
     }
     const distance = Math.hypot(this.x - ox, this.z - oz);
     this.pace = distance / Math.max(0.001, dt);
+    this.player.indoorStep(dt, this.pace);
 
     if (distance > 0.001) {
       const turn = Math.atan2(this.x - ox, this.z - oz) - this.heading;
@@ -533,20 +849,14 @@ export class Metro {
     if (this.z > 40 && this.transfer && Math.abs(this.x + 2) < 1.08) {
       // Opposite platforms share the same hall. Rotate the entire reference frame together.
       const p = opposite(this.x, this.z);
-      this.x = p.x;
-      this.z = p.z;
-      this.heading += P;
-      this.yaw += P;
+      this.turnFrame(p.x, p.z, P);
       this.service = new Service(s.station, serving(s.station)[this.reverse ? 0 : 1]);
       this.station();
     }
     const next = passageShift(this.x, this.z, this.branches, this.reverse);
     if (next) {
       // Keep the same absolute distance along the gallery as its local origin changes.
-      this.x = next.x;
-      this.z = next.z;
-      this.yaw += next.turn;
-      this.heading += next.turn;
+      this.turnFrame(next.x, next.z, next.turn);
       this.service = new Service(next.station, serving(next.station)[0]);
       this.station();
     }
@@ -557,105 +867,108 @@ export class Metro {
       const { e, angle } = gate;
       const p = pavement(e, gate.u / (e.widthScale ?? 1), gate.d - headstart(e));
       this.scene.add(this.figures.group);
+      const surface = e.hub ? e.z : (this.floors.at(p.x, p.y) ?? e.z);
+      this.view.rebase(
+        this.feet.set(this.x, this.floor(this.x, this.z), this.z),
+        this.nextAnchor.set(p.x, surface, -p.y),
+        angle,
+      );
+      this.frameAngle = 0;
       this.service = undefined;
-      this.panel.hidden = true;
-      document.body.classList.remove('underground');
       return {
         ...p,
         z: e.z,
         heading: this.heading + angle,
-        yaw: this.yaw + angle,
+        yaw: this.yaw,
         pace: this.pace,
-        pitch: clamp(-this.pitch, -0.3, 0.72),
+        phase: this.crowd.hero.phase,
+        pitch: this.view.pitch,
         station: e.station,
         number: e.number,
         passage: !!byPassageName(e.station),
       };
     }
-    this.hud();
   }
-  private hud() {
+  private turnFrame(x: number, z: number, turn: number) {
+    this.view.rebase(this.feet.set(this.x, 0, this.z), this.nextAnchor.set(x, 0, z), turn);
+    this.x = x;
+    this.z = z;
+    this.heading += turn;
+    this.frameAngle -= turn;
+  }
+  entrancePrompt(e: Entrance) {
+    const inward = Math.cos(this.mapYaw - e.angle) >= 0;
+    return L(
+      stationName(e.station) + ' ' + e.number + '口' + (inward ? ' · 步行进站' : ' · 出站'),
+      place(e.station) + (inward ? ' · Entrance ' + e.number + ' · Walk inside' : ' · Exit ' + e.number),
+    );
+  }
+  /** Keep the existing street label until the first tread is behind the walker. */
+  updateHud(hud: Hud) {
     const s = this.service!,
       lines = serving(s.station),
       gate = this.gate();
-    let msg: string;
+    if (gate && gate.d < (gate.e.architecture === 'lift' ? 1.68 : 4.25)) {
+      hud.setPrompt(this.entrancePrompt(gate.e));
+      return false;
+    }
+    let name = L(stationName(s.station), place(s.station)),
+      detail: string,
+      action: string;
     const path = passageAt(this.x, this.z, this.branches, this.reverse);
     if (gate?.e.architecture === 'lift' && gate.d <= 5) {
-      msg =
-        L(
-          stationName(s.station) + '  ' + gate.e.number + ' 号口  ·  无障碍电梯',
-          place(s.station) + '  ·  Accessible lift',
-        ) +
-        '\n' +
-        (this.lift.busy
-          ? this.lift.upward
-            ? L('上行至地面', 'Going up to street')
-            : L('下行至站厅', 'Going down to concourse')
-          : L('走入轿厢中部，开门后向前走', 'Walk into the lift, then through the opposite doors'));
+      detail = L(gate.e.number + ' 号口 · 无障碍电梯', 'Exit ' + gate.e.number + ' · Accessible lift');
+      action = this.lift.busy
+        ? this.lift.upward
+          ? L('上行至地面', 'Going up to street')
+          : L('下行至站厅', 'Going down to concourse')
+        : L('走入轿厢中部，开门后向前走', 'Walk into the lift, then through the opposite doors');
     } else if (path?.clear) {
       const { c, along } = path;
-      const info = path.exit
-        ? L(path.exit.number + ' 号口  ' + path.exit.landmark, 'Exit ' + path.exit.number)
+      name = L(c.name, place(c.north) + ' – ' + place(c.south));
+      detail = path.exit
+        ? L(path.exit.number + ' 号口 · ' + path.exit.landmark, 'Exit ' + path.exit.number)
         : L('步行通道', 'Pedestrian link');
-      msg =
-        L(c.name, c.north + ' – ' + c.south) +
-        '   ' +
-        info +
-        '\n' +
+      action =
         L(c.north + '站', place(c.north)) +
-        '  ' +
+        ' ' +
         Math.round(Math.max(0, along)) +
-        ' m    ·    ' +
+        ' m · ' +
         L(c.south + '站', place(c.south)) +
-        '  ' +
+        ' ' +
         Math.round(Math.max(0, c.length - along)) +
         ' m';
     } else if (s.station === railHub && this.z > 10) {
-      const d = Math.abs(this.x),
-        south = this.x > 0;
-      if (d > 29.65) {
-        const label = south ? L('南广场', 'South Square') : L('北站房', 'North Hall');
-        msg =
-          L('铁路苏州站  ·  到达大厅', 'Suzhou Railway Station  ·  Arrivals') +
-          '    ' +
-          label +
-          '\n' +
-          L(
-            '上楼  铁路进站' + (south ? ' / 游船码头' : '') + '     下楼  地铁 2 / 4 号线',
-            'Up to trains  ·  Down to metro lines 2 / 4',
-          );
+      if (Math.abs(this.x) > 29.65) {
+        const south = this.x > 0;
+        detail = south ? L('到达大厅 · 南广场', 'Arrivals · South Square') : L('到达大厅 · 北站房', 'Arrivals · North Hall');
+        action = L(
+          '上楼前往铁路进站口' + (south ? '和游船码头' : '') + ' · 下楼乘地铁 2 / 4 号线',
+          'Up to trains' + (south ? ' and ferry' : '') + ' · Down to metro lines 2 / 4',
+        );
       } else if (this.z > 42) {
-        msg =
-          L('苏州火车站   2 号线  ·  站台', 'Suzhou Railway Station  ·  Line 2') +
-          '\n' +
-          L('两端均在开放区外，乘 4 号线返回古城', 'Both directions outside play area  ·  Take Line 4 to Old Town');
+        detail = L('2 号线 · 站台', 'Line 2 · Platform');
+        action = L('两端均在开放区外，乘 4 号线返回古城', 'Both directions outside play area · Take Line 4 to Old Town');
       } else {
-        msg =
-          L('苏州火车站   4 号线站厅  ·  铁路换乘', 'Suzhou Railway Station  ·  Line 4') +
-          '\n' +
-          L(
-            '4 号口  南广场 / 码头    1a、2a  北站房    3 号口仅进站',
-            'Exit 4  South Square / Ferry    1a, 2a  North Hall    3  Entry only',
-          );
+        detail = L('4 号线站厅 · 铁路换乘', 'Line 4 · Railway interchange');
+        action = L(
+          '4 号口 南广场 / 码头 · 1a、2a 北站房 · 3 号口仅进站',
+          'Exit 4 South Square / Ferry · 1a, 2a North Hall · 3 Entry only',
+        );
       }
     } else if (this.z > 10) {
-      const other = lines.find((l) => l !== s.line);
-      const way = gate
-        ? L(gate.e.number + ' 口' + (gate.e.estimated ? '（估位）' : ''), 'Exit ' + gate.e.number)
+      detail = gate
+        ? L(gate.e.number + ' 号口' + (gate.e.estimated ? '（估位）' : ''), 'Exit ' + gate.e.number)
         : L('站厅', 'Concourse');
-      msg =
-        L(stationName(s.station) + '   ' + way, place(s.station) + '   ' + way) +
-        '\n' +
-        L('沿站台指示下楼   ·   黄牌指向出口', 'Follow signs down to platforms  ·  Yellow signs for exits');
-      if (other)
-        msg += L(
-          '   ·   ' + lines.map((l) => l.id).join(' / ') + ' 号线换乘',
-          '  ·  Transfer ' + lines.map((l) => l.id).join(' / '),
-        );
+      if (lines.length > 1) {
+        const route = lines.map((l) => l.id).join(' / ');
+        detail += L(' · ' + route + ' 号线换乘', ' · Transfer ' + route);
+      }
+      action = L('沿站台指示下楼 · 黄牌指向出口', 'Follow signs down to platforms · Yellow signs for exits');
     } else {
       const open = s.phase === 'dwell',
         door = atDoor(this.x);
-      const action = open
+      action = open
         ? s.aboard
           ? !s.next
             ? L('已到开放区最后一站，请下车，列车将等候', 'Last playable stop · Alight here · Train will wait')
@@ -669,19 +982,14 @@ export class Metro {
             ],
             s.phase,
           );
-      msg =
-        L(
-          s.line.id + ' 号线    ' + s.station + '   往' + s.destination,
-          'Line ' + s.line.id + '   ' + place(s.station) + ' → ' + place(s.destination),
-        ) +
-        '\n' +
-        action;
-      if (s.next) msg += L('  ·  下一站 ' + s.next, '  ·  Next ' + place(s.next));
+      detail = L(s.line.id + ' 号线 · 往' + s.destination, 'Line ' + s.line.id + ' → ' + place(s.destination));
+      if (s.next) action += L(' · 下一站 ' + s.next, ' · Next ' + place(s.next));
       if (!s.aboard && s.next && s.line.stops[s.line.stops.indexOf(s.station) - s.direction])
-        msg += L('   Q 换方向', '   Q Reverse');
+        action += L(' · 按 Q 换方向', ' · Press Q to reverse');
     }
     const guide = this.guide.instruction(s);
-    this.panel.textContent = guide ? msg + '\n' + guide : msg;
-    this.panel.style.borderColor = s.line.color;
+    hud.setLocation(name, detail, L('苏州轨道交通 · SUZHOU RAIL TRANSIT', 'SUZHOU RAIL TRANSIT'));
+    hud.setPrompt(guide ? action + '\n' + guide : action);
+    return true;
   }
 }

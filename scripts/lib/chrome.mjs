@@ -160,6 +160,7 @@ export async function cdp(url, timeoutMs = (+process.env.CDP_TIMEOUT_S || 300) *
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let id = 0;
   const pending = new Map();
+  const listeners = [];
   const failAll = (why) => { for (const { rej, timer } of pending.values()) { clearTimeout(timer); rej(new Error(why)); } pending.clear(); };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
@@ -168,11 +169,14 @@ export async function cdp(url, timeoutMs = (+process.env.CDP_TIMEOUT_S || 300) *
       pending.delete(msg.id);
       clearTimeout(timer);
       if (msg.error) rej(new Error(msg.error.message)); else res(msg.result);
-    }
+    } else if (msg.method) for (const fn of listeners) fn(msg);
   };
   ws.onclose = () => failAll('Chrome 的调试连接断了');
   return {
+    get connected() { return ws.readyState === WebSocket.OPEN; },
+    on: (fn) => listeners.push(fn),
     send: (method, params = {}, sessionId) => new Promise((res, rej) => {
+      if (ws.readyState !== WebSocket.OPEN) return rej(new Error('Chrome 的调试连接已关闭'));
       const n = ++id;
       const timer = setTimeout(() => {
         pending.delete(n);
@@ -181,6 +185,6 @@ export async function cdp(url, timeoutMs = (+process.env.CDP_TIMEOUT_S || 300) *
       pending.set(n, { res, rej, timer });
       ws.send(JSON.stringify({ id: n, method, params, ...(sessionId ? { sessionId } : {}) }));
     }),
-    close: () => { ws.onclose = null; failAll('已关闭'); ws.close(); },
+    close: () => { listeners.length = 0; ws.onclose = null; failAll('已关闭'); ws.close(); },
   };
 }

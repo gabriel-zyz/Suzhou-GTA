@@ -235,6 +235,56 @@ export function reflectInRail(root: T.Object3D) {
     if (!o.name.endsWith('_Floor')) o.layers.enable(roomLayer);
   });
 }
+
+// The door glass, upstairs seats and their reflections first appear as
+// the player walks through Entrance 4. A compile alone still leaves buffer
+// uploads and driver setup for that frame. Draw only the room layer on
+// the loader's small target in both clip states, even if the player will
+// reach the station by train. One seat or tread per batch is enough.
+export function prepareRailway(
+  renderer: T.WebGLRenderer,
+  scene: T.Scene,
+  building: T.Group,
+  figures: T.Group,
+) {
+  if (!building.parent?.visible) return;
+  const planes = renderer.clippingPlanes;
+  const shadows = renderer.shadowMap.needsUpdate;
+  const hidden: T.Object3D[] = [];
+  const culled: T.Mesh[] = [];
+  const counts = new Map<T.InstancedMesh, number>();
+  try {
+    for (const o of scene.children) if (o instanceof T.Light) o.layers.enable(roomLayer);
+    mirror.layers.set(roomLayer);
+    renderer.shadowMap.needsUpdate = false;
+    building.traverse((o) => {
+      if (!o.visible) {
+        hidden.push(o);
+        o.visible = true;
+      }
+      if (o instanceof T.Mesh && o.frustumCulled) {
+        culled.push(o);
+        o.frustumCulled = false;
+      }
+      if (o instanceof T.InstancedMesh && o.count > 1) {
+        counts.set(o, o.count);
+        o.count = 1;
+      }
+    });
+    for (const clipping of [planes, clip]) {
+      renderer.clippingPlanes = clipping;
+      renderer.compile(figures, mirror, scene);
+      renderer.render(scene, mirror);
+    }
+  } finally {
+    for (const [o, count] of counts) o.count = count;
+    for (const o of culled) o.frustumCulled = true;
+    for (const o of hidden) o.visible = false;
+    renderer.shadowMap.needsUpdate = shadows;
+    renderer.clippingPlanes = planes;
+  }
+}
+
 export function railReflection(
   renderer: T.WebGLRenderer,
   scene: T.Scene,

@@ -124,6 +124,10 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   await run('m.service.tick(7);m.service.tick(1);m.service.time=21.9999');
   for (let i = 0; i < 120 && !(await evaluate('__game.metro.service.phase==="dwell"')); i++) await sleep(100);
   await check('m.service.station==="北寺塔"&&m.service.next==="察院场"');
+  // The surface walker's last position is still inside the railway hall.
+  // Let the street update follow the train, then check it has left home.
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+  await check('g.scene.getObjectByName("South interior")?.visible===false');
   await walk(P, 'z', 4);
   await run('m.service.select(m.service.line,-1);m.service.tick(6);m.service.tick(1)');
   await walk(0, 'z', 0.06);
@@ -146,6 +150,7 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   await walk(0, 'z', 16);
   await walk(-P / 2, 'x', 79);
   await snap('rail-streetview');
+  await check('g.scene.getObjectByName("South interior")?.visible===true');
   await leave('4');
   await snap('rail-1f');
   await rail(16, 76);

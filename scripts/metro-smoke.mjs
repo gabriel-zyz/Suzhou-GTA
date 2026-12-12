@@ -9,7 +9,9 @@ const OUT = join(ROOT, 'data/cache/shots');
 mkdirSync(OUT, { recursive: true });
 import { accessTrip } from './lib/metro-access.mjs';
 import { auditEntrances } from './lib/metro-audit.mjs';
+import { seamTrip } from './lib/metro-seam.mjs';
 const access = process.argv.includes('--access');
+const lift = process.argv.includes('--lift');
 import { hubTrip } from './lib/metro-hub.mjs';
 const hub = process.argv.includes('--hub');
 import { cdp, gpuFlags, launchChrome } from './lib/chrome.mjs';
@@ -60,8 +62,9 @@ try {
     source:
       "window.metroTestErrors=[];window.addEventListener('unhandledrejection',e=>metroTestErrors.push(String(e.reason)));window.addEventListener('error',e=>metroTestErrors.push(e.message));const realError=console.error;console.error=(...a)=>{if(a[0] instanceof Error || String(a[0]).includes('Program')||String(a[0]).includes('WebGL'))metroTestErrors.push(a.join(' '));realError(...a)};Object.defineProperty(document, 'hidden', { get: () => false }); Object.defineProperty(document, 'visibilityState', { get: () => 'visible' });",
   });
+  const spawn = process.env.ENTRY ?? (hub ? '苏州火车站4口' : lift ? '南门站4口' : access ? '北寺塔站3口' : '南门站1口');
   await send('Page.navigate', {
-    url: `${base}?spawn=${hub ? '苏州火车站4口' : access ? '北寺塔站3口' : '南门站1口'}&lang=zh${process.env.QUERY ? `&${process.env.QUERY}` : ''}`,
+    url: `${base}?spawn=${encodeURIComponent(spawn)}&lang=zh${process.env.QUERY ? `&${process.env.QUERY}` : ''}`,
   });
   for (let i = 0; i < 460 && !(await evaluate('!!(window.__game && window.__game.traffic)').catch(() => false)); i++) {
     if (i % 12 === 10) {
@@ -80,7 +83,7 @@ try {
     if (errors?.length) throw Error(name + ' ' + errors.join(' '));
     const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90 });
     writeFileSync(join(OUT, 'metro-' + name + '.jpg'), Buffer.from(shot.data, 'base64'));
-    await run('return document.getElementById("metro").innerText');
+    await run('return [g.hud.promptText,document.getElementById("street").innerText]');
   };
   const check = async (expr) => {
     if (!(await evaluate('(()=>{const g=__game,m=g.metro;return ' + expr + '})()'))) throw Error(expr);
@@ -119,7 +122,15 @@ try {
     if (!Array.isArray(ok) || Math.abs(ok[axis === 'x' ? 0 : 1] - (end === 40.15 ? 64 - end : end)) > 0.095)
       throw Error('Path blocked ' + axis + ' ' + end);
   };
-  if (process.argv.includes('--audit')) {
+  if (process.argv.includes('--seam')) {
+    await seamTrip({ evaluate, OUT });
+    if (process.argv.includes('--repeat')) {
+      // Immediately turn on the pavement and walk back to the same
+      // entrance. No reload or position write between the two trips.
+      writeFileSync(join(OUT, 'metro-seam-first.json'), readFileSync(join(OUT, 'metro-seam.json')));
+      await seamTrip({ evaluate, OUT, repeat: true });
+    }
+  } else if (process.argv.includes('--audit')) {
     await auditEntrances({ entries, evaluate, snap, OUT });
   } else if (access) {
     await accessTrip({ evaluate, run, check, snap, sleep, walk });

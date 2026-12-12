@@ -168,9 +168,11 @@ export class MetroModel {
   private exhibits = exhibition();
   decals = stickers();
   scene = new T.Scene();
-  camera = new T.PerspectiveCamera(67, 1, 0.035, 185);
+  static readonly near = 0.035;
+  camera = new T.PerspectiveCamera(67, 1, MetroModel.near, 185);
   train = new T.Group();
   platform = new T.Group();
+  private trackLevel = new T.Group();
   tunnel = new T.Group();
   doors = [new T.Group(), new T.Group()];
   screens = [new T.Group(), new T.Group()];
@@ -227,6 +229,12 @@ export class MetroModel {
     const lights = this.longTrain.children.filter((c) => c instanceof T.PointLight);
     for (const lamp of lights) this.train.add(lamp.clone());
     this.captureInterior(renderer);
+    // Nothing at track level is visible from a street flight. Group the
+    // hidden geometry *and its lights* so the landing uses a small shader.
+    for (const child of this.scene.children.slice()) {
+      if (!(child instanceof T.HemisphereLight)) this.trackLevel.add(child);
+    }
+    this.scene.add(this.trackLevel);
     const key = this.keyLight;
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -238,6 +246,16 @@ export class MetroModel {
     key.shadow.intensity = 0.78;
     this.scene.add(key, key.target);
     this.lightFor(0, 0, 0);
+  }
+
+  aboveTracks(x: number, y: number, z: number) {
+    return y >= 6 && (z > 27 || Math.abs(x - 2) > 6);
+  }
+
+  hideTracks(hall: T.Group, active: boolean) {
+    const host = active ? this.scene : this.platform;
+    if (hall.parent !== host) host.add(hall);
+    this.trackLevel.visible = !active;
   }
 
   // A stable light in the room frame: orbiting the camera cannot rotate a person's shadow.

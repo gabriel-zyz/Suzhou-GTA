@@ -275,6 +275,15 @@ const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const;
 const UP = new THREE.Vector3(0, 1, 0), EAST = new THREE.Vector3(1, 0, 0);
 const TMP_A = new THREE.Vector3(), TMP_B = new THREE.Vector3(), TMP_C = new THREE.Vector3();
 
+/** Hedge squares are built progressively. Use just one leaf to initialise
+ * their material during the loading pass, before a square exists. */
+export function hedgeSample(): THREE.Mesh | null {
+  if (!REAL_GREENS) return null;
+  const card = new Cards();
+  card.add(UP, EAST, 0, 0.2, UP, 1, 1, 1, [0, 0], false, () => {});
+  return card.mesh(realHedgeMaterial(HEDGE_LIGHT, HEDGE_ALBEDO));
+}
+
 /** What the hedges and lawns came to, for the shots' EVAL (window.__greens). */
 export const GREENS: Record<string, number> = {};
 if (REAL_GREENS) (globalThis as { __greens?: Record<string, number> }).__greens = GREENS;

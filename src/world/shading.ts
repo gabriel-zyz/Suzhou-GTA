@@ -109,11 +109,11 @@ export class StreetCube {
   }
 
   /** Renders the next face from where `camera` stands; the map is whole again every six frames. */
-  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+  step(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, prime = false): void {
     // (Every other call, ISSUES V48: with the walls and roofs really drawn into it a face costs some 3 ms on the frames
     // that draw one; half as often the whole cube is new again within a second and a bit, which blurred reflections
     // don't show.)
-    if (CUBE_LIT && STREET.k.value > 0 && (this.calls++ & 1)) return;
+    if (!prime && CUBE_LIT && STREET.k.value > 0 && (this.calls++ & 1)) return;
     this.rig.position.copy(camera.position);
     this.rig.updateMatrixWorld(true);
     // (three.js leaves out the lights a camera's layers don't see, as it does meshes: the cube's cameras see only

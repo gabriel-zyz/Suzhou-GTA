@@ -182,6 +182,7 @@ const EXHAUST_DISTANCE = 70;
  */
 const WALK = 4;
 const SLOW = 5;
+const widthBucket = (hw: number): number => hw < 0.4 ? 0 : hw < 0.8 ? 1 : hw < 1.1 ? 2 : 3;
 const laneClass = (type: VehicleType, model: number): number => {
   if (type !== VehicleType.Car) return type;
   const lane = CARS[model]?.lane;
@@ -1126,7 +1127,7 @@ export class Traffic {
   canDrive(type: number, e: GraphEdge, hw = SPEC[type as VehicleType]?.hw ?? 0.95): boolean {
     if (!this.allows(type, e)) return false;
     // By lane class and how wide (an e-bike and a three-wheeler share lanes, not clearances).
-    const key = (e.id * 8 + type) * 4 + (hw < 0.4 ? 0 : hw < 0.8 ? 1 : hw < 1.1 ? 2 : 3);
+    const key = (e.id * 8 + type) * 4 + widthBucket(hw);
     let ok = this.drivable.get(key);
     if (ok !== undefined) return ok;
     ok = true;
@@ -1774,6 +1775,24 @@ export class Traffic {
   }
 
   /**
+   * One-off road searches for rare cars could stall a walk underground
+   * half a minute after the game started. Prime only buckets with a single
+   * width. For shared ones keep the first actual vehicle's clearance,
+   * without drawing any random numbers or adding cars (ISSUES B252).
+   */
+  prepareRoutes(): void {
+    const groups = new Map<number, { cls: number; hw: number; shared: boolean }>();
+    CARS.forEach((car, model) => {
+      if (!car.traffic) return;
+      const cls = laneClass(VehicleType.Car, model), hw = carSpec(model).hw;
+      const key = cls * 4 + widthBucket(hw), group = groups.get(key);
+      if (!group) groups.set(key, { cls, hw, shared: false });
+      else if (hw !== group.hw) group.shared = true;
+    });
+    for (const { cls, hw, shared } of groups.values()) if (!shared) this.deadTable(cls, hw, false);
+  }
+
+  /**
    * Whether every way on from a leg ends in a dead end for this vehicle: a street end that is no way out of town and
    * meets no other street it may drive (a pedestrian street, paving or a lane too narrow), or legs leading only to such.
    * Motor traffic doesn't turn into them (no turning round on the spot at the end, ISSUES V45). Worked out once per lane
@@ -1781,7 +1800,11 @@ export class Traffic {
    * all of whose ways on are dead, until none is left to add.
    */
   private deadLeg(cls: number, hw: number, leg: Leg, out = false): boolean {
-    const bucket = hw < 0.4 ? 0 : hw < 0.8 ? 1 : hw < 1.1 ? 2 : 3, key = (cls * 4 + bucket) * 2 + (out ? 1 : 0);
+    return this.deadTable(cls, hw, out)[leg.edge.id * 2 + (leg.dir > 0 ? 1 : 0)] === 1;
+  }
+
+  private deadTable(cls: number, hw: number, out: boolean): Uint8Array {
+    const key = (cls * 4 + widthBucket(hw)) * 2 + (out ? 1 : 0);
     let dead = this.dead.get(key);
     if (!dead) {
       const E = this.graph.edges, n = E.length * 2;
@@ -1807,7 +1830,7 @@ export class Traffic {
       }
       this.dead.set(key, dead);
     }
-    return dead[leg.edge.id * 2 + (leg.dir > 0 ? 1 : 0)] === 1;
+    return dead;
   }
 
   /**

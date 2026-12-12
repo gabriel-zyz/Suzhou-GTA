@@ -339,6 +339,7 @@ function balustrade(geo: Geo, a: [number, number], b: [number, number], y0: numb
 
 export interface StationSquareParts {
   group: THREE.Group;
+  railway: THREE.Group;
   /** Walls for the collider ([x0, y0, x1, y1, top] each). */
   colliders: number[];
   /** The square's trees, for world.trees ([x, y, scale, kind] each). */
@@ -382,7 +383,7 @@ export function buildStationSquare(layout: StationLayout, terrain: Terrain, worl
 
   // ---------- the station ----------
   const H = SQUARE.hall, hb = base;
-  mountRailway(layout, group, colliders);
+  const railway = mountRailway(layout, group, colliders);
   const sr = stationSigns(anisotropy);
   const sign = (kind: SignKind, pts: [V, V, V, V]) => {
     const [u0, v0, du, dv] = sr.rect[kind];
@@ -662,7 +663,7 @@ export function buildStationSquare(layout: StationLayout, terrain: Terrain, worl
   group.add(statues.group);
   colliders.push(...statues.colliders);
 
-  return { group, colliders, trees, paths: walkPaths(layout) };
+  return { group, railway, colliders, trees, paths: walkPaths(layout) };
 }
 
 /** Shared between builds in a session (the atlas is the same each time). */

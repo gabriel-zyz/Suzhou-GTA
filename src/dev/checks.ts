@@ -3895,6 +3895,10 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     if (!titles().includes('开车') || titles().includes('走路')) bad.push(`开车时 H 弹出的是 ${titles()}`);
     hud.setHelpMode('swim');
     if (!titles().includes('游泳') || titles().includes('开车')) bad.push(`游泳时 H 弹出的是 ${titles()}`);
+    hud.setHelpMode('metro');
+    const metroKeys = [...helpEl.querySelectorAll('kbd')].map((k) => k.textContent);
+    if (!titles().includes('地铁') || titles().includes('走路') || metroKeys.includes('T') ||
+        !['M', 'V', 'C', 'Q', 'W'].every((key) => metroKeys.includes(key))) bad.push(`地铁里 H 弹出的是 ${titles()}，按键 ${metroKeys}`);
     hud.toggleHelp('foot');
     if (hud.helpShown) bad.push('再按 H 没收起来');
     // The pause menu: up, the same Esc doesn't shut it, settings take and are kept.

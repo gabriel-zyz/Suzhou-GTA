@@ -1,11 +1,9 @@
-import { threshold, hallFor, entryPoint, layouts, byPassageName, lane, side, passageFor } from './path';
+import { layouts, byPassageName, lane, side, passageFor } from './path';
 import * as T from 'three';
 import type { Rescue } from '../player/rescue';
-import { bearing, headstart, porch } from './porch';
+import { bearing, porch } from './porch';
 import { canopy } from './canopy';
 import { Parts } from './model';
-import { LiftRide } from './liftRide';
-import { moveLift } from './lift';
 
 export interface Entrance {
   station: string;
@@ -57,6 +55,7 @@ export function matchStair(e: Entrance) {
   branch.belts = e.belts =
     style === 'basin' && width >= 1.42 ? 2 : ['wave', 'skylight', 'basin'].includes(style) && width >= 1.12 ? 1 : 0;
 }
+export const landingHeight = 0.033;
 export class EntranceFloors {
   private bins = new Map<number, Entrance[]>();
   add(e: Entrance, rescue: Rescue) {
@@ -96,7 +95,7 @@ export class EntranceFloors {
     if (group)
       for (const e of group) {
         const { u, d } = local(e, x, y);
-        if (Math.abs(u) < e.half! && d >= -e.apron! && d <= 4.1) return e.z + (d >= 0 ? 0.033 : 0.014);
+        if (Math.abs(u) < e.half! && d >= -e.apron! && d <= 4.1) return e.z + (d >= 0 ? landingHeight : 0.014);
       }
     return null;
   }
@@ -220,85 +219,4 @@ export function pavilion(e: Entrance) {
     }
   g.updateMatrixWorld(true);
   return g;
-}
-
-// Project the stairwell through the actual opening, even before the walker reaches it.
-export class StairView {
-  private scene = new T.Scene();
-  private cam = new T.PerspectiveCamera();
-  private buffer = new T.WebGLRenderTarget(512, 512);
-  private window = new T.Mesh(new T.PlaneGeometry(2.96, 2.83), new T.MeshBasicMaterial({ map: this.buffer.texture }));
-  private station = '';
-  hide() {
-    this.window.visible = false;
-  }
-  release(station: string) {
-    if (station !== this.station) return;
-    const old = this.scene.getObjectByName('layout');
-    old?.traverse((c) => {
-      if (c instanceof T.InstancedMesh) c.dispose();
-    });
-    old?.removeFromParent();
-    this.station = '';
-    this.hide();
-  }
-  constructor(city: T.Scene) {
-    const sun = new T.DirectionalLight(0xfff6ea, 1.24);
-    sun.position.set(3, 8, 2);
-    this.scene.add(sun, new T.HemisphereLight(0xfffcf2, 0x8393a1, 1.22));
-    this.window.visible = false;
-    city.add(this.window);
-  }
-  draw(renderer: T.WebGLRenderer, eye: T.Vector3, e: Entrance | undefined, hall?: T.Group) {
-    this.window.visible = false;
-    if (!e || !hall) return;
-    const { u, d } = local(e, eye.x, -eye.z),
-      elevator = e.architecture === 'lift',
-      depth = elevator ? 0.27 : 3.96,
-      distance = depth - d,
-      h = eye.y - e.z,
-      shift = headstart(e);
-    if (shift ? h < 0.17 : distance < 0.1 || Math.abs(u) > distance + 2) return;
-    const hallName = hallFor(e.station, e.number);
-    if (this.station !== hallName) {
-      this.release(this.station);
-      const layout = hall.clone();
-      const lift = layout.getObjectByName('lift-car');
-      if (lift) {
-        const ready = new LiftRide();
-        ready.reset(true);
-        moveLift(lift, ready);
-      }
-      layout.name = 'layout';
-      layout.position.set(0, 0, 0);
-      layout.rotation.y = 0;
-      this.scene.add(layout);
-      this.station = hallName;
-    }
-    const portal = threshold(e.station, e.number, false, hallFor(e.station, e.number));
-    const scale = e.widthScale ?? 1;
-    const pos = entryPoint(portal, u * scale, d + shift),
-      cam = this.cam;
-    cam.position.set(pos.x, (e.hub ? 18 : 12) + h, pos.z);
-    // A low balustrade has no imaginary vertical 'door'. Sight rays pass
-    // down through the horizontal hole at the first riser, from any side.
-    cam.rotation.set(shift ? -Math.PI / 2 : 0, Math.atan2(portal.dx, portal.dz), 0, 'YXZ');
-    if (shift)
-      cam.projectionMatrix.makePerspective((-1.478 - u) * scale, (1.478 - u) * scale, 3.968 - d, 0.523 - d, h - 0.057, 120);
-    else {
-      const half = elevator ? 0.7992 : 1.48;
-      cam.projectionMatrix.makePerspective((-half - u) * scale, (half - u) * scale, 2.83 - h, -h, distance, 120);
-    }
-    cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
-    const old = renderer.getRenderTarget();
-    renderer.setRenderTarget(this.buffer);
-    renderer.render(this.scene, cam);
-    renderer.setRenderTarget(old);
-    const p = pavement(e, 0, shift ? 2.2455 : depth);
-    this.window.position.set(p.x, e.z + (shift ? 0.057 : 1.415), -p.y);
-    this.window.rotation.set(shift ? -Math.PI / 2 : 0, e.angle, 0, 'YXZ');
-    this.window.scale.set(elevator ? 0.54 : (e.widthScale ?? 1), shift ? 3.445 / 2.83 : 1, 1);
-    this.window.visible = true;
-    this.window.updateMatrixWorld(true);
-  }
 }

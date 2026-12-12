@@ -151,6 +151,15 @@ export class Interiors {
   private readonly candidates: { d: number; f: Fitted }[] = [];
   private readonly scaleOf = CHARACTERS.map((c) => c.scale);
 
+  /** A shop shell can first stream in while walking onto a station
+   * landing. Prefilter its street reflection during the loading pass. */
+  glassSample() {
+    if (!this.glass.envMap) return null;
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), this.glass);
+    pane.receiveShadow = true;
+    return pane;
+  }
+
   constructor(private readonly shops: Shops, anisotropy: number, private readonly fronts: ShopFronts | null = null) {
     this.far.name = 'shop-plugs';
     this.near.name = 'shop-interiors';

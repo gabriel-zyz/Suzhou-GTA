@@ -148,7 +148,7 @@ export class Hud {
   setHelpMode(mode: ControlMode): void {
     if (this.help.hidden || mode === this.helpMode) return;
     this.helpMode = mode;
-    this.help.innerHTML = controls().filter((g) => g.modes.includes(mode)).map(groupHtml).join('') + L('<div class="keys-foot">完整说明在暂停菜单里（<kbd>Esc</kbd>）· <kbd>H</kbd> 收起</div>', '<div class="keys-foot">All the keys are in the pause menu (<kbd>Esc</kbd>) · <kbd>H</kbd> to hide</div>');
+    this.help.innerHTML = controls(mode).filter((g) => g.modes.includes(mode)).map(groupHtml).join('') + L('<div class="keys-foot">完整说明在暂停菜单里（<kbd>Esc</kbd>）· <kbd>H</kbd> 收起</div>', '<div class="keys-foot">All the keys are in the pause menu (<kbd>Esc</kbd>) · <kbd>H</kbd> to hide</div>');
   }
 
   get helpShown(): boolean {

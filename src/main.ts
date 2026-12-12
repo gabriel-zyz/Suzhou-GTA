@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import './style.css';
 import { ColourGrade } from './grade';
 import { Environment, PBR, StreetCube } from './world/shading';
+import { hedgeSample } from './world/realGreens';
 import { installCascades, nearCascadeLight } from './world/cascades';
 import { KNOB as REAL_KNOB, REAL, installReal, realEnv, realLight, softRadius } from './world/realLook';
 import { batchStatic } from './world/meshBuilder';
@@ -420,7 +421,8 @@ async function main(): Promise<void> {
   const clReplaced = [...canglangReplaced(world), ...wangshiReplaced(world)]; // (and 网师园's office: wangshi.ts, B249)
   const gardenRooms = new Set([...(gardenVisit?.open ?? []), ...(lionVisit?.open ?? []), ...(yyHouse >= 0 ? [yyHouse] : []), ...clReplaced]);
   if (gardenVisit) scene.add(gardenVisit.glass());
-  if (lionVisit) scene.add(lionVisit.rockery());
+  const lionRocks = lionVisit?.rockery();
+  if (lionRocks) scene.add(lionRocks);
   const terrain = new Terrain(world, [...(museumHall ? [museumHall.terrace] : []), ...(gardenVisit?.landings ?? []), ...(lionVisit?.floors ?? [])]);
   gardenVisit?.connect(terrain);
   if (world.mounds?.length) terrain.setMounds(world.mounds);
@@ -623,6 +625,14 @@ async function main(): Promise<void> {
   walls.addSolid(pjGate.userData.colliders ?? []);
   scene.add(pjGate);
   scene.add(pjFronts, pjPosts, buildPingjiangNight(world, terrain), buildPingjiangGalleries(world, terrain), buildPingjiangBackWalls(world, terrain), buildPingjiangBanners(pjBanners, (x, y) => terrain.heightAt(x, y)));
+  const shopSigns = [
+    buildArchwayPlaques(world, anisotropy),
+    buildGuanqianOutlines(world, (x, y) => terrain.heightAt(x, y)),
+    buildMeiluo(world, (x, y) => terrain.heightAt(x, y)),
+    buildTaijianSigns(world, (x, y) => terrain.heightAt(x, y), fronts.lanterns),
+    beiju,
+    buildGongxiang(world, (x, y) => terrain.heightAt(x, y)),
+  ];
   scene.add(
     fringes,
     litter.group,
@@ -643,12 +653,7 @@ async function main(): Promise<void> {
     finds.group,
     dutySites.group,
     buildGardenDetails(world, anisotropy),
-    buildArchwayPlaques(world, anisotropy),
-    buildGuanqianOutlines(world, (x, y) => terrain.heightAt(x, y)),
-    buildMeiluo(world, (x, y) => terrain.heightAt(x, y)),
-    buildTaijianSigns(world, (x, y) => terrain.heightAt(x, y), fronts.lanterns),
-    beiju,
-    buildGongxiang(world, (x, y) => terrain.heightAt(x, y)),
+    ...shopSigns,
     buildYiyuan(world, anisotropy),
     buildCanglang(world, anisotropy),
     daoxiang,
@@ -820,6 +825,9 @@ async function main(): Promise<void> {
   cull.add(groundBits.group, 150);
   cull.add(landmarks, 1000);
   cull.add(rocks, 450);
+  // The dense relief inside the Lion Grove follows the other garden stones.
+  // A turn to look out of a basement should not upload it from across town.
+  if (lionRocks) cull.add(lionRocks, 450);
   cull.add(fleet.detailed, VEHICLE_DETAIL_DISTANCE);
   cull.add(fleet.plain, 900, VEHICLE_DETAIL_DISTANCE);
   cull.add(boats.group, 1200);
@@ -1157,7 +1165,7 @@ async function main(): Promise<void> {
   const openMap = () => {
     const p=metro.service?metro.surface:player.position;
     if(metro.service&&minimap.target)planRoute(p.x,-p.z);
-    bigMap.open(p.x,-p.z,driver?driver.vehicle.heading:player.heading);
+    bigMap.open(p.x, -p.z, metro.service ? metro.mapHeading : driver ? driver.vehicle.heading : player.heading);
   };
 
   // ---------- pause (ISSUES P48) ----------
@@ -1276,7 +1284,7 @@ async function main(): Promise<void> {
   }, pavements,
   (x, y) => shops.roomAt(x, y) !== null || (station?.floorAt(x, y) ?? null) !== null || !!museumHall?.inside(x, y),
   (x, y) => inTown(x, y) || atStation(x, y), gardenRooms);
-  const metro = new Metro(scene, rescue, minimap, inTown, figures, player, station);
+  const metro = new Metro(scene, rescue, minimap, inTown, figures, player, station, view, sun, skyLight);
   if(station){
     const [x,y]=station.frame.at(0,150);
     rain.cover?.shelter(x,y,station.data.a,228,208,24);
@@ -2342,6 +2350,7 @@ async function main(): Promise<void> {
   };
   /** What the player is doing, for the keys H shows (ISSUES P48). */
   const controlMode = (): ControlMode =>
+    metro.service ? 'metro' :
     player.swim ? 'swim' : ferry && ferry.riding >= 0 ? 'boat' : riding ? 'ride' : driver ? (isCycle(driver.vehicle.type) ? 'cycle' : 'drive') : 'foot';
   /** Facing something to climb over (ISSUES P48), looked at a few times a second; and how long they've been in the water. */
   let vaultHint: 'over' | 'up' | null = null, vaultTimer = 0, swimTime = 0;
@@ -2356,6 +2365,40 @@ async function main(): Promise<void> {
   };
   /** For measuring (scripts/fps-compare.mjs): leave out the water's reflection or the colour grade. */
   const tweaks = { noReflection: false, noGrade: false };
+  hud.setLoading(L('正在准备地铁站和列车…', 'Preparing metro stations and trains…'));
+  await Promise.all([nextFrame(), cruise.ready]);
+  traffic.prepareRoutes();
+  cull.apply(player.position);
+  for (const light of [sun, sunNear]) {
+    light.position.copy(player.position).add(sunOffset);
+    light.target.position.copy(player.position);
+  }
+  // These small static groups have their own sign, glass and stencil materials.
+  // A single turn at a street opening can bring them all into the frustum.
+  const streetDetails: THREE.Object3D[] = [canals, xmCourt.group, ...shopSigns, daoxiang, tileShop];
+  if (danceHall) streetDetails.push(danceHall.group);
+  // One batch per material is enough to initialise the street lamps and
+  // foliage. Drawing every tile in a loading pass exhausts smaller GPUs.
+  const batches = new Set<THREE.Material>();
+  for (const group of [props.near, props.far, props.small]) group.traverse((part) => {
+    if (part instanceof THREE.InstancedMesh && !batches.has(part.material)) {
+      batches.add(part.material);
+      streetDetails.push(part);
+    }
+  });
+  const samples = [hedgeSample(), interiors.glassSample()];
+  for (const sample of samples) if (sample) {
+    scene.add(sample);
+    streetDetails.push(sample);
+  }
+  try {
+    metro.prepare(renderer, streetCube, grade?.target.samples ?? 0, streetDetails, square?.railway);
+  } finally {
+    for (const sample of samples) {
+      sample?.removeFromParent();
+      sample?.geometry.dispose();
+    }
+  }
   (window as unknown as { __game: unknown }).__game = {
     metro, world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, ruiguangLegend, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
     pavements, fronts, signs, posts, danceHall, amenities, finds, sites, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
@@ -2441,16 +2484,18 @@ async function main(): Promise<void> {
     const esc = input.consume('Escape'), pKey = input.consume('KeyP');
     if (pause.isOpen) {
       // The frame as it stood, once more, copied in behind the menu.
-      if (pause.needsShot && metro.service) {
-        metro.render(renderer);
+      if (pause.needsShot && grade && !tweaks.noGrade) {
+        grade.present(renderer);
+        pause.snap(renderer.domElement);
+      } else if (pause.needsShot && metro.visible) {
+        metro.render(renderer, camera, null);
         pause.snap(renderer.domElement);
       } else if (pause.needsShot) {
         scene.updateMatrixWorld();
         uploadSkinRows(renderer);
         if (!tweaks.noReflection) reflection?.render(renderer, scene, camera, waterInView);
         renderer.shadowMap.needsUpdate = true;
-        if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
-        else renderer.render(scene, camera);
+        renderer.render(scene, camera);
         pause.snap(renderer.domElement);
       }
       if (esc || pKey) pause.key();
@@ -2458,7 +2503,8 @@ async function main(): Promise<void> {
       prof?.lap('paused');
       return;
     }
-    const underground = !!metro.service;
+    let underground = !!metro.service;
+    let emerged = false;
     if (underground) {
       if(input.consume('KeyM')||(bigMap.isOpen&&esc)){
         if(bigMap.isOpen)bigMap.close();else openMap();
@@ -2468,19 +2514,14 @@ async function main(): Promise<void> {
       if (esc || pKey) { pause.open(); input.endFrame(); return; }
       const exit = metro.update(dt, input);
       if (exit) {
-        routeTimer=0;
-        player.resumeWalk(exit.x, exit.y, exit.heading, exit.z,exit.pace);
-        view.yaw = exit.yaw;
-        view.pitch=exit.pitch;
+        routeTimer = locationTimer = 0;
+        player.resumeWalk(exit.x, exit.y, exit.heading, exit.z, exit.pace, exit.phase, dt);
         Object.assign(lastInside, { x: exit.x, y: exit.y });
         rescue.reset();
-        view.cut();
-        hud.flash(L(stationName(exit.station)+' '+exit.number+'口',placeName(exit.station)+' · Exit '+exit.number));
-        input.endFrame();
-        return;
+        // The last station step already spent dt. Draw the street in this same frame.
+        underground = false;
+        emerged = true;
       }
-      // Stream the city around the current station without putting a second player on its streets.
-      metro.focusStreet(camera);
     }
     // The big map (M, ISSUES P47): while it is open the game stands still.
     if (!underground && (input.consume('KeyM') || (bigMap.isOpen && esc))) {
@@ -2494,7 +2535,13 @@ async function main(): Promise<void> {
     }
     // The time of day goes on (and with it the weather and the light), but not while paused or on the map.
     clock.tick(dt);
-    if(station)moveRailway(station,dt,player.position.x,-player.position.z,clock.minutes,crowd.peds);
+    if (station) {
+      // The street walker stays at the departure stop during a ride.
+      // Stream the halls at the current stop before the first glimpse
+      // through the stairs, without opening surface doors from below.
+      const at = underground ? metro.surface : player.position;
+      moveRailway(station, dt, at.x, -at.z, clock.minutes, crowd.peds, !underground);
+    }
     weather.tick((clock.minutes - weatherAt + 1440) % 1440, clock.day, clock.minutes);
     weatherAt = clock.minutes;
     danceHall?.update(clock.minutes, dt);
@@ -2529,7 +2576,7 @@ async function main(): Promise<void> {
     if (input.consume('KeyH')) hud.toggleHelp(controlMode());
     else if (hud.helpShown) hud.setHelpMode(controlMode());
     // The camera (ISSUES P46): V steps through the views, C held looks back, [ and ] the mouse's sensitivity.
-    if (!underground && input.consume('KeyV')) hud.flash(`${L('视角：', 'View: ')}${view.cycleView()}`);
+    if (input.consume('KeyV')) hud.flash(`${L('视角：', 'View: ')}${view.cycleView()}`);
     view.lookBack = input.isDown('KeyC');
     if (input.consume('BracketLeft')) hud.flash(`${L('镜头灵敏度', 'Mouse sensitivity')} ${view.nudgeSensitivity(false)}%`);
     if (input.consume('BracketRight')) hud.flash(`${L('镜头灵敏度', 'Mouse sensitivity')} ${view.nudgeSensitivity(true)}%`);
@@ -2617,7 +2664,10 @@ async function main(): Promise<void> {
     if (driver && !boarding && driver.vehicle.type === VehicleType.Bike) driver.fresh = player.pedal(dt, driver.rise > 0.5 && !driver.air && driver.speed > 2);
     hud.setStamina(boarding || sailing || ridden || (driver && driver.vehicle.type !== VehicleType.Bike) ? null : player.stamina);
     let heading: number;
-    if (underground) heading = player.heading;
+    if (underground) {
+      metro.focusStreet(camera, dt);
+      heading = metro.mapHeading;
+    }
     else if (boarding) {
       if (player.rag) abortBoarding();
       else stepBoarding(dt);
@@ -2684,7 +2734,7 @@ async function main(): Promise<void> {
       if (input.consume('Mouse0') || input.consume('KeyR')) player.attack('punch');
       if (input.consume('Mouse2') || input.consume('KeyQ')) player.attack('shove');
       footFence();
-      player.update(dt, input, view.yaw);
+      if (!emerged) player.update(dt, input, view.yaw);
       player.fence = null;
       if (player.strike) {
         const s = player.strike;
@@ -2714,8 +2764,8 @@ async function main(): Promise<void> {
       if (player.rag) hud.setPrompt('');
       else if (player.swim) hud.setPrompt(player.afloat ? swimPrompt(px, py) : '');
       else if (gate) {
-        hud.setPrompt(L(stationName(gate.station)+' '+gate.number+'口 · 步行进站',placeName(gate.station)+' · Entrance '+gate.number+' · Walk inside'));
-        if (playing) metro.approach(gate, renderer, view.yaw,view.sensitivity,view.invertY);
+        hud.setPrompt(metro.entrancePrompt(gate));
+        if (playing && !emerged) metro.approach(gate);
       }
       else if (boat) hud.setPrompt(boat.wait > 60 ? L(`摆渡船 9:00–17:30 开，末班已过 · 明早 ${ferryFirst(boat.wait)} 开往${boat.to}：按 F 上船等`, `Ferry runs 9:00–17:30, last boat gone · next to ${placeName(boat.to)} at ${ferryFirst(boat.wait)} tomorrow: Press F to board and wait`)
         : L(`摆渡船开往${boat.to}（免费）· ${Math.ceil(boat.wait)} 秒后开船：按 F 上船`, `Ferry to ${placeName(boat.to)} (free) · leaves in ${Math.ceil(boat.wait)} s: Press F to board`));
@@ -2814,7 +2864,8 @@ async function main(): Promise<void> {
     const mapX = p.x, mapY = -p.z;
     prof?.lap('player, camera');
     locationTimer -= dt;
-    if (locationTimer <= 0) {
+    if (underground && metro.updateHud(hud)) locationTimer = 0;
+    else if (locationTimer <= 0) {
       locationTimer = 0.25;
       const street = roads.nameAt(mapX, mapY);
       let landmark = inGarden(mapX, mapY), best = landmark ? 0 : LANDMARK_RADIUS;
@@ -2841,7 +2892,7 @@ async function main(): Promise<void> {
         planRoute(mapX, mapY);
       }
     }
-    if (!underground) minimap.draw(mapX, mapY, view.yaw, heading, driver ? driver.speed : ridden && riding ? ridden.speed : sailing ? sailing.speed : player.speed, dt);
+    minimap.draw(mapX, mapY, metro.mapYaw, heading, underground ? metro.speed : driver ? driver.speed : ridden && riding ? ridden.speed : sailing ? sailing.speed : player.speed, dt);
     prof?.lap('minimap');
 
     prof?.lap('signals');
@@ -3017,12 +3068,12 @@ async function main(): Promise<void> {
     drawBoarding();
     // The player is drawn with everyone else, wherever its transform is (on foot, or on a scooter).
     const footHeight=underground||driver||!player.object.visible?undefined:terrain.heightAt(player.position.x,-player.position.z,player.position.y);
-    const railContact=railCrowd?.begin(player.position,footHeight,underground);
-    if (!underground && player.object.visible && player.object.parent) {
+    const railContact = railCrowd?.begin(p, footHeight, underground);
+    if (!metro.service && player.object.visible && player.object.parent) {
       player.object.updateWorldMatrix(true, false);
       figures.add(player.object.matrixWorld, player.look, player.pose,footHeight,1,railContact);
     }
-    railCrowd?.update(figures,p,dt,timer.getElapsed(),underground,camera);
+    railCrowd?.update(figures,p,dt,timer.getElapsed(),!metro.cityVisible,camera);
     figures.end();
     prof?.lap('figures');
     // Bowling people over jolts the view (it took their momentum: crowd.ts struck).
@@ -3055,25 +3106,20 @@ async function main(): Promise<void> {
       }
     }
     // Everything moved this frame (and whatever was streamed in) in place, once, for both views.
+    if (!underground) metro.streetView(renderer, camera, dt);
     scene.updateMatrixWorld();
     uploadSkinRows(renderer);
-    if (underground) {
-      metro.render(renderer);
-      input.endFrame();
-      prof?.lap('metro');
-      return;
-    }
-    metro.streetView(renderer, camera.position,dt);
     prof?.gpuBegin();
     // The canals' mirror image every other frame on the middle tier (it keeps the last one; the ripples hide
     // a frame's lag): a whole second pass of the town, ISSUES F19.
-    if (!tweaks.noReflection) reflection?.render(renderer, scene, camera, waterInView && (quality.settings.reflectEvery === 1 || (frameNo & 1) === 0));
+    const streetReflections = !tweaks.noReflection && metro.streetReflections;
+    if (streetReflections) reflection?.render(renderer, scene, camera, waterInView && (quality.settings.reflectEvery === 1 || (frameNo & 1) === 0));
     // (A face every third frame: the whole street again every 18 frames, a third of a second; the traversal of a
     // face costs the main thread as much as a tenth of the main pass, ISSUES B102.)
     // (A face every sixth frame on the middle tier, the ordinary computer, every third on the high: the whole street
     // again within a second either way.)
-    if (!tweaks.noReflection && frameNo % (quality.tier === 'high' ? 3 : 6) === 0) streetCube?.step(renderer, scene, camera);
-    railReflection(renderer, scene, camera, station, tweaks.noReflection);
+    if (streetReflections && frameNo % (quality.tier === 'high' ? 3 : 6) === 0) streetCube?.step(renderer, scene, camera);
+    if (metro.cityVisible) railReflection(renderer, scene, camera, station, tweaks.noReflection);
     frameNo++;
     prof?.lap('reflection');
     renderer.shadowMap.needsUpdate = true;
@@ -3088,7 +3134,8 @@ async function main(): Promise<void> {
     }
     // (?rblur: the blur's own vehicle, which goes along with the camera, ColourGrade.setMotion.)
     grade?.setMotion(!!driver, driver?.vehicle.object ?? null);
-    if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
+    if (metro.visible) metro.render(renderer, camera, tweaks.noGrade ? null : grade);
+    else if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
     else renderer.render(scene, camera);
     prof?.gpuEnd();
     prof?.lap('render');

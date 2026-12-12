@@ -39,6 +39,11 @@ export class MetroGuide {
     map.metro = this.diagram;
   }
 
+  /** Same station coordinates for the route, the train and the walking marker. */
+  centre(name: string): Point {
+    return this.diagram.stops.get(name)!;
+  }
+
   private nearest(p: Point, hub: boolean, entry: boolean) {
     let best = Infinity,
       selected: Entrance | undefined;

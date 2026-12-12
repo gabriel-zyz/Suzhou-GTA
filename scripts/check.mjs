@@ -53,7 +53,7 @@ const diffOld = args.find((a) => a.startsWith('--diff='))?.slice(7);
   if (bad.length) { console.error(`[check] 不认识的参数：${bad.join(' ')}。比两次结果要写 --diff=旧.json 新.json；--help 列全部参数。`); process.exit(2); }
 }
 const BASELINE = 'scripts/check-baseline.json';
-import { CHROME, gpuFlags, launchChrome } from './lib/chrome.mjs';
+import { CHROME, gpuFlags, launchChrome, cdp } from './lib/chrome.mjs';
 
 /**
  * Every check: its name in the checklist, the ISSUES entries it guards, the roadmap phase it
@@ -946,30 +946,6 @@ if (!only || only.includes('buildings-on-streets')) {
 
 // ---------- 3. the game in headless Chrome ----------
 
-/** A minimal Chrome DevTools Protocol client over Node's WebSocket. */
-async function cdp(wsUrl) {
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-  let id = 0;
-  const pending = new Map(), listeners = [];
-  ws.onmessage = (ev) => {
-    const msg = JSON.parse(ev.data);
-    if (msg.id && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
-      pending.delete(msg.id);
-      if (msg.error) reject(new Error(msg.error.message)); else resolve(msg.result);
-    } else if (msg.method) for (const fn of listeners) fn(msg);
-  };
-  return {
-    send: (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-      pending.set(++id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    }),
-    on: (fn) => listeners.push(fn),
-    close: () => ws.close(),
-  };
-}
-
 // (pageIds is declared with the groups at the top: every item not worked out in Node, 审关 11-19.)
 if (!only || only.some((id) => pageIds.includes(id))) {
   if (!existsSync(CHROME)) {
@@ -1044,7 +1020,14 @@ if (!only || only.some((id) => pageIds.includes(id))) {
     while (Date.now() - t0 < pageMin * 60 * 1000) {
       await sleep(2000);
       process.stdout.write('.');
-      out = await page.evaluate('window.__checks ?? null').catch(() => null);
+      // A busy page can miss one poll. A disconnected browser can never
+      // deliver its console events or a trustworthy result (ISSUES T71).
+      try {
+        out = await page.evaluate('window.__checks ?? null');
+      } catch (error) {
+        if (!browser.connected) throw error;
+        console.warn('[check] 等待页面结果时未收到响应', error.message);
+      }
       if (out) break;
     }
     console.log(` ${Math.round((Date.now() - t0) / 1000)} 秒`);

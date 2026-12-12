@@ -62,8 +62,9 @@ function activateDoors(
   u: number,
   v: number,
   people: readonly { x: number; y: number }[],
+  onSurface: boolean,
 ) {
-  let distance = Math.hypot(u, plan.front - v);
+  let distance = onSurface ? Math.hypot(u, plan.front - v) : Infinity;
   const [cx, cy] = layout.frame.at(0, plan.front);
   if (distance > 2.38) {
     for (const p of people) distance = Math.min(distance, Math.hypot(p.x - cx, p.y - cy));
@@ -252,10 +253,11 @@ export function moveRailway(
   y: number,
   minute: number,
   people: readonly { x: number; y: number }[] = [],
+  onSurface = true,
 ) {
   layout.advance(dt);
   const [u, v] = layout.frame.uv(x, y);
-  if (Math.abs(u) < 104 && v > -39 && v < 142) activateDoors(layout, dt, u, v, people);
+  if (Math.abs(u) < 104 && v > -39 && v < 142) activateDoors(layout, dt, u, v, people, onSurface);
   if (zones.size) visibility(layout, u, v);
   if (Math.abs(u) < 90 && v > 9 && v < 262) railMinute(minute);
 }
@@ -288,4 +290,5 @@ export function mountRailway(layout: StationLayout, group: T.Group, colliders: n
   reflectInRail(building);
   group.add(building);
   for (const [x, y, x1, y1, top] of fixtures.walls) colliders.push(...frame.at(x, y), ...frame.at(x1, y1), top + base);
+  return building;
 }

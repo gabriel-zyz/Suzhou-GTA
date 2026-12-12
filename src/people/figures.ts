@@ -774,14 +774,23 @@ const avgOf = (shape: AvatarShape) => (['top', 'bottom', 'shoes', 'hair'] as con
  * shoes, hair, linear, the strength in alpha) about the avatar's own average colour, keeping the
  * photograph's folds, light and shade; the mask (bake-avatars.mjs) says what's where.
  */
-const roomVariants = new WeakMap<THREE.Material, () => THREE.MeshStandardMaterial>();
+/** Outdoor diffuse light on people in a doorway. The plane is measured
+ * in the room frame so turning the camera cannot change the light level. */
+export class FigureDaylight {
+  readonly doorPlane = { value: new THREE.Vector4(0, 0, 1, 0) };
+  readonly streetSun = { value: new THREE.Color() };
+  readonly streetSky = { value: new THREE.Color() };
+  readonly streetGround = { value: new THREE.Color() };
+  readonly streetDirection = { value: new THREE.Vector3() };
+}
+const roomVariants = new WeakMap<THREE.Material, (light: FigureDaylight) => THREE.MeshStandardMaterial>();
 
-function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor: true): THREE.MeshStandardMaterial;
-function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor?: false): THREE.MeshLambertMaterial;
-function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor = false) {
+function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor: FigureDaylight): THREE.MeshStandardMaterial;
+function avatarMaterial(look: AvatarLook, skin: THREE.Texture): THREE.MeshLambertMaterial;
+function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor?: FigureDaylight) {
   const opts = { map: look.map, alphaTest: 0.5, side: THREE.DoubleSide };
   const material = indoor ? new THREE.MeshStandardMaterial({ ...opts, roughness: 0.72 }) : new THREE.MeshLambertMaterial(opts);
-  if (!indoor) roomVariants.set(material, () => avatarMaterial(look, skin, true));
+  if (!indoor) roomVariants.set(material, (light) => avatarMaterial(look, skin, light));
   material.onBeforeCompile = (shader) => {
     avatarSkinShader(shader, skin, true, look.batched);
     if (!indoor) withLampLight(shader, LAMP_PEOPLE);
@@ -832,14 +841,34 @@ if (fract(vMapUv.x * uCols) < 0.3333) {
       float hair = bodyUV > .3333 ? worn.r : 0.;
       roughnessFactor = clamp(.56 + .27 * cloth - .15 * hair - .10 * worn.b + (.31 - lum)*.085, .34, .91);`);
     if (indoor) {
+      Object.assign(shader.uniforms, indoor);
       // Broad indirect ceiling light reaches vertical surfaces and the recesses of faces.
       shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          uniform vec4 doorPlane;
+          uniform vec3 streetSun, streetSky, streetGround, streetDirection;`)
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
           vec3 wn = (vec4(normal, 0.) * viewMatrix).xyz;
           float rim = pow(1. - max(0., dot(normal,normalize(vViewPosition))), 3.);
           reflectedLight.indirectDiffuse += diffuseColor.rgb * (vec3(.21,.205,.19) + .12*wn.y);
-          reflectedLight.indirectSpecular *= .68;
-          reflectedLight.indirectSpecular += vec3(.034,.036,.038) * rim * (.48 + .52*wn.y) * (.35 + .65*cloth);`);
+          // The carriage probe contains the whole row of ceiling strips.
+          // Keep its reflection soft on hair when walking under the entrance.
+          float sheen = mix(.68, .12, smoothstep(.3333,.34,bodyUV));
+          reflectedLight.indirectSpecular *= sheen;
+          reflectedLight.directSpecular *= mix(.42,1.,cloth);
+          reflectedLight.indirectSpecular += vec3(.026,.028,.03) * rim * (.48 + .52*wn.y) * (.15 + .85*cloth);
+          if (doorPlane.w>0.) {
+            vec3 at = cameraPosition - (vec4(vViewPosition,0.) * viewMatrix).xyz;
+            float depth = doorPlane.z-dot(at.xz,doorPlane.xy);
+            float inside = smoothstep(0.,doorPlane.w,depth);
+            vec3 lit = mix(streetGround,streetSky,.5+.5*wn.y);
+            lit += streetSun * max(0., dot(normal,streetDirection));
+            vec3 street = diffuseColor.rgb * (lit * RECIPROCAL_PI + .28*uNight);
+            reflectedLight.directDiffuse *= inside;
+            reflectedLight.indirectDiffuse = mix(street,reflectedLight.indirectDiffuse,inside);
+            reflectedLight.indirectSpecular *= inside;
+            reflectedLight.directSpecular *= inside;
+          }`);
     } else shader.fragmentShader = shader.fragmentShader
       // After dark the shopfronts, lamps and lit rooms light people a little all round, so they aren't black
       // shapes against a lit shop (ISSUES B55; the scene's lights are only the moon and the sky).
@@ -850,12 +879,12 @@ if (fract(vMapUv.x * uCols) < 0.3333) {
 }
 
 // The city and underground passes share skinning and geometry, but have different lighting.
-export function figureRoomMaterials(group: THREE.Group) {
+export function figureRoomMaterials(group: THREE.Group, light: FigureDaylight) {
   const swaps: { mesh: THREE.Mesh; street: THREE.Material; room: THREE.Material; receive: boolean }[] = [];
   group.traverse((mesh) => {
     if (!(mesh instanceof THREE.Mesh) || Array.isArray(mesh.material)) return;
     const make = roomVariants.get(mesh.material);
-    if (make) swaps.push({ mesh, street: mesh.material, room: make(), receive: mesh.receiveShadow });
+    if (make) swaps.push({ mesh, street: mesh.material, room: make(light), receive: mesh.receiveShadow });
   });
   return (inside: boolean) => {
     for (const { mesh, street, room, receive } of swaps) {

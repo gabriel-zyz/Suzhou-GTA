@@ -18,6 +18,15 @@ function traverse(index) {
   });
   const label = e.station + e.number;
   const out = { label };
+  const camera = g.camera;
+  const lens = () => ({ eye: camera.position.clone(), orientation: camera.quaternion.clone(), fov: camera.fov });
+  const continuous = (before, key) => {
+    const step = camera.position.distanceTo(before.eye);
+    const angle = camera.quaternion.angleTo(before.orientation);
+    const zoom = Math.abs(camera.fov - before.fov);
+    out[key] = { step, angle, zoom };
+    return step <= 0.24 && angle <= 0.08 && zoom <= 1;
+  };
   const fail = (why) => ({ ...out, why, feet: local(), h: p.position.y, coord: [m.x, m.z] });
   try {
     g.input.down.clear();
@@ -49,7 +58,7 @@ function traverse(index) {
       view.onFoot(p.heading, p.speed, p.bob, 0);
       view.update(dt, p.position);
       const n = m.near(p.position.x, -p.position.z, p.position.y);
-      if (n) m.approach(n, g.renderer, view.yaw);
+      if (n) m.approach(n);
     }
     if (!m.service || m.anchor !== e) return fail('entrance');
     const gate = m.gate(),
@@ -61,23 +70,34 @@ function traverse(index) {
       Math.abs(local().d - gate.d + (['basin', 'cut'].includes(e.architecture) ? 3.45 : 0)),
     );
     if (out.sill > 0.025 || out.forwardError > 0.0001) return fail('alignment');
+    // Compare the actual street camera on either side of each crossing.
+    // Its smoothing history must travel with the walker in both directions.
+    const arriving = lens();
     const fx = m.x,
       fz = m.z;
     // The lower end of the flight is 16 m in, including the landing.
     for (let j = 0; j < 1270 && Math.hypot(m.x - gate.portal.x, m.z - gate.portal.z) < 16.52; j++) {
       if (m.update(dt, g.input)) return fail('unexpected street exit');
+      if (j === 0) {
+        m.focusStreet(camera, dt);
+        if (!continuous(arriving, 'enter')) return fail('camera entering');
+      }
     }
     if (Math.hypot(m.x - gate.portal.x, m.z - gate.portal.z) < 16.49) return fail('stairs down');
     out.descended = Math.hypot(m.x - fx, m.z - fz);
     m.yaw = dir + Math.PI;
     let exit;
-    for (let j = 0; j < 1270 && !exit; j++) exit = m.update(dt, g.input);
+    for (let j = 0; j < 1270 && !exit; j++) {
+      exit = m.update(dt, g.input);
+      if (!exit && m.gate()?.d < 8) m.focusStreet(camera, dt);
+    }
     if (!exit || m.service) return fail('stairs up');
     if (exit.number !== e.number || exit.station !== e.station) return fail('wrong exit');
-    p.resumeWalk(exit.x, exit.y, exit.heading, exit.z, exit.pace);
-    view.yaw = exit.yaw;
-    view.pitch = exit.pitch;
-    view.cut();
+    const leaving = lens();
+    p.resumeWalk(exit.x, exit.y, exit.heading, exit.z, exit.pace, exit.phase, dt);
+    view.onFoot(p.heading, p.speed, p.bob, 0);
+    view.update(dt, p.position);
+    if (!continuous(leaving, 'leave')) return fail('camera leaving');
     out.outside = local();
     for (let j = 0; j < 19; j++) p.update(dt, g.input, view.yaw);
     if (local().d > -0.44 || Math.abs(local().u) > 0.37) return fail('street blocked');
@@ -110,13 +130,23 @@ export async function auditEntrances({ entries, evaluate, snap, OUT }) {
     console.log(name, result.why ? JSON.stringify(result) : 'ok');
     if (result.why) {
       await snap('audit-failed-' + name);
-      await evaluate(
-        '(()=>{const g=__game,m=g.metro;m.service=undefined;m.panel.hidden=true;document.body.classList.remove("underground");g.scene.add(g.figures.group)})()',
-      );
+      // After a failure the surface walker may still be standing on the
+      // trigger. Move back to the public approach before the next game frame.
+      await evaluate(`(()=>{
+        const g=__game,m=g.metro,e=m.entries[${i}];
+        m.service=undefined;m.frameAngle=0;m.setOpening();g.scene.add(g.figures.group);
+        g.player.teleport(e.x+1.5*Math.sin(e.angle),e.y-1.5*Math.cos(e.angle),e.angle+Math.PI,e.z);
+        g.view.cut();
+      })()`);
     }
   }
   writeFileSync(join(OUT, 'metro-audit.json'), JSON.stringify(stats, null, 2));
   const errors = stats.filter((r) => r.why);
   if (errors.length) throw Error(errors.map((r) => r.label + ' ' + r.why).join(', '));
   console.log(stats.length, 'independent round trips, maximum portal error', Math.max(...stats.map((r) => r.sill)));
+  const views = stats.flatMap((r) => [r.enter, r.leave]);
+  console.log(
+    'Maximum camera step (m), angle (rad), FOV change (deg)',
+    ...['step', 'angle', 'zoom'].map((k) => Math.max(...views.map((v) => v[k]))),
+  );
 }

@@ -38,6 +38,7 @@ interface Boat { s: number; v: number; angle: number; group: THREE.Group }
 
 export class CruiseBoats {
   readonly group = new THREE.Group();
+  readonly ready: Promise<void> = Promise.resolve();
   private readonly pts: number[] = [];
   private readonly at: number[] = [];
   private length = 0;
@@ -55,14 +56,14 @@ export class CruiseBoats {
     if (ring.length < 8) return;
     this.lay(ring, world, decks);
     if (this.length < 200) return;
-    new GLTFLoader().load(`${import.meta.env.BASE_URL}models/cruise.glb`, (gltf) => {
+    this.ready = new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/cruise.glb`).then((gltf) => {
       for (let k = 0; k < BOATS; k++) {
         const group = this.model(gltf.scene);
         this.group.add(group);
         this.boats.push({ s: (this.length * k) / BOATS, v: V, angle: 0, group });
       }
       this.update(0);
-    }, undefined, (e) => console.warn('cruise boat model not loaded', e));
+    }).catch((e) => console.warn('cruise boat model not loaded', e));
   }
 
   /** Where the boats are (map x, y), for the checks. */

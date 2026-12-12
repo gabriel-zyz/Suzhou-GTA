@@ -3,12 +3,20 @@ import { layouts } from '../src/metro/path';
 import * as T from 'three';
 import { MetroModel } from '../src/metro/model';
 import { Service, lines, serving } from '../src/metro/network';
+import { ColourGrade } from '../src/grade';
 const r = new T.WebGLRenderer({ preserveDrawingBuffer: true });
 document.body.style.margin = '0';
 document.body.appendChild(r.domElement);
 r.setSize(innerWidth, innerHeight);
 const m = new MetroModel(r);
+const grade = new ColourGrade(0.6);
+grade.setSize(innerWidth, innerHeight);
 const c = m.camera;
+function draw() {
+  grade.begin(r, c);
+  m.optics.draw(r, m.scene, c);
+  grade.present(r);
+}
 let hall: T.Group | undefined;
 let hallName = '';
 
@@ -22,7 +30,7 @@ Object.assign(window, {
   },
   prepCast: async () => {
     const { cast } = await import('./metro-people');
-    Object.assign(window, { castShot: await cast(r, m) });
+    Object.assign(window, { castShot: await cast(r, m, draw) });
     return true;
   },
   hallShot: async (station: string, lookBack = false) => {
@@ -36,10 +44,12 @@ Object.assign(window, {
     const s = new Service(station, serving(station)[0]);
     s.phase = 'dwell';
     m.update(s);
+    m.hideTracks(hall, true);
     c.position.set(lookBack ? 1.4 : 3, 7.59, lookBack ? 33 : 32);
+    m.lightFor(c.position.x, 6, c.position.z);
     c.rotation.set(-0.072, lookBack ? Math.PI : 0.36, 0, 'YXZ');
     await new Promise((res) => setTimeout(res, 260));
-    m.optics.draw(r, m.scene, c);
+    draw();
     return r.info.render.calls;
   },
   shot: (phase: Service['phase'], time: number, x: number, z: number, yaw: number, pitch: number, id = 5) => {
@@ -50,7 +60,9 @@ Object.assign(window, {
     c.position.set(x, 1.59, z);
     c.rotation.set(pitch, yaw, 0, 'YXZ');
     m.update(s);
-    m.optics.draw(r, m.scene, c);
+    if (hall) m.hideTracks(hall, false);
+    m.lightFor(x, 0, z);
+    draw();
     return r.info.render.calls;
   },
 });
@@ -92,6 +104,7 @@ Object.assign(window, {
     const service = new Service('南门', lines[2]);
     service.phase = 'dwell';
     m.update(service);
+    if (hall) m.hideTracks(hall, false);
     const car = exportBatch(m.activeTrain, false);
     const station = exportBatch(m.platform, true);
     const halls = Object.fromEntries(

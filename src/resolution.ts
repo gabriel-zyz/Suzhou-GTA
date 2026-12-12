@@ -51,6 +51,7 @@ export class Resolution {
   /** No lower than `floor` and no higher than `ceiling` until their time runs out (a step that didn't work). */
   private floor: number;
   private floorFor = 0;
+  private floorAt = 0;
   private ceiling: number;
   private ceilingFor = 0;
   /** What it decided and why, the last few dozen times (for scripts/fps-compare.mjs). */
@@ -111,10 +112,18 @@ export class Resolution {
       this.trial = null;
       if (up ? typical > slow : typical > before * (this.scale < PROVE ? 1 : WORSE)) {
         // Didn't work: back to where it was, and not that way again for a while.
-        if (up) { this.ceiling = from; this.ceilingFor = NO_HELP; } else { this.floor = from; this.floorFor = NO_HELP; }
+        if (up) { this.ceiling = from; this.ceilingFor = NO_HELP; }
+        else { this.floor = from; this.floorFor = NO_HELP; this.floorAt = before; }
         this.set(from);
         return;
       }
+    }
+    // Looking back up a flight can bring the whole town into view. A
+    // failed trial in the cheaper view shouldn't lock this one for 20s.
+    // Require a sustained rise in frame time, not a single slow frame.
+    if (this.floorFor > 0 && typical > Math.max(2 * this.frame, this.floorAt * 1.5)) {
+      this.floorFor = 0;
+      this.floor = this.min;
     }
     const lowest = Math.max(this.min, this.floor), highest = Math.min(this.most, this.ceiling);
     if (typical > slow && this.scale > lowest + 0.01) {

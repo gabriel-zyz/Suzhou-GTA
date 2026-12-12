@@ -10,7 +10,7 @@ import { escalatorTime } from '../src/metro/escalator';
 import { height, layouts } from '../src/metro/path';
 import type { MetroModel } from '../src/metro/model';
 
-export async function cast(renderer: T.WebGLRenderer, model: MetroModel) {
+export async function cast(renderer: T.WebGLRenderer, model: MetroModel, draw: () => void) {
   await Promise.all([loadBodies(), loadAvatars(), loadMocap()]);
   const figures = new FigureBatch(180);
   let seed = 21348;
@@ -38,12 +38,14 @@ export async function cast(renderer: T.WebGLRenderer, model: MetroModel) {
     s.time = travel ? 9 : 3;
     model.update(s);
     const ground = height(x, z, layouts[s.station], false);
+    const upper = model.aboveTracks(x, ground, z);
+    model.hideTracks(hall, upper);
     model.lightFor(x, ground, z);
     cam.position.set(ex, ey, ez);
     cam.lookAt(x, ground + aim, z);
     escalatorTime(time);
-    crowd.draw(renderer, s, false, time, 2.45, { x, z, heading, pace, look: HERO_LOOK });
-    model.optics.draw(renderer, model.scene, cam);
+    crowd.draw(renderer, s, false, time, 2.45, { x, z, heading, pace, look: HERO_LOOK, landing: upper });
+    draw();
     crowd.street();
     return renderer.info.render.calls;
   };

@@ -43,7 +43,11 @@ export class DistanceCull {
     this.timer -= dt;
     if (this.timer > 0) return;
     this.timer = 0.2;
-    const p = camera.position;
+    this.apply(camera.position);
+  }
+
+  /** Apply the same draw distances during loading, before a camera has followed the player. */
+  apply(p: THREE.Vector3): void {
     for (const it of this.items) {
       const d = it.center.distanceTo(p) - it.radius;
       // Inside the bounding sphere d is negative: near things are always shown.

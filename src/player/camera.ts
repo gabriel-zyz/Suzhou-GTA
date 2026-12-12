@@ -53,6 +53,20 @@ export interface OverheadSolids {
   solid(x: number, y: number, h: number): boolean;
 }
 
+/** Indoors the floor can be on a flight of steps and the walls are in the room's local frame. */
+export interface RoomOrbit {
+  range: number;
+  floor: (x: number, z: number) => number;
+  ceiling: (x: number, z: number, floor: number) => number;
+}
+
+interface EntranceOrbit {
+  amount: number;
+  range: number;
+  pitch: number;
+  cap?: (x: number, z: number) => number;
+}
+
 /**
  * Orbiting third-person camera, eased like a camera operator's rather than bolted to the player:
  * the point it orbits trails the walker or vehicle a little (sideways quicker than up and down), it
@@ -79,7 +93,7 @@ export class ThirdPersonCamera {
   /** Ceiling height over a map point when it is indoors (a shop), else null: the camera stays under it. */
   roof: ((x: number, y: number) => number | null) | null = null;
   /** Match the lens while a walker passes between the street and a stairwell. */
-  foyer: ((x:number,north:number,h:number,yaw:number)=>{amount:number;range:number;pitch?:number}|undefined)|null=null;
+  foyer: ((x: number, north: number, h: number, yaw: number) => EntranceOrbit | undefined) | null = null;
   /** Ground height at a map point near height `ref`: the camera never dips into it. */
   ground: ((x: number, y: number, ref: number) => number) | null = null;
   /** Bridges, gateways and viaducts overhead: the camera keeps under and out of them. */
@@ -253,6 +267,19 @@ export class ThirdPersonCamera {
     this.snap = true;
   }
 
+  /** Use the selected on-foot zoom in rooms, subject to their shorter sight lines. */
+  get indoorRange(): number {
+    return THREE.MathUtils.clamp(this.distance * FOOT_VIEWS[this.footView].scale * 0.57, 1.5, 5.3);
+  }
+
+  /** Move the orbit and its smoothing history through a doorway together with the walker. */
+  rebase(from: THREE.Vector3, to: THREE.Vector3, turn: number): void {
+    const rotate = new THREE.Matrix4().makeRotationY(turn);
+    for (const p of [this.pivot, this.lastFeet]) p.sub(from).applyMatrix4(rotate).add(to);
+    for (const v of [this.velocity, this.lastRaw]) v.applyMatrix4(rotate);
+    this.yaw += turn;
+  }
+
   /** On foot this frame: the walker's heading and speed (m/s), how far their hips are up from standing (m), and how far into a sprint (0..1). */
   onFoot(heading: number, speed: number, bob = 0, sprint = 0): void {
     this.wanted = 'foot';
@@ -295,7 +322,7 @@ export class ThirdPersonCamera {
     return clear;
   }
 
-  update(dt: number, feet: THREE.Vector3): void {
+  update(dt: number, feet: THREE.Vector3, room?: RoomOrbit): void {
     this.time += dt;
     this.sinceLook += dt;
     if (this.wanted !== this.mode) {
@@ -383,23 +410,52 @@ export class ThirdPersonCamera {
     }
 
     // The pivot trails the target: sideways briskly (quicker the faster a vehicle goes), up and down more gently.
-    const foyer=driving?undefined:this.foyer?.(feet.x,-feet.z,feet.y,yaw),amount=foyer?.amount??0;
-    if(foyer){
-      distance=THREE.MathUtils.lerp(distance,foyer.range+.4,amount);
-      fov=THREE.MathUtils.lerp(fov,64+Math.max(0,2.3-foyer.range)*13,amount);
-      pitch=THREE.MathUtils.lerp(pitch,foyer.pitch??.19,amount);
+    const foyer = driving || room ? undefined : this.foyer?.(feet.x, -feet.z, feet.y, yaw);
+    const amount = room ? 1 : foyer?.amount ?? 0;
+    const orbit = room ?? foyer;
+    if (orbit) {
+      const reach = Math.min(orbit.range, this.indoorRange);
+      // The street clearance test below subtracts WALL_GAP. The room's
+      // own clearance has already been measured up to the usable limit.
+      distance = room ? reach : THREE.MathUtils.lerp(distance, reach + WALL_GAP, amount);
+      fov = THREE.MathUtils.lerp(fov, 64 + Math.max(0, 2.3 - reach) * 13, amount);
+      if (foyer) pitch = THREE.MathUtils.lerp(pitch, foyer.pitch, amount);
     }
-    const tx = feet.x, ty = feet.y + THREE.MathUtils.lerp(this.targetHeight+this.bob*.55,1.57,amount), tz = feet.z;
+    const tx = feet.x, ty = feet.y + THREE.MathUtils.lerp(this.targetHeight + this.bob * 0.55, 1.57, amount), tz = feet.z;
     if (this.snap) {
       this.pivot.set(tx, ty, tz);
       this.current = distance;
       this.shownFov = fov;
     } else {
-      const across = ease(driving ? 22 + Math.min(flat, 70) * 0.9 : 15+26*amount, dt), up = ease(driving ? 12 : 8+17*amount, dt);
+      const across = ease(driving ? 22 + Math.min(flat, 70) * 0.9 : 15 + 26 * amount, dt);
+      const up = ease(driving ? 12 : 8 + 17 * amount, dt);
       this.pivot.x += (tx - this.pivot.x) * across;
       this.pivot.z += (tz - this.pivot.z) * across;
       this.pivot.y += (ty - this.pivot.y) * up;
-      this.shownFov += (fov - this.shownFov) * ease(3+12*amount, dt);
+      this.shownFov += (fov - this.shownFov) * ease(3 + 12 * amount, dt);
+    }
+
+    if (room) {
+      // Keep the same spring, FOV, mouse and shoulder as on the street. The
+      // vertical offset follows the slope under the lens, including landings.
+      this.current += (distance - this.current) * (this.snap || cutBack ? 1 : ease(5, dt));
+      this.current = Math.min(this.current, room.range);
+      this.shoulder *= 1 - ease(8, dt);
+      this.tilt *= 1 - ease(3.5, dt);
+      this.tiltWanted = this.dip = 0;
+      this.cramped = 1;
+      const close = 1 - THREE.MathUtils.smoothstep(this.current, 0.15, 1.4);
+      const angle = THREE.MathUtils.clamp(pitch + this.tilt, MIN_PITCH, 0.85);
+      const back = this.current * Math.cos(angle);
+      const x = this.pivot.x + Math.sin(yaw) * back + Math.cos(yaw) * this.shoulder;
+      const z = this.pivot.z + Math.cos(yaw) * back - Math.sin(yaw) * this.shoulder;
+      const floor = room.floor(x, z);
+      const rise = this.current * Math.sin(angle) + close * 0.64;
+      const y = Math.min(room.ceiling(x, z, floor), Math.max(floor + 0.34, floor + 1.57 + rise));
+      this.camera.position.set(x, y, z);
+      this.camera.rotation.set(-angle - close * 0.39 - Math.atan2(y - this.pivot.y - rise, back + 0.95), yaw, 0, 'YXZ');
+      this.finish(dt);
+      return;
     }
 
     if (this.inHood && this.hood) {
@@ -410,7 +466,7 @@ export class ThirdPersonCamera {
 
     // Over the shoulder on foot, closer in when a wall is beside it.
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    let side = driving ? 0 : this.shoulderWidth*(1-amount);
+    let side = driving ? 0 : this.shoulderWidth * (1 - amount);
     if (side > 0 && this.collide) {
       const hit = this.walls.raycast(this.pivot.x, -this.pivot.z, this.pivot.y, this.pivot.x + rx * (side + 0.3), -(this.pivot.z + rz * (side + 0.3)), this.pivot.y);
       side = Math.max(0, Math.min(side, hit * (side + 0.3) - 0.3));
@@ -477,7 +533,10 @@ export class ThirdPersonCamera {
       const nx = cx - ox * 0.4, nz = cz - oz * 0.4;
       for (let k = 0; k < 20 && cy > low && (this.overhead.solid(cx, -cz, cy + 0.35) || this.overhead.solid(nx, -nz, cy + 0.35)); k++) cy = Math.max(low, cy - 0.1);
     }
-    this.camera.position.set(cx, cy, cz);
+    // On an open flight the follow camera can still be looking up from
+    // between the rails when the walker's feet have reached the street.
+    const lower = Math.max(0, cy - (foyer?.cap?.(cx, cz) ?? Infinity));
+    this.camera.position.set(cx, cy - lower, cz);
 
     // Driving, the camera looks a little ahead of the vehicle, more the faster it goes (not looking back).
     if (driving && !this.lookBack) {
@@ -485,6 +544,7 @@ export class ThirdPersonCamera {
       this.look.set(sx + Math.sin(this.heading) * ahead, sy + 0.2, sz + Math.cos(this.heading) * ahead);
     } else this.look.set(sx, sy, sz);
     this.camera.lookAt(this.look);
+    if (lower > 0) this.camera.rotation.set(-pitch + Math.atan2(lower, this.current * cp + 0.95), yaw, 0, 'YXZ');
     this.hoodYaw = this.heading;
     this.finish(dt);
   }

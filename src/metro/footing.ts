@@ -76,12 +76,21 @@ export class StationGait {
   private motion = newMocapPose();
   private relaxed = newMocapPose();
   private reach = newReach();
-  private phase: number;
+  phase: number;
   private speed = 0;
+  private resumed = false;
   constructor(seed: number) {
     this.phase = seed;
   }
+  resume(phase: number, speed: number) {
+    this.phase = phase;
+    this.speed = speed;
+    this.resumed = true;
+  }
   sample(dt: number, time: number, speed: number, heading: number, scale: number, ground: number, flight?: Flight) {
+    // On the crossing frame, surface movement already advanced these feet.
+    if (this.resumed) dt = 0;
+    this.resumed = false;
     this.speed = dt > 0 && dt < 0.2 ? T.MathUtils.damp(this.speed, speed, 14, dt) : speed;
     const walk = this.speed / scale;
     this.phase = stepPhase(this.phase, walk, dt);

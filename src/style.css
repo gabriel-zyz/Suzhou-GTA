@@ -618,7 +618,7 @@ kbd {
 #prompt {
   position: absolute;
   left: 50%;
-  bottom: 18%;
+  bottom: max(18%, 144px);
   transform: translateX(-50%);
   padding: 8px 16px;
   font-size: 16px;
@@ -627,7 +627,11 @@ kbd {
   backdrop-filter: blur(6px);
   border-left: 3px solid #e8b64c;
   border-radius: 4px;
-  white-space: nowrap;
+  width: max-content;
+  max-width: min(46em, calc(100vw - 460px));
+  white-space: pre-line;
+  text-align: center;
+  line-height: 1.5;
 }
 #prompt[hidden] {
   display: none;
@@ -716,6 +720,11 @@ kbd {
 }
 
 @media (max-width: 720px) {
+  #prompt {
+    bottom: max(18%, 178px);
+    max-width: 90vw;
+    font-size: 14px;
+  }
   #minimap {
     width: 140px;
     height: 140px;
@@ -1018,22 +1027,3 @@ html[lang='en'] .pause-brand .plate {
     text-align: center;
   }
 }
-
-.underground #hud { display: none; }
-#metro {
-  position: fixed;
-  bottom: 5%;
-  left: 50%;
-  transform: translateX(-50%);
-  background: #0b1625df;
-  border-left: 6px solid;
-  color: #eff8fa;
-  white-space: pre;
-  font-size: clamp(12px, 1.35vw, 19px);
-  padding: .7em 1.5em;
-  line-height: 1.65;
-  z-index: 12;
-  pointer-events: none;
-  font-variant-numeric: tabular-nums;
-}
-#metro::first-line { font-size: 1.15em; font-weight: bold; }

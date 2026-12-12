@@ -10,6 +10,7 @@ import {
   randomLook,
   uploadSkinRows,
   figureRoomMaterials,
+  FigureDaylight,
 } from '../people/figures';
 import { StationGait, FootShadows, flightAt } from './footing';
 import { passageFor, height, layouts, lane, side, walkable, beltSpeed } from './path';
@@ -25,6 +26,8 @@ export interface Walker {
   pace: number;
   look: Look;
   floor?: number;
+  outside?: boolean;
+  landing?: boolean;
 }
 function commuter(rng: () => number, i: number): Look {
   let look = randomLook(rng);
@@ -67,7 +70,8 @@ function loop(t: number, half: number) {
 export class Passengers {
   private occupants;
   private feet = new T.Matrix4();
-  private hero = new StationGait(0);
+  readonly hero = new StationGait(0);
+  readonly daylight = new FigureDaylight();
   private shadows: FootShadows;
   private suit;
   private previous = 0;
@@ -88,7 +92,7 @@ export class Passengers {
       active: false,
     }));
     this.shadows = new FootShadows(model.scene);
-    this.suit = figureRoomMaterials(figures.group);
+    this.suit = figureRoomMaterials(figures.group, this.daylight);
   }
   draw(renderer: T.WebGLRenderer, s: Service, reverse: boolean, t: number, exchange: number, hero: Walker) {
     const f = this.figures,
@@ -113,6 +117,7 @@ export class Passengers {
       pace = 0,
       place: 'hall' | 'platform' | 'car' | 'door' = 'hall',
     ) => {
+      if (hero.landing && i >= 0 && (z < 9.28 || (x - hero.x) ** 2 + (z - hero.z) ** 2 > 30 * 30)) return;
       const actor = this.occupants[i];
       const look = actor?.look ?? hero.look;
       const scale = look.scale * CHARACTERS[look.type].scale;
@@ -168,7 +173,8 @@ export class Passengers {
       if (actor) pose.head += 0.08 * Math.sin(t * 0.77 + i * 1.13);
       f.add(this.feet.makeRotationY(a).setPosition(x, y, z), look, pose, y, 1, this.shadows.at(x, y, z, flight));
     };
-    person(-1, hero.x, hero.z, hero.heading, hero.pace, hero.z < 9.28 ? (s.aboard ? 'car' : 'platform') : 'hall');
+    if (!hero.outside)
+      person(-1, hero.x, hero.z, hero.heading, hero.pace, hero.z < 9.28 ? (s.aboard ? 'car' : 'platform') : 'hall');
     const sign = reverse ? -1 : 1;
     // In the middle of a trip the whole platform and its occupants are out of sight.
     if (Math.abs(travel) < 94) {
@@ -269,7 +275,7 @@ export class Passengers {
       }
     }
     // Sitters keep their seat and clothing as the train passes between stations.
-    if (Math.abs(train) < 108) {
+    if (!hero.landing && Math.abs(train) < 108) {
       for (let i = 0; i < 24; i++) {
         const j = Math.floor(i / 2),
           k = i % 2 === 0 ? 1 : -1;

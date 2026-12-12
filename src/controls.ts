@@ -4,7 +4,7 @@
  */
 import { L } from './lang';
 
-export type ControlMode = 'foot' | 'swim' | 'drive' | 'cycle' | 'ride' | 'boat';
+export type ControlMode = 'foot' | 'metro' | 'swim' | 'drive' | 'cycle' | 'ride' | 'boat';
 
 export interface ControlGroup {
   title: string;
@@ -15,7 +15,7 @@ export interface ControlGroup {
 }
 
 /** The groups, in the chosen language (lang.ts). */
-export const controls = (): ControlGroup[] => ([
+export const controls = (mode?: ControlMode): ControlGroup[] => ([
   {
     title: '走路',
     modes: ['foot'],
@@ -28,8 +28,17 @@ export const controls = (): ControlGroup[] => ([
       [['F'], '上车、抢车，扶起倒地的单车电动车'],
       [['F'], '坐公交（走到前门上车）、上摆渡船'],
       [['G'], '抢公交：走到前门上车，把司机拽下来'],
-      [['W', 'A', 'S', 'D'], '地铁口步行进出站，经站厅换乘，走过车门上下车，Q 换方向'],
+      [['W', 'A', 'S', 'D'], '从地铁口沿楼梯走到站厅'],
       [['G'], '打出租车，直接到地图上标的目的地'],
+    ],
+  },
+  {
+    title: '地铁',
+    modes: ['metro'],
+    rows: [
+      [['W', 'A', 'S', 'D'], '步行进出站、走过车门上下车'],
+      [['Shift'], '按住加快脚步'],
+      [['Q'], '在有双向列车的站台换方向'],
     ],
   },
   {
@@ -73,7 +82,7 @@ export const controls = (): ControlGroup[] => ([
   },
   {
     title: '镜头和地图',
-    modes: ['foot', 'swim', 'drive', 'cycle', 'ride', 'boat'],
+    modes: ['foot', 'metro', 'swim', 'drive', 'cycle', 'ride', 'boat'],
     rows: [
       [['鼠标'], '转视角（点一下画面锁定鼠标）'],
       [['滚轮'], '拉近拉远'],
@@ -81,12 +90,12 @@ export const controls = (): ControlGroup[] => ([
       [['C'], '按住往后看'],
       [['[', '/', ']'], '鼠标灵敏度调低 / 调高'],
       [['M'], '大地图（点一下标目的地）'],
-      [['T'], '传送到下一个景点'],
+      ...(mode === 'metro' ? [] : [[['T'], '传送到下一个景点']]),
     ],
   },
   {
     title: '其他',
-    modes: ['foot', 'swim', 'drive', 'cycle', 'ride', 'boat'],
+    modes: ['foot', 'metro', 'swim', 'drive', 'cycle', 'ride', 'boat'],
     rows: [
       [['H'], '打开 / 收起操作说明'],
       [['Esc', '/', 'P'], '暂停'],
@@ -100,7 +109,11 @@ const KEYS: Record<string, string> = { 空格: 'Space', 左键: 'LMB', 右键: '
 /** The groups' headings and what each key does, in English. */
 const EN: Record<string, string> = {
   走路: 'On foot',
-  '地铁口步行进出站，经站厅换乘，走过车门上下车，Q 换方向': 'Walk to enter/leave metro, transfer via concourse, walk through doors, Q reverse',
+  地铁: 'Metro',
+  '从地铁口沿楼梯走到站厅': 'Walk down the entrance stairs to the concourse',
+  '步行进出站、走过车门上下车': 'Walk through entrances and open train doors',
+  '按住加快脚步': 'Hold to move faster',
+  '在有双向列车的站台换方向': 'Reverse on platforms with service in both directions',
   移动: 'Move',
   '按住跑，连按两下冲刺（会累）': 'Hold to run, double-tap to sprint (tiring)',
   '跳；对着矮墙、栏杆、花箱是翻过去': 'Jump; vault low walls, railings and planters',

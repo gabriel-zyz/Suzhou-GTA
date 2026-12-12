@@ -464,7 +464,9 @@ export class ColourGrade {
     p.pos.copy(pos); p.quat.copy(quat); p.at = now;
   }
 
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+  /** The city and an adjoining room can supply a single resolved HDR image
+   * and depth buffer. Apply exposure, AO, motion, colour and AA exactly once. */
+  begin(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): void {
     const w = Math.max(1, Math.round(this.target.width * this.scale)), h = Math.max(1, Math.round(this.target.height * this.scale));
     this.target.viewport.set(0, 0, w, h);
     this.target.scissor.set(0, 0, w, h);
@@ -477,8 +479,16 @@ export class ColourGrade {
     (u.tanHalf.value as THREE.Vector2).set(1 / p[0], 1 / p[5]);
     if (BLUR > 0) this.motion(camera);
     renderer.setRenderTarget(this.target);
-    renderer.render(scene, camera);
+  }
+
+  present(renderer: THREE.WebGLRenderer): void {
     renderer.setRenderTarget(null);
     renderer.render(this.quad, this.camera);
+  }
+
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    this.begin(renderer, camera);
+    renderer.render(scene, camera);
+    this.present(renderer);
   }
 }
