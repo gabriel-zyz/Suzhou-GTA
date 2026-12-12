@@ -1,7 +1,7 @@
 import { layouts, byPassageName, lane, side, passageFor } from './path';
 import * as T from 'three';
 import type { Rescue } from '../player/rescue';
-import { bearing, porch } from './porch';
+import { bearing, escalators, porch } from './porch';
 import { canopy } from './canopy';
 import { Parts } from './model';
 
@@ -30,7 +30,10 @@ export function pavement(e: Entrance, u: number, d: number) {
 export function local(e: Entrance, x: number, y: number) {
   const c = Math.cos(e.angle),
     s = Math.sin(e.angle);
-  return { u: ((x - e.x) * c + (y - e.y) * s) / (e.widthScale ?? 1), d: -(x - e.x) * s + (y - e.y) * c };
+  return {
+    u: ((x - e.x) * c + (y - e.y) * s) / (e.widthScale ?? 1),
+    d: -(x - e.x) * s + (y - e.y) * c,
+  };
 }
 
 const block = (x: number, y: number) => Math.floor(x / 32) * 65536 + Math.floor(y / 32);
@@ -44,7 +47,11 @@ export function matchStair(e: Entrance) {
   if (branch) {
     if (branch.bay <= 1 || branch.bay >= 6) limit = 1.595;
     if (layouts[e.station].some((b) => Math.abs(b.bay - branch.bay) === 2)) limit = 1.519;
-    if (passage && side(branch.bay) === (passage.north === e.station ? 1 : -1) && Math.abs(lane(branch.bay) - 32) < 2.51)
+    if (
+      passage &&
+      side(branch.bay) === (passage.north === e.station ? 1 : -1) &&
+      Math.abs(lane(branch.bay) - 32) < 2.51
+    )
       limit = 1;
   }
   const width = (e.widthScale = Math.min(limit, e.widthScale ?? 1));
@@ -52,8 +59,11 @@ export function matchStair(e: Entrance) {
   if (!branch) return;
   branch.scale = width;
   const style = porch(e.station, e.number);
-  branch.belts = e.belts =
-    style === 'basin' && width >= 1.42 ? 2 : ['wave', 'skylight', 'basin'].includes(style) && width >= 1.12 ? 1 : 0;
+  // A photographed count overrides the guess from the form. Either way the
+  // stair beside the belts keeps its clear width.
+  const seen = escalators(e.station, e.number),
+    most = seen ?? (style === 'basin' ? 2 : ['wave', 'skylight', 'basin'].includes(style) ? 1 : 0);
+  branch.belts = e.belts = most >= 2 && width >= 1.42 ? 2 : most >= 1 && width >= 1.12 ? 1 : 0;
 }
 export const landingHeight = 0.033;
 export class EntranceFloors {
@@ -100,7 +110,48 @@ export class EntranceFloors {
     return null;
   }
 }
+// How far a walker must see past the top step before any wall or house
+// front. A porch nearer than this stares at a wall (B253, Sanyuanfang 1).
+// The audit asserts 3 m; placing asks a little more so a porch on the
+// edge cannot flip between runs.
+export const OPEN_AHEAD = 3.1;
+export function ahead(e: Entrance, rescue: Rescue) {
+  const s = Math.sin(e.angle),
+    c = Math.cos(e.angle);
+  return rescue.sight(e.x, e.y, e.x + s * OPEN_AHEAD, e.y - c * OPEN_AHEAD, e.z + 1.2);
+}
+// Which way an exit faces is a surveyed fact (docs/metro-refs.md). When the
+// nearest fit would turn the porch, look within nine metres for a pavement
+// that keeps the bearing to 15 degrees, narrow stair included. Failing that
+// the turned porch stays: never a back yard for the sake of the bearing.
+// A turned porch can end up facing a wall it was never meant to face. Then
+// it takes the nearest fit with an open front, the bearing still weighed.
+// A porch on its bearing keeps its place even against a wall: moving those
+// skewed them in their alleys, and their streets are the fix (B253).
 export function site(e: Entrance, rescue: Rescue, inside: (x: number, y: number) => boolean, others: Entrance[]) {
+  const fit = place(e, rescue, inside, others, 'free')!,
+    turn = Math.abs(
+      Math.atan2(
+        Math.sin(fit.angle - bearing(e.station, e.number)),
+        Math.cos(fit.angle - bearing(e.station, e.number)),
+      ),
+    );
+  if (turn < 0.27) return fit;
+  return (
+    place(e, rescue, inside, others, 'strict') ??
+    place({ ...e, widthScale: 0.76 }, rescue, inside, others, 'strict') ??
+    (ahead(fit, rescue) >= OPEN_AHEAD - 0.01 ? fit : place(e, rescue, inside, others, 'open')) ??
+    fit
+  );
+}
+function place(
+  e: Entrance,
+  rescue: Rescue,
+  inside: (x: number, y: number) => boolean,
+  others: Entrance[],
+  mode: 'free' | 'strict' | 'open',
+): Entrance | undefined {
+  const strict = mode === 'strict';
   // Sample the approach as well as the building so an exit always has room to walk out.
   const compact = e.widthScale !== undefined;
   const target = bearing(e.station, e.number);
@@ -120,7 +171,7 @@ export function site(e: Entrance, rescue: Rescue, inside: (x: number, y: number)
   const minimum = 1.64 * (e.widthScale ?? 1);
   let best = -Infinity,
     choice = { ...e };
-  for (let r = 0; r <= (compact ? 32 : 23); r += compact ? 0.88 : 1.5) {
+  for (let r = 0; r <= (strict ? 9 : compact ? 32 : 23); r += compact ? 0.88 : 1.5) {
     const n = Math.max(1, Math.ceil(r * (compact ? 5 : 3)));
     for (let j = 0; j < n; j++) {
       const a = (j * 2 * Math.PI) / n,
@@ -133,6 +184,7 @@ export function site(e: Entrance, rescue: Rescue, inside: (x: number, y: number)
       if (z === null) continue;
       for (let i = 0; i < (compact ? 24 : 12); i++) {
         const offset = ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI) / (compact ? 12 : 6);
+        if (strict && Math.abs(offset) > 0.27) continue;
         const trial = { ...e, x, y, z, angle: target + offset };
         let curbGap = gap;
         for (const d of [4, 2, 1, 3]) {
@@ -164,6 +216,7 @@ export function site(e: Entrance, rescue: Rescue, inside: (x: number, y: number)
           }
         }
         if (!connected) continue;
+        if (mode !== 'free' && ahead(trial, rescue) < OPEN_AHEAD - 0.01) continue;
         let paved = 0;
         for (const d of [0, 2, 4]) {
           for (const u of [-1.3, 0, 1.3]) {
@@ -171,6 +224,8 @@ export function site(e: Entrance, rescue: Rescue, inside: (x: number, y: number)
             if (rescue.onPavement(p.x, p.y)) paved++;
           }
         }
+        // Keeping the bearing never justifies a porch in a back yard.
+        if (strict && paved < 3) continue;
         // A forecourt can be paved. A surveyed exit and its orientation are
         // much harder to replace. Widen the vestibule where both cheeks fit.
         let scale = trial.widthScale ?? 1;
@@ -181,7 +236,8 @@ export function site(e: Entrance, rescue: Rescue, inside: (x: number, y: number)
               for (const u of [-1.55, 1.55, -1.237, 1.237]) {
                 const p = pavement(trial, u * s, d),
                   h = rescue.clear(p.x, p.y);
-                if (h === null || Math.abs(h - z) > 0.3 || !inside(p.x, p.y) || rescue.onMedian(p.x, p.y)) continue wider;
+                if (h === null || Math.abs(h - z) > 0.3 || !inside(p.x, p.y) || rescue.onMedian(p.x, p.y))
+                  continue wider;
               }
             }
             scale = s;
@@ -199,7 +255,11 @@ export function site(e: Entrance, rescue: Rescue, inside: (x: number, y: number)
     }
     if (best >= 49 + (desired - 1) * 6.75 - (r + 1.5) * 1.85) break;
   }
-  if (!Number.isFinite(best) && !compact) return site({ ...e, widthScale: 0.76 }, rescue, inside, others);
+  if (!Number.isFinite(best)) {
+    if (strict) return;
+    if (!compact) return place({ ...e, widthScale: 0.76 }, rescue, inside, others, mode);
+    if (mode === 'open') return;
+  }
   return choice;
 }
 export function pavilion(e: Entrance) {

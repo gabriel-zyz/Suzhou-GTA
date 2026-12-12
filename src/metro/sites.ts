@@ -29,6 +29,10 @@ export function streetSill(owner: string, id: string, x: number, y: number) {
   // Door 1 is recessed into a storefront. The photo pin falls just behind
   // the compressed row instead of on its east (Renmin Road) elevation.
   if (owner === '北寺塔' && id === '1') return { x: -263.73, y: 622.8 };
+  // The real canopy stands on the Renmin Road pavement, which the compressed
+  // row leaves 3 m wide. The pin falls 8.6 m behind that front, so the cut
+  // became a dark tunnel. Against the front the cut opens onto the pavement.
+  if (owner === '三元坊' && id === '4') return { x: -74.65, y: -623.03 };
   return { x, y };
 }
 function inFrame(lot: Lot, x: number, y: number) {

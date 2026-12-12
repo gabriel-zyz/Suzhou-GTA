@@ -2,7 +2,19 @@ import * as T from 'three';
 import { BODY } from '../people/body';
 import { BONE, gaitPose, newMocapPose, stepPhase, mocapClip } from '../people/mocap';
 import { newReach, STANDING, walkPose, type Pose } from '../people/figures';
-import { layouts, railDoorAt, streetBelt, beltSpeed, exitAt, passageAt, onBelt, type Branch } from './path';
+import {
+  layouts,
+  railDoorAt,
+  streetBelt,
+  beltSpeed,
+  exitAt,
+  passageAt,
+  onBelt,
+  otherFace,
+  MID,
+  RAMP,
+  type Branch,
+} from './path';
 
 const { clamp, smoothstep, lerp } = T.MathUtils;
 const pitch = 1 / 3;
@@ -16,7 +28,15 @@ export interface Flight {
   offset: number;
   belt: boolean;
 }
-export function flightAt(x: number, z: number, branches: Branch[], reverse: boolean, clock: number): Flight | undefined {
+export function flightAt(
+  x: number,
+  z: number,
+  branches: Branch[],
+  reverse: boolean,
+  clock: number,
+  faceB = false,
+): Flight | undefined {
+  if (faceB) ({ x, z } = otherFace(x, z));
   const path = passageAt(x, z, branches, reverse);
   if (path?.exit) {
     const distance = Math.abs(z - 32) - 2.4;
@@ -24,9 +44,16 @@ export function flightAt(x: number, z: number, branches: Branch[], reverse: bool
       return { dx: 0, dz: Math.sign(z - 32), base: 6, distance, offset: 0, belt: false };
     return;
   }
-  if (z > 9.65 && z < 22.35 && Math.abs(x - 2) < 1.5) {
+  if (x > RAMP - 0.35 && x < RAMP + 12.35 && Math.abs(z - MID) < 1.5) {
     const belt = onBelt(x, z);
-    return { dx: 0, dz: 1, distance: z - 10, base: 0, offset: belt ? (clock * beltSpeed) % pitch : 0, belt };
+    return {
+      dx: faceB ? -1 : 1,
+      dz: 0,
+      distance: x - RAMP,
+      base: 0,
+      offset: belt ? (clock * beltSpeed) % pitch : 0,
+      belt,
+    };
   }
   if (branches === layouts.苏州火车站) {
     if (railDoorAt(x, z)) {
@@ -35,8 +62,6 @@ export function flightAt(x: number, z: number, branches: Branch[], reverse: bool
     }
     if (z > 41.65) return;
   }
-  if (z > 41.65 && z < 54.35 && Math.abs(x + 2) < 1.5)
-    return { dx: 0, dz: -1, distance: 54 - z, base: 0, offset: 0, belt: false };
   if (Math.abs(x) < 13.65 || z < 22 || z > 42) return;
   const branch = branches[exitAt(x, z, branches, reverse)];
   if (!branch || branch.lift) return;

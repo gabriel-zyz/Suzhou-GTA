@@ -4,7 +4,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { strict as assert } from 'node:assert';
 const file = (p) => new URL('../' + p, import.meta.url);
 const json = (p) => JSON.parse(readFileSync(file(p), 'utf8'));
-const pins = { ...json('src/metro/exits.json'), ...json('src/metro/passage-exits.json') };
+const pins = {
+  ...json('src/metro/exits.json'),
+  ...json('src/metro/passage-exits.json'),
+};
 const active = json('data/cache/shots/metro-placements.json');
 const rows = active
   .filter((e) => !e.hub)
@@ -17,6 +20,28 @@ const rows = active
   .sort((a, b) => b.shift - a.shift);
 const known = Object.entries(pins).flatMap(([station, ns]) => Object.keys(ns).map((n) => station + n));
 assert.deepEqual(rows.map((e) => e.station + e.number).sort(), known.sort());
+// The bearing in porches.json is the surveyed one. A porch the street has no
+// room for at that bearing is listed here with the reason, nowhere else (B253).
+const porches = json('src/metro/porches.json');
+const turned = {
+  乐桥7: '人民路东侧人行道九米内放不下朝东的口（能放的地方在院子里）',
+  临顿路1: '同上，干将东路北侧，能放的地方在围墙里',
+  相门3: '同上，仓街西侧',
+  南门2: '同上，人民路东侧',
+  南园北路2: '同上；这个口的朝向也没有实景（exits-real.md 判不了）',
+  拙政园苏博2: '同上，东北街；朝向没有实景',
+  拙政园苏博3: '同上，齐门路西侧；朝向没有实景',
+};
+const off = (e) => {
+  const placed = ((((-e.angle * 180) / Math.PI) % 360) + 360) % 360;
+  return Math.abs(((placed - porches[e.station + e.number][1] + 540) % 360) - 180);
+};
+const stray = rows.filter((e) => off(e) > 46).map((e) => e.station + e.number + ' ' + Math.round(off(e)) + '°');
+assert.deepEqual(
+  stray.map((t) => t.split(' ')[0]).sort(),
+  Object.keys(turned).sort(),
+  'Exits turned away from their bearing: ' + stray,
+);
 const doors = active.filter((e) => e.hub);
 assert.deepEqual(doors.map((e) => e.number).sort(), ['1b', '2b', '3', '4']);
 const median = rows[Math.floor(rows.length / 2)].shift;
@@ -72,7 +97,15 @@ const guide = [
   '| --- | --- | --- |',
   ...doors.map(
     (e) =>
-      '| ' + e.station + ' ' + e.number + ' | ' + (e.number.endsWith('b') ? '北' : '南') + ' | ' + location(e.x, e.y) + ' |',
+      '| ' +
+      e.station +
+      ' ' +
+      e.number +
+      ' | ' +
+      (e.number.endsWith('b') ? '北' : '南') +
+      ' | ' +
+      location(e.x, e.y) +
+      ' |',
   ),
   '',
 ];

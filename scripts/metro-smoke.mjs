@@ -49,20 +49,37 @@ try {
   if (!port) throw new Error('Chrome 没有打开调试端口');
   const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
   const browser = await cdp(webSocketDebuggerUrl);
-  const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
-  const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
+  const { targetId } = await browser.send('Target.createTarget', {
+    url: 'about:blank',
+  });
+  const { sessionId } = await browser.send('Target.attachToTarget', {
+    targetId,
+    flatten: true,
+  });
   const send = (m, p) => browser.send(m, p, sessionId);
   const evaluate = async (expression) =>
-    (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
+    (
+      await send('Runtime.evaluate', {
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+      })
+    ).result.value;
   await send('Page.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: W,
+    height: H,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
   // The page always counts as visible: the game pauses itself when the document is hidden (main.ts visibilitychange),
   // which headless Chrome reports when the Mac's screen locks or sleeps mid-run (a whole set of pause menus, ISSUES B102).
   await send('Page.addScriptToEvaluateOnNewDocument', {
     source:
       "window.metroTestErrors=[];window.addEventListener('unhandledrejection',e=>metroTestErrors.push(String(e.reason)));window.addEventListener('error',e=>metroTestErrors.push(e.message));const realError=console.error;console.error=(...a)=>{if(a[0] instanceof Error || String(a[0]).includes('Program')||String(a[0]).includes('WebGL'))metroTestErrors.push(a.join(' '));realError(...a)};Object.defineProperty(document, 'hidden', { get: () => false }); Object.defineProperty(document, 'visibilityState', { get: () => 'visible' });",
   });
-  const spawn = process.env.ENTRY ?? (hub ? '苏州火车站4口' : lift ? '南门站4口' : access ? '北寺塔站3口' : '南门站1口');
+  const spawn =
+    process.env.ENTRY ?? (hub ? '苏州火车站4口' : lift ? '南门站4口' : access ? '北寺塔站3口' : '南门站1口');
   await send('Page.navigate', {
     url: `${base}?spawn=${encodeURIComponent(spawn)}&lang=zh${process.env.QUERY ? `&${process.env.QUERY}` : ''}`,
   });
@@ -81,8 +98,39 @@ try {
     await sleep(450);
     const errors = await evaluate('window.metroTestErrors.slice(-3)');
     if (errors?.length) throw Error(name + ' ' + errors.join(' '));
-    const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90 });
+    const shot = await send('Page.captureScreenshot', {
+      format: 'jpeg',
+      quality: 90,
+    });
     writeFileSync(join(OUT, 'metro-' + name + '.jpg'), Buffer.from(shot.data, 'base64'));
+    // Every state check can pass while the lens sits inside a wall (one flat
+    // colour) or outside the station box (solid black void). Judge the upper
+    // 70% of the frame, clear of the HUD: luminance spread, and how many
+    // 80 px cells of a 16 x 7 grid are entirely black. Normal shots: spread
+    // >= 24, at most 8 black cells; a lens in a wall 4.6, one on the roof 18.
+    const view = await evaluate(`(async()=>{
+      const img=await createImageBitmap(await (await fetch('data:image/jpeg;base64,${shot.data}')).blob());
+      const w=img.width,h=Math.round(img.height*.7),c=new OffscreenCanvas(w,h),g=c.getContext('2d');
+      g.drawImage(img,0,0);
+      const d=g.getImageData(0,0,w,h).data,cells=new Array(112).fill(0);
+      let s=0,s2=0;
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++){const k=(y*w+x)*4,v=.299*d[k]+.587*d[k+1]+.114*d[k+2];
+        s+=v;s2+=v*v;if(v<10)cells[Math.floor(y*7/h)*16+Math.floor(x*16/w)]++;}
+      const n=w*h,mean=s/n,cell=n/112;
+      return {spread:Math.sqrt(s2/n-mean*mean),black:cells.filter(k=>k>.97*cell).length};})()`);
+    if (!(view?.spread >= 12) || !(view.black < 13)) {
+      const at = await evaluate(
+        // On the street the metro frame is stale: give map metres (x east, y north, h up) instead.
+        '(()=>{const g=__game,m=g.metro,p=g.player.position,c=g.view.camera.position;return m.service?' +
+          '{x:m.x,z:m.z,faceB:m.faceB,feet:m.feet,lens:m.model.camera.position}:' +
+          '{street:true,feet:[p.x,-p.z,p.y].map(v=>+v.toFixed(2)),lens:[c.x,-c.z,c.y].map(v=>+v.toFixed(2))}})()',
+      );
+      throw Error(
+        `metro-${name}.jpg 画面不对（亮度方差 ${view?.spread?.toFixed(1)}，纯黑格 ${view?.black}）` +
+          JSON.stringify(at),
+      );
+    }
+    console.log(name, 'spread', view.spread.toFixed(1), 'black cells', view.black);
     await run('return [g.hud.promptText,document.getElementById("street").innerText]');
   };
   const check = async (expr) => {
@@ -103,23 +151,28 @@ try {
   writeFileSync(join(OUT, 'metro-placements.json'), JSON.stringify(entries, null, 2));
   await check('m.entries.every(e=>e.hub||e.curbGap>=1.64*(e.widthScale??1))');
   // Advance by small simulated WASD steps between live rendered frames, stopping on contact.
+  // Crossing into the second line's frame or onto the other face of an island
+  // turns the frame under the walker: distances and the target stay in the
+  // frame the walk started in.
   const walk = async (yaw, axis, end) => {
     const ok = await evaluate(`(()=>{const g=__game,m=g.metro;m.yaw=${yaw};
+    const back=(r,f)=>{let x=m.x,z=m.z;if(m.faceB!==f){x=-x;z=12.2-z;}if(m.reverse!==r){x=-x;z=64-z;}return {x,z};};
+    const r0=m.reverse,f0=m.faceB;
     const distance=Math.abs(m.${axis}-(${end}));
     try{g.input.down.add("KeyW");
     let path=0;
     for(let step=0;path<distance-.008&&m.service&&step<1800;step++){
-      const old=m.${axis},reverse=m.reverse;
+      const old=m.${axis},reverse=m.reverse,face=m.faceB;
       m.update(Math.min(.035,(distance-path)/2.25),g.input);
-      const now=reverse===m.reverse?m.${axis}:(${axis === 'x' ? '0' : '64'}-m.${axis});
-      const delta=now-old;
+      const delta=back(reverse,face).${axis}-old;
       if(Math.abs(delta)<.000001)break;
       path+=Math.abs(delta);
     }
     }finally{g.input.down.clear();}
-    return [m.x,m.z,m.yaw,m.service?.station,m.service?.line.id,m.service?.aboard];})()`);
+    const at=back(r0,f0);
+    return [at.x,at.z,m.yaw,m.service?.station,m.service?.line.id,m.service?.aboard,m.faceB];})()`);
     console.log(ok);
-    if (!Array.isArray(ok) || Math.abs(ok[axis === 'x' ? 0 : 1] - (end === 40.15 ? 64 - end : end)) > 0.095)
+    if (!Array.isArray(ok) || Math.abs(ok[axis === 'x' ? 0 : 1] - end) > 0.095)
       throw Error('Path blocked ' + axis + ' ' + end);
   };
   if (process.argv.includes('--seam')) {
@@ -158,8 +211,12 @@ try {
     await walk(P, 'z', 39.8);
     await walk(P, 'z', 40.15);
     await check('m.service.line.id===5');
-    await walk(0, 'z', 15);
+    // Along the corridor over the far track, down the flight on the island
+    // axis, then out onto the face whose trains run to 南园北路.
+    await walk(0, 'z', 6.72);
     await snap('down');
+    await walk(P / 2, 'x', -12.5);
+    await check('m.faceB && m.service.direction===1');
     await walk(0, 'z', 4);
     await walk(P / 2, 'x', 0);
     await run('m.yaw=0;m.service.phase="open";m.service.time=.999');
@@ -178,14 +235,21 @@ try {
     await walk(P, 'z', 4);
     for (let i = 0; i < 100 && !(await evaluate('__game.metro.service.phase==="depart"')); i++) await sleep(100);
     await check('!m.service.aboard && m.service.phase==="depart"');
+    // Face the screen doors and look along the platform, not into the
+    // white cheek of the stair core a step behind the walker.
+    await run('m.yaw=-0.5;return m.yaw');
     await snap('left');
-    await walk(-P / 2, 'x', 2.85);
-    await walk(P, 'z', 10.02);
+    // Back past the axis to the escalator at the foot of the same flight.
+    await walk(-P / 2, 'x', 12.5);
+    await walk(P, 'z', 6.9);
+    await check('!m.faceB');
+    await walk(-P / 2, 'x', -11.5);
     await run('for(let j=0;j<240;j++)m.update(.05,g.input);return [m.x,m.z]');
-    await check('m.z>15&&m.z<18');
+    await check('m.x>-8&&m.x<-3');
     await snap('escalator');
-    await run('for(let j=0;j<330;j++)m.update(.05,g.input);return [m.x,m.z]');
-    await check('m.z>=22.17&&m.z<22.21');
+    await run('for(let j=0;j<330;j++)m.update(.05,g.input);return [m.x,m.z,m.upper]');
+    await check('m.x>=0.66&&m.x<0.72&&m.upper');
+    await walk(-P / 2, 'x', 2);
     await walk(P, 'z', 23.6);
     await walk(P / 2, 'x', 2);
     await walk(P, 'z', 39.5);

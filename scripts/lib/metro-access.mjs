@@ -76,8 +76,11 @@ export async function accessTrip({ evaluate, run, check, snap, sleep, walk }) {
     await run('g.input.down.add("KeyW")');
     await waitFor('!m.service');
     await run('g.input.down.clear();return [g.player.position,g.view.yaw]');
-    await check('m.near(g.player.position.x,-g.player.position.z,g.player.position.y)?.station===' + JSON.stringify(owner));
+    await check(
+      'm.near(g.player.position.x,-g.player.position.z,g.player.position.y)?.station===' + JSON.stringify(owner),
+    );
   };
+  const faults = [];
   const fresh = async (key, name, offset = 0, distance = 2.12, pitch = 0.225) => {
     await check('!m.service');
     await run(`const e=m.entries.find(e=>e.station+e.number===${JSON.stringify(key)});
@@ -85,7 +88,15 @@ export async function accessTrip({ evaluate, run, check, snap, sleep, walk }) {
     g.player.teleport(e.x+${distance}*Math.sin(e.angle),e.y-${distance}*Math.cos(e.angle),e.angle+Math.PI,e.z);
     g.view.cut();g.input.down.clear();return [e.station+e.number,e.angle,e.widthScale,e.architecture]`);
     await sleep(240);
-    await snap('entry-' + name);
+    // A bad street-side frame at one porch is reported at the end, so the
+    // porches after it are still checked; the run still fails (B253).
+    try {
+      await snap('entry-' + name);
+    } catch (error) {
+      if (!String(error.message).includes('画面不对')) throw error;
+      console.log(error.message);
+      faults.push(error.message);
+    }
   };
   await snap('entry-basin');
   // The very same stairs and railings are present on both sides of the
@@ -189,4 +200,5 @@ export async function accessTrip({ evaluate, run, check, snap, sleep, walk }) {
     await check('m.near(g.player.position.x,-g.player.position.z,g.player.position.y)?.number==="' + end + '"');
     await snap('entry-' + tag + '-street');
   }
+  if (faults.length) throw Error(faults.length + ' 张站口街面截图画面不对：\n' + faults.join('\n'));
 }

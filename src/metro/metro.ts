@@ -22,7 +22,7 @@ import type { StreetCube } from '../world/shading';
 import { prepareRailway } from '../world/railwayLight';
 import rail from '../world/railway.json';
 import { STATION_Y } from '../world/surfaceLevels';
-import { Service, serving, railHub, stationName } from './network';
+import { Service, faces, serving, railHub, stationName } from './network';
 import { MetroModel, unloadRoom } from './model';
 import { concourse } from './hall';
 import type { ColourGrade } from '../grade';
@@ -48,6 +48,11 @@ import {
   passageAt,
   passageShift,
   byPassageName,
+  otherFace,
+  level,
+  ISLAND,
+  MID,
+  RAMP,
 } from './path';
 
 const P = Math.PI,
@@ -86,6 +91,13 @@ export class Metro {
   private buildings = new Map<Entrance, T.Group>();
   private opening?: Opening;
   private preview?: Service;
+  // The other face of the island, and the one that will be waiting at the
+  // next stop while the occupied train is between stations.
+  private far?: Service;
+  private farNext?: Service;
+  private previewFar?: Service;
+  private faceB = false;
+  private upper = false;
   private cover?: T.Object3D;
   get cityVisible() {
     return !this.service || !!this.opening;
@@ -270,12 +282,13 @@ export class Metro {
     const p = this.player.position,
       e = this.near(p.x, -p.z, p.y, 40);
     const name = e ? hallFor(e.station, e.number) : '南门';
-    const s = new Service(name, serving(name)[0]);
+    const [s, far] = faces(name, serving(name)[0]);
     this.mount(name, false);
     // An arriving train starts 140 m away, outside the loader's view.
     // Include the open cars and their window reflections at the platform.
-    s.phase = 'dwell';
-    m.update(s);
+    s.phase = far.phase = 'dwell';
+    far.time = 0;
+    m.update(s, far);
     const out = renderer.getRenderTarget();
     // The graphics driver also builds pipelines per attachment format and
     // sample count. Match the real street target, including its stencil.
@@ -433,8 +446,8 @@ export class Metro {
           return;
         }
         if (!this.opening && this.preview?.station !== name) {
-          this.preview = new Service(name, serving(name)[0]);
-          this.model.update(this.preview);
+          this.scout(name);
+          this.model.update(this.preview!, this.previewFar);
         }
       }
     }
@@ -461,7 +474,7 @@ export class Metro {
     }
     const name = hallFor(e.station, e.number);
     if (!this.service) {
-      if (this.preview?.station !== name) this.preview = new Service(name, serving(name)[0]);
+      this.scout(name);
       this.mount(name, false);
       this.lift.reset(e.architecture === 'lift');
     }
@@ -542,7 +555,11 @@ export class Metro {
     this.pendingSigns.length = 0;
     this.surface.copy(this.player.position);
     const hall = hallFor(e.station, e.number);
-    this.service = this.preview?.station === hall ? this.preview : new Service(hall, serving(hall)[0]);
+    this.scout(hall);
+    this.service = this.preview;
+    this.far = this.previewFar;
+    this.faceB = false;
+    this.upper = true;
     this.station();
     this.lift.reset(lift);
     const portal = threshold(e.station, e.number, this.reverse, hall);
@@ -558,6 +575,14 @@ export class Metro {
     this.pace = this.player.speed;
     this.crowd.hero.resume(this.player.walkPhase, this.pace);
   }
+  private scout(name: string) {
+    if (this.preview?.station !== name) [this.preview, this.previewFar] = faces(name, serving(name)[0]);
+  }
+  private board(station: string, line = serving(station)[0]) {
+    [this.service, this.far] = faces(station, line);
+    this.farNext = undefined;
+    this.faceB = false;
+  }
   private station() {
     const s = this.service!,
       lines = serving(s.station);
@@ -565,17 +590,25 @@ export class Metro {
     this.transfer = lines.length > 1;
     this.branches = layouts[s.station];
 
-    this.mount(s.station, this.reverse);
-    this.preview = undefined;
+    this.mount(s.station, this.reverse, this.faceB);
+    this.preview = this.previewFar = undefined;
     this.lift.reset(false);
   }
-  private mount(name: string, reverse: boolean) {
-    if (this.hall && this.hall === this.halls.get(name) && this.hall.rotation.y === (reverse ? P : 0)) return;
+  private mount(name: string, reverse: boolean, faceB = false) {
+    // The hall is modelled around the first line's face A. The second line
+    // sees it turned about the middle of the hall, face B about the island.
+    const turn = reverse !== faceB ? P : 0,
+      shift = reverse ? (faceB ? ISLAND - 64 : 64) : faceB ? ISLAND : 0;
+    if (this.hall && this.hall === this.halls.get(name)) {
+      this.hall.rotation.y = turn;
+      this.hall.position.z = shift;
+      return;
+    }
     const hall = this.stationHall(name);
     this.hall?.removeFromParent();
     this.hall = hall;
-    hall.rotation.y = reverse ? P : 0;
-    hall.position.z = reverse ? 64 : 0;
+    hall.rotation.y = turn;
+    hall.position.z = shift;
     this.model.platform.add(hall);
     this.car = hall.getObjectByName('lift-car');
   }
@@ -597,7 +630,7 @@ export class Metro {
     return { e, portal, ...doorLocal(portal, this.x, this.z), angle: e.angle - Math.atan2(portal.dx, portal.dz) };
   }
   private floor = (x: number, z: number) => {
-    const h = height(x, z, this.branches, this.reverse, this.lift.y);
+    const h = height(x, z, this.branches, this.reverse, this.lift.y, this.upper, this.faceB);
     return this.branches === layouts[railHub] ? h : h + landingHeight * T.MathUtils.smoothstep(h, 11.82, 12);
   };
   /** Advance the same third-person camera in station coordinates. Its street
@@ -719,6 +752,8 @@ export class Metro {
       this.transfer,
       s.aboard,
       s.phase === 'dwell' && (s.aboard || !!s.next),
+      this.upper,
+      this.faceB,
     );
   }
   render(renderer: T.WebGLRenderer, streetCamera: T.PerspectiveCamera, grade: ColourGrade | null) {
@@ -726,7 +761,12 @@ export class Metro {
       s = this.service ?? this.preview!;
     const cam = m.camera,
       street = m.optics.street;
-    m.update(s);
+    const far = this.service
+      ? s.phase === 'travel' && s.time > 11
+        ? this.farNext
+        : this.far
+      : this.previewFar;
+    m.update(s, far);
     if (this.car) moveLift(this.car, this.lift);
     escalatorTime(this.clock);
     const { x, y, z } = this.feet;
@@ -775,6 +815,8 @@ export class Metro {
         floor: y,
         outside: !this.service,
         landing: upper,
+        upper: this.upper,
+        faceB: !!this.service && this.faceB,
       });
       m.optics.draw(renderer, m.scene, cam, lens, landing);
       grade?.present(renderer);
@@ -789,19 +831,28 @@ export class Metro {
     this.clock += dt;
     this.lift.tick(dt);
     // Keep both sets of doors open while anyone is standing on the sill.
+    const before = s.phase;
     if (!(s.phase === 'dwell' && this.z >= 1.08 && this.z < 1.95)) s.tick(dt);
-    if (prev !== s.station) this.station();
+    this.far?.tick(dt);
+    this.farNext?.tick(dt);
+    // A train of the opposite direction is already on its way to the next stop.
+    if (s.phase === 'travel' && before !== 'travel')
+      this.farNext = new Service(s.next!, s.line, -s.direction, 2 + ((this.clock * 7.3) % 9));
+    if (prev !== s.station) {
+      this.far = this.farNext ?? new Service(s.station, s.line, -s.direction, 5);
+      this.farNext = undefined;
+      this.station();
+    }
     if (s.phase === 'dwell') {
       if (this.lastPhase !== 'dwell') this.exchange = 0;
       this.exchange += dt;
       if (s.next && this.exchange < 3.95) s.time = Math.min(s.time, 6.92);
     }
     this.lastPhase = s.phase;
-    if (!s.aboard && this.z > 2 && this.z < 9.3 && input.consume('KeyQ') && s.next) s.select(s.line, -s.direction);
     const dx = +input.isDown('KeyD', 'ArrowRight') - +input.isDown('KeyA', 'ArrowLeft'),
       dz = +input.isDown('KeyS', 'ArrowDown') - +input.isDown('KeyW', 'ArrowUp');
     const running = input.isDown('ShiftLeft', 'ShiftRight');
-    const stairs = flightAt(this.x, this.z, this.branches, this.reverse, this.clock);
+    const stairs = flightAt(this.x, this.z, this.branches, this.reverse, this.clock, this.faceB);
     const entry = this.gate();
     const atLanding = entry && entry.e.architecture !== 'lift' && entry.d < 4;
     const speed = this.lift.busy
@@ -821,9 +872,9 @@ export class Metro {
       n = Math.max(1, Math.ceil(step / 0.065));
     const vx = (step * (dx * Math.cos(this.yaw) + dz * Math.sin(this.yaw))) / n,
       vz = (step * (dz * Math.cos(this.yaw) - dx * Math.sin(this.yaw))) / n;
-    if (onBelt(this.x, this.z)) {
-      this.z += dt * beltSpeed;
-      if (!dx && !dz) this.heading = 0;
+    if (!this.faceB && onBelt(this.x, this.z)) {
+      this.x += dt * beltSpeed;
+      if (!dx && !dz) this.heading = P / 2;
     }
     const belt = streetBelt(this.x, this.z, this.branches, this.reverse);
     if (belt) {
@@ -837,6 +888,14 @@ export class Metro {
       if (this.allows(this.x + vx, this.z)) this.x += vx;
       if (this.allows(this.x, this.z + vz)) this.z += vz;
       if ((s.aboard && this.z >= 1.94) || (!s.aboard && this.z < 1.56)) s.toggle();
+      if (!this.faceB) this.upper = level(this.x, this.z, this.upper);
+    }
+    if (!s.aboard && !this.upper) {
+      // Walking past the axis of the island makes the other face the occupied
+      // one. The stair core is only modelled from face A.
+      const c = this.faceB ? otherFace(this.x, this.z) : { x: this.x, z: this.z };
+      const core = c.x >= RAMP - 0.12 && c.x < 0.92 && Math.abs(c.z - MID) < 1.5;
+      if (core ? this.faceB : this.z > MID + 0.3) this.cross();
     }
     const distance = Math.hypot(this.x - ox, this.z - oz);
     this.pace = distance / Math.max(0.001, dt);
@@ -850,14 +909,14 @@ export class Metro {
       // Opposite platforms share the same hall. Rotate the entire reference frame together.
       const p = opposite(this.x, this.z);
       this.turnFrame(p.x, p.z, P);
-      this.service = new Service(s.station, serving(s.station)[this.reverse ? 0 : 1]);
+      this.board(s.station, serving(s.station)[this.reverse ? 0 : 1]);
       this.station();
     }
     const next = passageShift(this.x, this.z, this.branches, this.reverse);
     if (next) {
       // Keep the same absolute distance along the gallery as its local origin changes.
       this.turnFrame(next.x, next.z, next.turn);
-      this.service = new Service(next.station, serving(next.station)[0]);
+      this.board(next.station);
       this.station();
     }
     const gate = this.gate();
@@ -888,6 +947,16 @@ export class Metro {
         passage: !!byPassageName(e.station),
       };
     }
+  }
+  private cross() {
+    const p = otherFace(this.x, this.z);
+    this.turnFrame(p.x, p.z, P);
+    [this.service, this.far] = [this.far, this.service];
+    this.faceB = !this.faceB;
+    const s = this.service!;
+    this.lastPhase = s.phase;
+    this.exchange = s.phase === 'dwell' ? s.time : 0;
+    this.mount(s.station, this.reverse, this.faceB);
   }
   private turnFrame(x: number, z: number, turn: number) {
     this.view.rebase(this.feet.set(this.x, 0, this.z), this.nextAnchor.set(x, 0, z), turn);
@@ -938,7 +1007,7 @@ export class Metro {
         ' ' +
         Math.round(Math.max(0, c.length - along)) +
         ' m';
-    } else if (s.station === railHub && this.z > 10) {
+    } else if (s.station === railHub && this.upper) {
       if (Math.abs(this.x) > 29.65) {
         const south = this.x > 0;
         detail = south ? L('到达大厅 · 南广场', 'Arrivals · South Square') : L('到达大厅 · 北站房', 'Arrivals · North Hall');
@@ -956,7 +1025,7 @@ export class Metro {
           'Exit 4 South Square / Ferry · 1a, 2a North Hall · 3 Entry only',
         );
       }
-    } else if (this.z > 10) {
+    } else if (this.upper) {
       detail = gate
         ? L(gate.e.number + ' 号口' + (gate.e.estimated ? '（估位）' : ''), 'Exit ' + gate.e.number)
         : L('站厅', 'Concourse');
@@ -975,7 +1044,7 @@ export class Metro {
             : L('走出车门下车', 'Walk out to alight')
           : s.next
             ? L(door ? '向车内走上车' : '对准黄色箭头，走进车门', 'Walk through the open doors')
-            : L('请等候反向列车', 'Wait for the return service')
+            : L('本方向开往城外，未开放 · 请到对面站台', 'This train leaves the play area · Use the opposite platform')
         : L(
             { arrive: '列车进站', depart: '列车离站', open: '正在开门', close: '正在关门', travel: '行驶中', dwell: '' }[
               s.phase
@@ -984,8 +1053,8 @@ export class Metro {
           );
       detail = L(s.line.id + ' 号线 · 往' + s.destination, 'Line ' + s.line.id + ' → ' + place(s.destination));
       if (s.next) action += L(' · 下一站 ' + s.next, ' · Next ' + place(s.next));
-      if (!s.aboard && s.next && s.line.stops[s.line.stops.indexOf(s.station) - s.direction])
-        action += L(' · 按 Q 换方向', ' · Press Q to reverse');
+      if (!s.aboard && this.far)
+        action += L(' · 对面站台往' + this.far.destination, ' · Opposite platform → ' + place(this.far.destination));
     }
     const guide = this.guide.instruction(s);
     hud.setLocation(name, detail, L('苏州轨道交通 · SUZHOU RAIL TRANSIT', 'SUZHOU RAIL TRANSIT'));

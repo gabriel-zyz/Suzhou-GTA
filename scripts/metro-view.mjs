@@ -42,13 +42,29 @@ try {
   if (!port) throw new Error('Chrome 没有打开调试端口');
   const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
   const browser = await cdp(webSocketDebuggerUrl);
-  const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
-  const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
+  const { targetId } = await browser.send('Target.createTarget', {
+    url: 'about:blank',
+  });
+  const { sessionId } = await browser.send('Target.attachToTarget', {
+    targetId,
+    flatten: true,
+  });
   const send = (m, p) => browser.send(m, p, sessionId);
   const evaluate = async (expression) =>
-    (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
+    (
+      await send('Runtime.evaluate', {
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+      })
+    ).result.value;
   await send('Page.enable');
-  await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: W,
+    height: H,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
   // The page always counts as visible: the game pauses itself when the document is hidden (main.ts visibilitychange),
   // which headless Chrome reports when the Mac's screen locks or sleeps mid-run (a whole set of pause menus, ISSUES B102).
   await send('Page.addScriptToEvaluateOnNewDocument', {
@@ -87,26 +103,61 @@ try {
       const errors = await evaluate('window.errors.slice(-3)');
       if (!result || errors?.length) throw Error(label + ' ' + errors.join(' '));
       console.log(label, result);
-      const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 96 });
+      const shot = await send('Page.captureScreenshot', {
+        format: 'jpeg',
+        quality: 96,
+      });
       writeFileSync(join(OUT, 'check-station-' + label + '.jpg'), Buffer.from(shot.data, 'base64'));
     }
     const { images, index, floor } = await evaluate('railSigns()');
     const path = join(ROOT, 'data/cache/metro/rail/signs');
     mkdirSync(path, { recursive: true });
     for (const [i, bytes] of images.entries()) writeFileSync(join(path, i + '.png'), Buffer.from(bytes, 'base64'));
-    for (const [i, bytes] of floor.entries()) writeFileSync(join(path, 'floor' + i + '.png'), Buffer.from(bytes, 'base64'));
+    for (const [i, bytes] of floor.entries())
+      writeFileSync(join(path, 'floor' + i + '.png'), Buffer.from(bytes, 'base64'));
     writeFileSync(join(path, 'index.json'), JSON.stringify(index));
     console.log(index.length + ' signs, ' + images.length + ' different faces, ' + floor.length + ' painted floors');
+  } else if (process.argv.includes('--stair')) {
+    for (const [name, ...args] of [
+      ['foot', '南门', -17, 0, 6.1, -1.571, -0.02],
+      ['side', '南门', -8, 0, 2.6, -2.6, 0.1],
+      ['mid', '南门', -5.5, 3, 6.1, -1.571, 0.1],
+      ['low', '南门', -10.5, 0.5, 6.1, -1.571, 0.25],
+      ['top', '南门', 2, 6, 6.1, 1.571, -0.25],
+      ['corridor', '南门', 2, 6, 9, 3.1416, -0.05],
+      ['mouth', '南门', 2, 6, 27, 0, -0.08],
+      ['down', '南门', 0.6, 6, 6.1, 1.571, -0.3],
+      // The tactile guide turns from the corridor onto the stair head.
+      ['guide', '南门', 2.6, 6, 10.5, 0, -0.55],
+      ['behind', '南门', 12, 0, 6.1, 1.571, 0],
+      ['far-aisle', '南门', -6, 0, 9.6, -1.2, 0.12],
+      ['mirror', '察院场', -17, 0, 6.1, -1.571, -0.02],
+      // Steeply down at the floor where the old back wall and stair stood.
+      ['floor', '南门', 20, 0.8, 4, 3.1416, -0.9],
+      ['floor-end', '南门', 14, 0.8, 6.1, -1.571, -0.6],
+      // Benches on the axis must stand clear between two columns.
+      ['bench', '南门', -17, 0.3, 2.2, 3.1416, -0.3],
+    ]) {
+      if (!(await evaluate('stairShot(...' + JSON.stringify(args) + ')'))) throw Error('Missing draw ' + name);
+      await sleep(150);
+      const shot = await send('Page.captureScreenshot', {
+        format: 'jpeg',
+        quality: 92,
+      });
+      writeFileSync(join(OUT, 'check-stair-' + name + '.jpg'), Buffer.from(shot.data, 'base64'));
+      console.log(name, await evaluate('errors.slice(-2)'));
+    }
   } else if (process.argv.includes('--people')) {
-    if (!(await evaluate('prepCast()'))) throw Error('Cannot prepare passenger rig ' + (await evaluate('errors.join(" ")')));
+    if (!(await evaluate('prepCast()')))
+      throw Error('Cannot prepare passenger rig ' + (await evaluate('errors.join(" ")')));
     await sleep(350);
     const sceneList = [
-      ['standing', -2, 4, Math.PI, 0, -2.7, 2.05, 7.15, 2.1],
-      ['portrait', 0, 4, 0.44, 0, 0.53, 1.62, 5.07, 3.35, 1.49],
+      ['standing', -18, 4, Math.PI, 0, -18.7, 2.05, 7.15, 2.1],
+      ['portrait', -16, 4, 0.44, 0, -15.47, 1.62, 5.07, 3.35, 1.49],
       ['junction', -1, 32, -0.34, 1.48, -2.37, 7.84, 29.63, 5.23],
-      ['ankles', 1.5, 15.56, 0, 0.88, 1.76, 3.64, 13.38, 8.42, 0.49],
-      ['climb', 1.5, 15.88, 0, 0.88, 1.8, 3.82, 13.14, 8.77],
-      ['belt', 2.85, 15.57, 0, 0, 2.22, 3.89, 12.7, 11.79],
+      ['ankles', -6, 6.7, Math.PI / 2, 0.88, -8.2, 3.64, 6.95, 8.42, 0.49],
+      ['climb', -5.7, 6.7, Math.PI / 2, 0.88, -8.4, 3.82, 6.9, 8.77],
+      ['belt', -6, 5.3, Math.PI / 2, 0, -8.9, 3.89, 5.75, 11.79],
       ['ride', 0, 0, -Math.PI / 2, 0, 2.05, 1.79, 0.08, 12.05, 1.23, true],
       ['sit', 0.31, -0.12, Math.PI, 0, 2.4, 1.36, -0.19, 14.3, 1.14, true],
     ];
@@ -114,7 +165,10 @@ try {
       if (!(await evaluate('castShot(...' + JSON.stringify(args) + ')')))
         throw Error('No cast ' + name + ' ' + (await evaluate('errors.join(" ")')));
       await sleep(120);
-      const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 96 });
+      const shot = await send('Page.captureScreenshot', {
+        format: 'jpeg',
+        quality: 96,
+      });
       writeFileSync(join(OUT, 'check-' + name + '.jpg'), Buffer.from(shot.data, 'base64'));
       const messages = await evaluate('errors.slice(-3)');
       if (messages.length) throw Error(name + ' ' + messages.join(' '));
@@ -126,22 +180,29 @@ try {
     console.log(raw.length, 'bytes for Blender');
   } else {
     for (const [name, ...args] of [
-      ['platform', 'dwell', 1, 0, 5.4, 1.05, -0.09, 4],
-      ['leqiao', 'arrive', 0.8, -1, 5.6, 1.15, -0.16, 1],
-      ['museum', 'dwell', 2, 0, 5.2, 0.58, 0.087, 6],
+      ['platform', 'dwell', 1, 0, 3.6, 1.05, -0.09, 4],
+      ['leqiao', 'arrive', 0.8, 1, 3.6, -1.15, -0.16, 1],
+      ['museum', 'dwell', 2, 0, 3.6, 0.58, 0.087, 6],
+      // Both faces of the island, the stair core and a train entering opposite.
+      ['island', 'dwell', 3, -19, 6.1, -1.571, -0.05, 4, 'arrive', 4.6],
+      ['island-far', 'arrive', 3, 8, 4.2, 2.4, -0.06, 6, 'dwell', 2],
+      ['island-head', 'depart', 2, 5.2, 6.1, 1.571, -0.05, 5, 'dwell', 2],
       ['train', 'travel', 10, -1.1, 0, -1.53, -0.08],
       ['door', 'travel', 9, 1.4, 0.3, 0.27, -0.065],
-      ['arrival', 'arrive', 1.693, -4, 4.6, 0.85, -0.09],
-      ['cab1', 'arrive', 2.65, 2, 5.4, 0.72, -0.12, 1],
-      ['cab4', 'arrive', 1.915, 2, 5.4, 0.72, -0.12, 4],
-      ['cab6', 'arrive', 1.915, 2, 5.4, 0.72, -0.12, 6],
-      ['nose', 'arrive', 1.915, 2, 5.4, 0.72, -0.12],
+      ['arrival', 'arrive', 1.693, 4, 3.8, -0.85, -0.09],
+      ['cab1', 'arrive', 2.65, -2, 3.8, -0.72, -0.12, 1],
+      ['cab4', 'arrive', 1.915, -2, 3.8, -0.72, -0.12, 4],
+      ['cab6', 'arrive', 1.915, -2, 3.8, -0.72, -0.12, 6],
+      ['nose', 'arrive', 1.915, -2, 3.8, -0.72, -0.12],
       ['tunnel', 'travel', 11.4, 2.55, 0.2, 0.1, -0.075],
-      ['station', 'dwell', 3, 1, 4.7, -2.07, -0.09],
+      ['station', 'dwell', 3, 6, 3.4, -2.07, -0.09],
     ]) {
       if (!(await evaluate('shot(...' + JSON.stringify(args) + ')'))) throw Error('Missing draw ' + name);
       await sleep(150);
-      const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 94 });
+      const shot = await send('Page.captureScreenshot', {
+        format: 'jpeg',
+        quality: 94,
+      });
       writeFileSync(join(OUT, 'check-' + name + '.jpg'), Buffer.from(shot.data, 'base64'));
       const messages = await evaluate('errors.slice(-2)');
       if (messages.length) throw Error(name + ' ' + messages.join(' '));
@@ -162,8 +223,12 @@ try {
       ['park', '南园北路', true],
       ['rail-concourse', '苏州火车站', false],
     ]) {
-      if (!(await evaluate('hallShot(' + JSON.stringify(station) + ',' + back + ')'))) throw Error('No hall ' + station);
-      const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 94 });
+      if (!(await evaluate('hallShot(' + JSON.stringify(station) + ',' + back + ')')))
+        throw Error('No hall ' + station);
+      const shot = await send('Page.captureScreenshot', {
+        format: 'jpeg',
+        quality: 94,
+      });
       writeFileSync(join(OUT, 'check-' + name + '.jpg'), Buffer.from(shot.data, 'base64'));
       const errors = await evaluate('errors.slice(-2)');
       if (errors.length) throw Error(station + ' ' + errors.join(' '));

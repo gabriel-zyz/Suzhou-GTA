@@ -1,6 +1,15 @@
 // Node 22.18+ or 24. No browser or simulated key timing needed.
 import assert from 'node:assert/strict';
-import { Service, lines, serving, railHub, interchangeAt, journey } from '../src/metro/network.ts';
+import {
+  Service,
+  faces,
+  faceDirection,
+  lines,
+  serving,
+  railHub,
+  interchangeAt,
+  journey,
+} from '../src/metro/network.ts';
 import fixtures from '../src/world/railway-parts.json' with { type: 'json' };
 import { readFileSync } from 'node:fs';
 import links from '../src/metro/passage-exits.json' with { type: 'json' };
@@ -63,25 +72,30 @@ for (const zone of ['South', 'North', 'Waiting', 'B1South', 'B1North']) {
 }
 assert(names.has('Bench_Leather') && names.has('Tread_Steel'));
 assert.equal(new Set(fixtures.benches.map(([x, y]) => x + ',' + y)).size, 420);
-assert.equal(fixtures.signs.filter(([section, kind]) => kind === 'metro' && ['South', 'North'].includes(section)).length, 4);
+assert.equal(
+  fixtures.signs.filter(([section, kind]) => kind === 'metro' && ['South', 'North'].includes(section)).length,
+  4,
+);
 assert.equal(metrics.front + metrics.lobby + metrics.run, 106);
 assert.equal(metrics.back - metrics.lobby - metrics.run, 194);
 console.log('Railway GLB, lightmap UVs, platforms and sign fixtures passed.');
 for (const [station, points] of Object.entries({ ...exits, ...links })) {
   for (const [number, p] of Object.entries(points)) assert(pointInRing(p, boundary), station + number);
   for (const line of serving(station)) {
-    const train = new Service(station, line);
-    assert(train.next);
-    for (const l of serving(station)) {
-      train.select(l, l.stops.at(-1) === station ? -1 : 1);
-      assert.equal(train.line, l);
-    }
+    // One train per face, in opposite directions. At least one of them
+    // stays inside the playable network.
+    const [a, b] = faces(station, line);
+    assert.equal(a.direction, faceDirection(false));
+    assert.equal(b.direction, faceDirection(true));
+    assert.notEqual(a.destination, b.destination);
+    assert(a.next || b.next);
+    assert.notEqual(a.time, b.time);
   }
 }
 for (const line of lines)
   for (const dir of [1, -1]) {
     const path = dir === 1 ? line.stops : [...line.stops].reverse();
-    const s = new Service(path[0], line);
+    const s = new Service(path[0], line, dir);
     s.tick(6);
     s.tick(1);
     s.toggle();
@@ -107,8 +121,27 @@ for (const line of lines)
     s.tick(1);
     assert.equal(s.phase, 'depart');
     s.tick(6);
-    assert.equal(s.next, path.at(-2));
+    // The following train keeps the direction of its face.
+    assert.equal(s.phase, 'arrive');
+    assert.equal(s.direction, dir);
+    assert.equal(s.next, undefined);
   }
+// Trains keep right. At the occupied face the platform lies towards +z, which
+// must be on the left of the train's heading (RUN along x) for an island.
+{
+  const right = { x: 0, z: RUN };
+  assert(right.z < 0, 'island must be on the left of the train');
+  // +x points to the second terminus of each line. Bearings of that axis in
+  // the old town, and the compass side on which the track towards the first
+  // terminus is documented (docs/metro-refs.md).
+  const real = { 1: [90, 'N'], 4: [180, 'E'], 5: [90, 'N'], 6: [180, 'E'] };
+  for (const line of lines) {
+    const [axis, sideOfTrack] = real[line.id];
+    const heading = (axis + (RUN > 0 ? 0 : 180)) % 360;
+    assert.equal(faceDirection(false), -1);
+    assert.equal('NESW'[((heading + 90) % 360) / 90], sideOfTrack, 'Line ' + line.id);
+  }
+}
 console.log('Metro network, transfers, boundary holds and exits passed.');
 
 import {
@@ -127,7 +160,58 @@ import {
   side,
   opposite,
   walkable,
+  level,
+  otherFace,
+  ISLAND,
+  MID,
+  RAMP,
+  RUN,
+  benches,
+  guideLines,
+  guideTiles,
 } from '../src/metro/path.ts';
+// A bench on the island's axis stands clear between two columns (2.5 + 5k),
+// which stand between the doors.
+for (const b of benches) assert(Math.abs(((((b - 2.5) % 5) + 5) % 5) - 2.5) < 0.2, 'bench ' + b + ' meets a column');
+// The tactile guide is one chain from the hall mouth (where the hall's own
+// line at x = 2 starts) to the warning tile before the top tread; each end
+// either meets the next segment or lies on that tile. Every point of the
+// lines and tiles is walkable floor at the drawn height, so the guide never
+// runs into a wall or through a railing. Both tiles lie across the fixed
+// stair lane, clear of the escalator and the railing, 3-50 cm from the flight.
+{
+  const branches = layouts.南门,
+    inTile = (t, x, z) => Math.abs(x - t.x) <= t.dx / 2 + 1e-9 && Math.abs(z - t.z) <= t.dz / 2 + 1e-9;
+  const [top, foot] = guideTiles;
+  assert.deepEqual(guideLines[0].slice(0, 2), [2, 22], 'guide starts at the hall mouth');
+  guideLines.forEach(([x0, z0, x1, z1], i) => {
+    const next = guideLines[i + 1];
+    if (next) assert(Math.hypot(next[0] - x1, next[1] - z1) < 1e-9, 'guide segment ' + i + ' ends loose');
+    else assert(inTile(top, x1, z1), 'guide ends off the warning tile at ' + x1 + ',' + z1);
+    const n = Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.05);
+    for (let k = 0; k <= n; k++) {
+      const x = x0 + ((x1 - x0) * k) / n,
+        z = Math.min(22.3, z0 + ((z1 - z0) * k) / n);
+      assert(walkable(x, z, branches, false, true, false, false, true), 'guide crosses a wall at ' + x + ',' + z);
+      assert.equal(height(x, z, branches, false, 12, true), 6);
+    }
+  });
+  for (const t of [top, foot]) {
+    const upper = t === top;
+    // walkable() bounds a walker's centre, so keep 10% of the tile in from its rim.
+    for (let a = -0.4; a <= 0.4; a += 0.1)
+      for (let b = -0.4; b <= 0.4; b += 0.1) {
+        const x = t.x + a * t.dx,
+          z = t.z + b * t.dz;
+        assert(walkable(x, z, branches, false, true, false, false, upper), 'warning tile off the floor ' + x + ',' + z);
+        assert.equal(height(x, z, branches, false, 12, upper), t.y);
+      }
+    const gap = upper ? t.x - t.dx / 2 - (RAMP + 12) : RAMP - (t.x + t.dx / 2);
+    assert(gap >= 0.03 && gap <= 0.5, 'warning tile ' + gap + ' m from the flight');
+    // Fixed stair lane: beyond the rail beside the escalator, inside the railing.
+    assert(t.z - t.dz / 2 >= MID - 0.092 && t.z + t.dz / 2 <= MID + 1.315 - 0.05, 'warning tile leaves the stair');
+  }
+}
 // Flood-fill walkable space at quarter metre resolution. A sign or a station
 // record alone does not prove that its staircase actually reaches the train.
 let checked = 0;
@@ -137,15 +221,53 @@ for (const [station, points] of Object.entries({ ...exits, [railHub]: { '1a': 1,
     transfer = serving(station).length === 2;
   assert.deepEqual(branches.map((b) => b.number).sort(), Object.keys(points).sort());
   for (const reverse of transfer ? [false, true] : [false]) {
+    // Walk from the near aisle. The corridor to the hall passes above the
+    // far aisle, so the floor a walker is on is part of the state.
     const reachable = new Set(),
-      queue = [[0, 3]];
-    const can = (x, z, aboard = false, open = false) => walkable(x, z, branches, reverse, transfer, aboard, open);
+      seen = new Set(),
+      low = new Set(),
+      queue = [[0, 3, false]];
+    const can = (x, z, aboard = false, open = false, upper = false, faceB = false) =>
+      walkable(x, z, branches, reverse, transfer, aboard, open, upper, faceB);
     for (let i = 0; i < queue.length; i++) {
-      const [x, z] = queue[i],
+      const [x, z, upper] = queue[i],
         key = x * 4096 + z;
-      if (reachable.has(key) || !can(x, z)) continue;
+      if (seen.has(key + (upper ? 1e7 : 0))) continue;
+      seen.add(key + (upper ? 1e7 : 0));
       reachable.add(key);
-      queue.push([x + 0.25, z], [x - 0.25, z], [x, z - 0.25], [x, z + 0.25]);
+      if (!upper) low.add(key);
+      for (const [nx, nz] of [
+        [x + 0.25, z],
+        [x - 0.25, z],
+        [x, z - 0.25],
+        [x, z + 0.25],
+      ])
+        if (can(nx, nz, false, false, upper)) queue.push([nx, nz, level(nx, nz, upper)]);
+    }
+    // Both aisles, the foot of the stair and the corridor above the far track.
+    for (const [x, z] of [
+      [0, 3],
+      [0, 9.25],
+      [-12.5, 6],
+      [-15, 6],
+      [16, 9],
+    ])
+      assert(low.has(x * 4096 + z), station + ' platform ' + x + ',' + z);
+    assert(reachable.has(2 * 4096 + 16) && !low.has(2 * 4096 + 16));
+    assert.equal(height(2, 16, branches, reverse), 6);
+    assert.equal(height(2, ISLAND - 3, branches, reverse, 12, false), 0);
+    assert.equal(height(2, ISLAND - 3, branches, reverse, 12, true), 6);
+    assert.equal(height(RAMP + 6, MID, branches, reverse), 3);
+    for (const x of [-15, 0, 15]) {
+      // Neither track bed can be walked on, and face B mirrors face A.
+      assert(!can(x, ISLAND - 1.5) && !can(x, ISLAND) && !can(x, 0));
+      const b = otherFace(x, 3);
+      assert(can(b.x, b.z) && can(x, 3, false, false, false, true));
+      assert(can(x, 1.2, false, true, false, true));
+      // The occupied car and its sill stand on the platform floor on either
+      // face; only a walker on the corridor is above the far face's edge.
+      for (const z of [0.12, 1.2, 1.7])
+        for (const faceB of [false, true]) assert.equal(height(x, z, branches, reverse, 12, false, faceB), 0);
     }
     for (let i = 0; i < count; i++) {
       const { bay, run } = branches[i],
@@ -225,7 +347,9 @@ for (const c of connections) {
       assert.equal(next.station, north ? c.south : c.north);
       const to = layouts[next.station];
       assert.equal(passageShift(next.x, next.z, to, false), undefined);
-      assert(Math.abs(passageAt(x, 32.43, branches, reverse).along - passageAt(next.x, next.z, to, false).along) < 1e-6);
+      assert(
+        Math.abs(passageAt(x, 32.43, branches, reverse).along - passageAt(next.x, next.z, to, false).along) < 1e-6,
+      );
       assert.equal(next.turn, reverse ? Math.PI : 0);
     }
   }

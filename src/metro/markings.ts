@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { interchangeAt, type Service } from './network';
+import { MID, RAMP } from './path';
 
 export const names: Record<string, string> = {
   养育巷: 'Yangyuxiang',
@@ -30,7 +31,15 @@ function paint(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void
   return lit ? new T.MeshBasicMaterial({ map }) : new T.MeshStandardMaterial({ map, roughness: 0.32, alphaTest: 0.4 });
 }
 
-function label(g: CanvasRenderingContext2D, s: string, x: number, y: number, size: number, ink = '#202834', width = 900) {
+function label(
+  g: CanvasRenderingContext2D,
+  s: string,
+  x: number,
+  y: number,
+  size: number,
+  ink = '#202834',
+  width = 900,
+) {
   g.fillStyle = ink;
   g.font = '600 ' + size + 'px "PingFang SC", sans-serif';
   g.fillText(s, x, y, width);
@@ -57,7 +66,7 @@ export function stationBoards(station: string, s: Service) {
       label(g, 'Line ' + s.line.id, 268, 178, 34);
       label(g, station, 922, 122, 110, '#1b2025', 858);
       label(g, names[station], 922, 226, 46, '#1b2025', 885);
-      label(g, '往 ' + s.destination + '  →', 1734, 132, 73, '#202834', 560);
+      label(g, '←  往 ' + s.destination, 1734, 132, 73, '#202834', 560);
       const next = s.line.stops[s.line.stops.indexOf(station) + s.direction];
       label(g, next ? '下一站  ' + next : '', 1734, 214, 40, '#363d46', 571);
     },
@@ -72,7 +81,7 @@ export function stationBoards(station: string, s: Service) {
       g.fillStyle = '#102632';
       g.fillRect(10, 13, 1004, 94);
       label(g, '苏州轨道交通   SUZHOU RAIL TRANSIT', 505, 61, 42, '#c9e0ec');
-      label(g, '开往    ' + s.destination + '   →', 506, 210, 82, '#88efcf');
+      label(g, '←   开往    ' + s.destination, 506, 210, 82, '#88efcf');
       label(g, '请先下后上    小心站台空隙', 512, 343, 54, '#ffd77e');
       label(g, 'Mind the gap between train and platform', 512, 430, 37, '#f3f5f6');
       g.fillStyle = '#00121a58';
@@ -126,10 +135,16 @@ export function stationBoards(station: string, s: Service) {
     },
     true,
   );
+  // The stair foot as this face sees it: face B looks at the island turned round.
+  const foot = s.direction < 0 ? RAMP : -RAMP;
+  const blank = new T.MeshBasicMaterial({ color: '#13191c' });
   for (let i = -4; i <= 4; i++)
     for (const side of [-1, 1]) {
-      const sign = new T.Mesh(new T.PlaneGeometry(2.756, 0.481), route);
-      sign.position.set(i * 12 + 3 + side * 0.056, 2.94, 5.24);
+      // No sign hangs beside the stair core: it would brush its wall.
+      if ((i * 12 + 3 - foot) * Math.sign(-foot) > -0.5 && (i * 12 + 3 - foot) * Math.sign(-foot) < 15.5) continue;
+      // Only the side met on the way to the stair carries the arrow.
+      const sign = new T.Mesh(new T.PlaneGeometry(2.756, 0.481), side * (i * 12 + 3 - foot) > 0 ? route : blank);
+      sign.position.set(i * 12 + 3 + side * 0.056, 2.94, 3.1);
       sign.rotation.y = (side * Math.PI) / 2;
       group.add(sign);
     }
@@ -147,8 +162,8 @@ export function stationBoards(station: string, s: Service) {
     });
     for (let i = -3; i <= 3; i++) {
       const item = new T.Mesh(new T.PlaneGeometry(4.29, 0.81), transfer);
-      item.position.set(13 * i, 0.013, 4.56);
-      item.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
+      item.position.set(13 * i, 0.013, 3.6);
+      item.rotation.set(-Math.PI / 2, 0, 13 * i > foot ? Math.PI / 2 : -Math.PI / 2);
       group.add(item);
     }
   }
@@ -163,10 +178,10 @@ export function stationBoards(station: string, s: Service) {
     }
     for (const [material, w, h, x, y, z, a] of [
       [i % 2 === 0 ? strip : path, 4.99, 0.79, i * 5, 2.877, 1.708, 0],
-      [column, 0.82, 0.89, i * 5 + 0.5, 1.595, 6.358, Math.PI],
-      [column, 0.82, 0.89, i * 5 + 0.039, 1.595, 6.8, -Math.PI / 2],
-      [column, 0.82, 0.89, i * 5 + 0.961, 1.595, 6.8, Math.PI / 2],
+      [column, 0.82, 0.89, i * 5 + 2.5, 1.595, MID - 0.442, Math.PI],
     ] as const) {
+      // Column wraps only where a column stands, outside the stair core.
+      if (material === column && x > RAMP - 1.6 && x < 5) continue;
       const item = new T.Mesh(new T.PlaneGeometry(w, h), material);
       item.position.set(x, y, z);
       item.rotation.y = a;
@@ -274,5 +289,15 @@ export function stickers() {
     g.fillRect(0, 0, 780, 104);
     label(g, '请注意站台空隙    MIND THE GAP', 390, 56, 41, '#f7c846');
   });
-  return { call, notice, caution, safety, edge, priority, access, ride, warning };
+  return {
+    call,
+    notice,
+    caution,
+    safety,
+    edge,
+    priority,
+    access,
+    ride,
+    warning,
+  };
 }

@@ -109,8 +109,36 @@ function traverse(index) {
   }
 }
 
+// A walker coming up the stair must not face a wall or a house front within
+// 3 m (B253: Sanyuanfang 1 was turned to stare at a yard wall). Same chest
+// height line as entrance.ts ahead(). Porches listed here keep a wall in
+// front for a reason that lies in the street, not in the placing.
+const facingWall = {
+  南门5: '口在楼 563 背后的夹弄里，现实在这栋楼临新市路的底层（ISSUES 待办 ⑤）',
+};
+function frontRoom() {
+  const g = window.__game;
+  return g.metro.entries
+    .filter((e) => !e.hub)
+    .map((e) => {
+      const s = Math.sin(e.angle),
+        c = Math.cos(e.angle);
+      return [e.station + e.number, g.rescue.sight(e.x, e.y, e.x + s * 8, e.y - c * 8, e.z + 1.2)];
+    });
+}
+
 export async function auditEntrances({ entries, evaluate, snap, OUT }) {
   const stats = [];
+  const room = await evaluate('(' + frontRoom.toString() + ')()');
+  console.log(
+    'Open ground ahead of the top step under 3.5 m:',
+    ...room.filter(([, d]) => d < 3.5).map(([k, d]) => k + ' ' + d.toFixed(2)),
+  );
+  const walled = room
+    .filter(([k, d]) => d < 3 && !facingWall[k])
+    .map(([k, d]) => k + ' faces a wall ' + d.toFixed(2) + ' m ahead');
+  const stale = Object.keys(facingWall).filter((k) => !room.some(([n, d]) => n === k && d < 3));
+  if (stale.length) walled.push('facingWall lists porches with an open front: ' + stale);
   const inspect = process.env.AUDIT_PHOTOS?.split(',') ?? [];
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i],
@@ -142,7 +170,7 @@ export async function auditEntrances({ entries, evaluate, snap, OUT }) {
   }
   writeFileSync(join(OUT, 'metro-audit.json'), JSON.stringify(stats, null, 2));
   const errors = stats.filter((r) => r.why);
-  if (errors.length) throw Error(errors.map((r) => r.label + ' ' + r.why).join(', '));
+  if (errors.length || walled.length) throw Error([...errors.map((r) => r.label + ' ' + r.why), ...walled].join(', '));
   console.log(stats.length, 'independent round trips, maximum portal error', Math.max(...stats.map((r) => r.sill)));
   const views = stats.flatMap((r) => [r.enter, r.leave]);
   console.log(

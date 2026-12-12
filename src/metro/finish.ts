@@ -96,7 +96,9 @@ export function irradiance(
   const coordinates = hall
     ? 'vec2(sectionPoint.x/28.+.5,(42.-sectionPoint.z)/20.)'
     : section === 'platform-floor'
-      ? 'vec2(sectionPoint.x*.1+.5,(9.6-sectionPoint.z)/8.)'
+      ? // The bake predates the island: only its half by the doors is free of
+        // the old wall fittings. Both aisles take that half, mirrored.
+        'vec2(sectionPoint.x*.1+.5,(3.5+abs(sectionPoint.z-6.1))/8.)'
       : section === 'car-wall'
         ? 'vec2(sectionPoint.x*.2,sectionPoint.y/2.1)'
         : 'vec2(sectionPoint.x*.2,(1.41-sectionPoint.z)/2.82)';

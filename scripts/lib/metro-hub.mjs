@@ -62,7 +62,9 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
     await run('g.input.down.add("KeyW")');
     for (let i = 0; i < 140 && (await evaluate('!!__game.metro.service')); i++) await sleep(100);
     await run('g.input.down.clear();return [g.station.frame.uv(g.player.position.x,-g.player.position.z),g.view.yaw]');
-    await check('!m.service&&m.near(g.player.position.x,-g.player.position.z,g.player.position.y)?.number==="' + n + '"');
+    await check(
+      '!m.service&&m.near(g.player.position.x,-g.player.position.z,g.player.position.y)?.number==="' + n + '"',
+    );
   };
   await check('m.entries.filter(e=>e.hub).length===4');
   await check('m.entries.filter(e=>e.hub).every(e=>g.station.contains(e.x,e.y)&&g.station.floorAt(e.x,e.y)===e.z)');
@@ -93,7 +95,9 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   await run(`const b=g.bigMap,s=g.minimap.metro.stops.get("北寺塔");
     b.cx=s.x;b.cy=s.y;b.draw();b.click(...b.toScreen(s.x,s.y));
     return [g.minimap.routeHint,g.minimap.route.length]`);
-  await check('g.minimap.routeHint.includes("北寺塔")&&g.minimap.routeHint.includes("4 号线")&&g.minimap.route.length>=8');
+  await check(
+    'g.minimap.routeHint.includes("北寺塔")&&g.minimap.routeHint.includes("4 号线")&&g.minimap.route.length>=8',
+  );
   await snap('rail-map');
   await run(`const b=g.bigMap,s=g.minimap.metro.stops.get("南园北路");
     b.cx=s.x;b.cy=s.y;b.draw();b.click(...b.toScreen(s.x,s.y));
@@ -105,7 +109,9 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   await snap('rail-transfer-map');
   await check('JSON.stringify([m.service.time,m.x,m.z])===' + JSON.stringify(JSON.stringify(paused)));
   await run('g.bigMap.clear()');
-  await check('!g.minimap.routeHint && !g.minimap.route.length && !g.bigMap.title.classList.contains("bigmap-itinerary")');
+  await check(
+    '!g.minimap.routeHint && !g.minimap.route.length && !g.bigMap.title.classList.contains("bigmap-itinerary")',
+  );
   await mapOpen(false);
   await walk(P, 'z', 32);
   await walk(P / 2, 'x', -2);
@@ -114,8 +120,11 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   await snap('rail-red');
   await walk(0, 'z', 32);
   await walk(-P / 2, 'x', 2);
-  await walk(0, 'z', 6);
+  await walk(0, 'z', 6.72);
   await snap('rail-four');
+  // Down the island flight and out onto the face for 北寺塔.
+  await walk(P / 2, 'x', -12.5);
+  await check('m.faceB');
   await walk(0, 'z', 4);
   await walk(P / 2, 'x', 0);
   await run('m.service.phase="dwell";m.service.time=1');
@@ -129,7 +138,11 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   await check('g.scene.getObjectByName("South interior")?.visible===false');
   await walk(P, 'z', 4);
-  await run('m.service.select(m.service.line,-1);m.service.tick(6);m.service.tick(1)');
+  // The train back leaves from the other face of the island.
+  await walk(P / 2, 'x', -5);
+  await walk(P, 'z', 8.2);
+  await check('!m.faceB&&m.service.direction===-1');
+  await run('m.service.phase="dwell";m.service.time=1');
   await walk(0, 'z', 0.06);
   await check('m.service.aboard&&m.service.next==="苏州火车站"');
   await run('m.service.tick(7);m.service.tick(1);m.service.time=21.9999');
@@ -142,7 +155,12 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   // A held train closes only after the character has crossed both doors.
   await run('for(let i=0;i<35;i++)m.update(.1,g.input);return [m.service.phase,m.service.station]');
   await check('m.service.phase==="depart"&&m.service.station==="苏州火车站"');
-  await walk(-P / 2, 'x', 1.63);
+  await walk(P / 2, 'x', -12.5);
+  await walk(P, 'z', 5.3);
+  await walk(-P / 2, 'x', -11.5);
+  await run('for(let j=0;j<600;j++)m.update(.05,g.input);return [m.x,m.z,m.upper]');
+  await check('m.x>=0.66&&m.x<0.72&&m.upper');
+  await walk(-P / 2, 'x', 2);
   await walk(P, 'z', 23);
   await walk(-P / 2, 'x', 2);
   await walk(P, 'z', 24.5);
@@ -201,6 +219,6 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   await walk(-P / 2, 'x', -48);
   await walk(0, 'z', 39.5);
   await walk(-P / 2, 'x', -8);
-  await check('m.service?.station==="苏州火车站" && m.service.next==="北寺塔"');
+  await check('m.service?.station==="苏州火车站" && m.far.next==="北寺塔" && m.service.direction===-1');
   await snap('rail-joined');
 }

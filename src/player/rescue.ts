@@ -122,6 +122,9 @@ export class Rescue {
 
   verge(x: number, y: number): number { return this.roads.verge(x,y); }
 
+  /** Metres from (ax, ay) towards (bx, by) at chest height `h` before a wall or a house front. */
+  sight(ax: number, ay: number, bx: number, by: number, h: number): number { return this.walls.raycast(ax, ay, h, bx, by, h) * Math.hypot(bx - ax, by - ay); }
+
   onMedian(x: number, y: number): boolean { return this.pavements.onMedian?.(x, y) ?? false; }
 
   onPavement(x: number, y: number): boolean { return this.pavements.contains(x, y); }

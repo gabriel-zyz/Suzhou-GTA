@@ -2,6 +2,53 @@
 export const side = (i: number) => (i % 2 ? -1 : 1);
 export const lane = (i: number) => 24.5 + 5 * Math.floor(i / 2);
 export const opposite = (x: number, z: number) => ({ x: -x, z: 64 - z });
+// Island platform. The occupied face has its track centre on z = 0 and the
+// other face on z = ISLAND. Both trains keep the island on their left, so the
+// near train runs towards -x. The stair core stands on the island's axis:
+// a flight climbs towards +x, then a level corridor crosses above the far
+// track to the ticket hall. Coordinates named canonical are those of face A.
+// Sign of a train's travel along x at the occupied face.
+export const RUN = -1;
+export const ISLAND = 12.2;
+export const MID = ISLAND / 2;
+export const RAMP = -11.5;
+export const EDGE = 1.94;
+const CORE_END = 3.5;
+// Benches back to back on the axis, halfway between two columns (2.5 + 5k),
+// and none in the run-out at the foot of the stair.
+export const benches = [25, -20, 45, -40];
+// Tactile guide in the paid area. It runs down the corridor from the hall
+// mouth and turns at the head of the flight onto the fixed stair, between the
+// escalator and the railing, instead of running on into the end wall. A
+// warning tile lies across the stair before its top and bottom treads.
+// Segments are [x0, z0, x1, z1]; tiles are centred boxes, y is the floor.
+export const GUIDE_Z = MID + 0.6;
+export const guideLines = [
+  [2, 22, 2, GUIDE_Z],
+  [2, GUIDE_Z, RAMP + 12.45, GUIDE_Z],
+] as const;
+export const guideTiles = [
+  { x: RAMP + 12.25, z: GUIDE_Z, dx: 0.4, dz: 1, y: 6 },
+  { x: RAMP - 0.5, z: GUIDE_Z, dx: 0.4, dz: 1, y: 0 },
+] as const;
+export const otherFace = (x: number, z: number) => ({ x: -x, z: ISLAND - z });
+const onRamp = (x: number, z: number) => x >= RAMP - 0.35 && x < 0.92 && Math.abs(z - MID) < 1.5;
+export const inCore = (x: number, z: number) => x >= RAMP && x <= CORE_END && Math.abs(z - MID) < 1.5;
+const onBridge = (x: number, z: number) => Math.abs(x - 2) < 1.08 && z > MID - 1.08;
+/** The corridor passes above the far aisle. Which of the two floors a walker
+ * stands on follows from the flight they last used. Canonical coordinates. */
+export function level(x: number, z: number, upper: boolean) {
+  if (z >= ISLAND - 1.58) return true;
+  if (onRamp(x, z)) return x - RAMP > 6;
+  return upper;
+}
+function drop(x: number, z: number, upper: boolean) {
+  // Below the corridor lies the far face's aisle, its doors and car: the
+  // occupied car itself once face B is turned into these coordinates.
+  if (z >= ISLAND - 1.58) return upper ? 6 : 0;
+  if (onRamp(x, z)) return Math.max(0, Math.min(6, (x - RAMP) * 0.5));
+  return upper && Math.abs(x - 2) < 1.5 && z > MID - 1.5 ? 6 : 0;
+}
 // Schematic allocation from each station's floor plan. Even bays face the
 // lower edge of the plan. Runs are compressed corridor lengths in game metres.
 export interface Branch {
@@ -34,14 +81,23 @@ export const layouts: Record<string, Branch[]> = {
   悬桥巷: plan('', '2/4', '', '', '', '', '1/10'),
   望星桥苏大: plan('', '4/6', '', '', '3/4', '', '', '2/2/lift'),
 };
-export function height(x: number, z: number, branches: Branch[], reverse: boolean, car = 12) {
+export function height(
+  x: number,
+  z: number,
+  branches: Branch[],
+  reverse: boolean,
+  car = 12,
+  upper = true,
+  faceB = false,
+) {
+  if (faceB) ({ x, z } = otherFace(x, z));
   if (branches === layouts.苏州火车站) {
     if (Math.abs(x) >= 30) return 12 + Math.min(6, Math.max(0, (Math.abs(x) - 66) * 0.5));
     if (z > 41.6) return 6;
   }
   const passage = passageAt(x, z, branches, reverse);
   if (passage?.clear) return 6 + (passage.exit ? Math.max(0, Math.min(6, (Math.abs(z - 32) - 2.4) * 0.5)) : 0);
-  const lower = Math.max(0, Math.min((Math.min(z, 64 - z) - 10) * 0.5, 6));
+  const lower = z > 32 ? drop(-x, 64 - z, upper) : drop(x, z, upper);
   if (z < 22 || z > 42 || Math.abs(x) < 14) return lower;
   const i = exitAt(x, z, branches, reverse);
   if (branches[i]?.lift) return Math.abs(x) >= 26 + branches[i].run ? car : 6;
@@ -69,7 +125,8 @@ export function streetBelt(x: number, z: number, branches: Branch[], reverse: bo
   return lane && lane.gap > 0 ? Math.sign(x) * lane.dir * beltSpeed : 0;
 }
 export const beltSpeed = 0.48;
-export const onBelt = (x: number, z: number) => x > 2.52 && x < 3.08 && z >= 9.91 && z < 22.17;
+export const onBelt = (x: number, z: number) =>
+  MID - z > 0.52 && MID - z < 1.08 && x >= RAMP - 0.09 && x < RAMP + 12.17;
 export const atDoor = (x: number) => Math.abs(x - 5 * Math.round(x / 5)) < 0.51;
 export function walkable(
   x: number,
@@ -79,25 +136,42 @@ export function walkable(
   transfer: boolean,
   aboard: boolean,
   open: boolean,
+  upper = false,
+  faceB = false,
 ) {
+  // The car and both sets of doors belong to the occupied face.
+  if (z < EDGE && !upper) {
+    if (Math.abs(x) > 17.2 || z < -0.53) return false;
+    if (open && atDoor(x)) return true;
+    return aboard && z < (atDoor(x) ? 1.09 : 0.51);
+  }
+  if (aboard && !open) return false;
+  if (faceB) ({ x, z } = otherFace(x, z));
   if (!aboard && branches === layouts.苏州火车站) {
     const inside = railWalk(x, z);
     if (inside !== undefined) return inside;
   }
   if (!aboard && passageAt(x, z, branches, reverse)?.clear) return true;
-  if (z < 9.28) {
-    if (Math.abs(x) > 17.2 || z < -0.53) return false;
-    if (z < 1.94) {
-      if (open && atDoor(x)) return true;
-      return aboard && z < (atDoor(x) ? 1.09 : 0.51);
+  if (z < 22.32) {
+    if (z >= ISLAND - 1.58) return onBridge(x, z);
+    if (x >= RAMP - 0.12 && x < 0.92 && Math.abs(z - MID) < 1.5) {
+      // Fixed stair and the up escalator share one flight, with a rail between.
+      const u = MID - z;
+      return (x < RAMP || Math.abs(u) < 1.08) && Math.abs(u - 0.31) >= 0.218;
     }
-    if (aboard && !open) return false;
-    if (Math.abs(z - 6.8) < 0.76 && Math.abs(x - 0.5 - Math.round((x - 0.5) / 5) * 5) < 0.78) return false;
-    if (z > 8.12 && Math.abs(x + 18) < 1.96) return false;
+    if (upper) return onBridge(x, z);
+    if (inCore(x, z)) return false;
+    if (z < EDGE || z > ISLAND - EDGE || Math.abs(x) > 17.2) return false;
+    // Columns on the axis of the island, outside the stair core.
+    if (
+      Math.abs(z - MID) < 0.76 &&
+      Math.abs(x - 2.5 - Math.round((x - 2.5) / 5) * 5) < 0.78 &&
+      (x < RAMP - 1 || x > CORE_END + 1)
+    )
+      return false;
+    if (Math.abs(z - MID) < 0.84 && benches.some((b) => Math.abs(x - b) < 1.86)) return false;
     return true;
   }
-  if (z >= 9.88 && z < 22.17 && Math.abs(x - 2.31) < 0.218) return false;
-  if (z < 22.32) return Math.abs(x - 2) < 1.08;
   if (z > 41.68) return transfer && Math.abs(x + 2) < 1.08 && z < 54;
   if (Math.abs(x) > 13.6) {
     const i = exitAt(x, z, branches, reverse);
@@ -242,7 +316,8 @@ export const railDoors = [
   { number: '1b', side: -1, z: 48 },
   { number: '2b', side: -1, z: 16 },
 ];
-export const railDoorAt = (x: number, z: number) => railDoors.find((d) => x * d.side >= 65.6 && Math.abs(z - d.z) <= 1.08);
+export const railDoorAt = (x: number, z: number) =>
+  railDoors.find((d) => x * d.side >= 65.6 && Math.abs(z - d.z) <= 1.08);
 function railWalk(x: number, z: number) {
   const a = Math.abs(x);
   if (a >= 29.6) {

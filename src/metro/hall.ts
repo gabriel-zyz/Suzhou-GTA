@@ -4,7 +4,7 @@ import { escalator } from './escalator';
 import { dressHall } from './architecture';
 import * as T from 'three';
 import { gallery } from './gallery';
-import { lane, layouts, passageFor } from './path';
+import { lane, layouts, passageFor, MID, RAMP, guideLines, guideTiles } from './path';
 import { exhibition } from './lightboxes';
 let displays: ReturnType<typeof exhibition> | undefined;
 import { Parts, placard, scan } from './model';
@@ -40,7 +40,11 @@ function slab(station: string) {
   return m;
 }
 const wall = new T.MeshStandardMaterial({ color: 0xeae7df, roughness: 0.29 });
-const metal = new T.MeshStandardMaterial({ color: 0xa2acb1, metalness: 0.81, roughness: 0.24 });
+const metal = new T.MeshStandardMaterial({
+  color: 0xa2acb1,
+  metalness: 0.81,
+  roughness: 0.24,
+});
 const black = new T.MeshStandardMaterial({ color: 0x232c34 });
 const strip = new T.MeshBasicMaterial({ color: new T.Color(2.5, 2.45, 2.25) });
 const green = new T.MeshBasicMaterial({ color: 0x30ff96 });
@@ -233,13 +237,54 @@ export function concourse(station: string) {
       p.add(black, x + k * (1.5 + w / 2), 6.13, z, w, 0.26, 0.2);
       p.add(metal, x + k * (1.5 + w / 2), 8.3, z, w, 0.03, 0.2);
     }
+    // Face A coordinates of this line. The second line is the same plan
+    // turned about the middle of the hall.
+    const at = (u: number, v: number) => (i ? ([-u, 64 - v] as const) : ([u, v] as const));
+    const box = (m: T.Material, u: number, y: number, v: number, w: number, h: number, d: number) =>
+      p.add(m, at(u, v)[0], y, at(u, v)[1], w, h, d);
+    // The flight climbs along the island. From its head a level corridor
+    // crosses above the far track into the paid area.
     const flight = stairs(false);
-    flight.position.set(x, 0, z - 12 * sign);
-    flight.rotation.y = i * P;
+    flight.position.set(at(RAMP, MID)[0], 0, at(RAMP, MID)[1]);
+    flight.rotation.y = P / 2 + i * P;
     g.add(flight);
+    const south = MID - 1.5,
+      run = 22 - south;
+    // Cheeks under the flight, flush with each tread.
+    for (let j = 0; j < 36; j++) {
+      const top = Math.min(3.9, (j + 1) / 6);
+      for (const k of [-1, 1]) box(wall, RAMP + (j + 0.5) / 3, top / 2, MID + k * 1.45, 1 / 3, top, 0.1);
+    }
+    // The sloping walls of the flight end square to the slope: close the
+    // wedge they leave under the corridor ceiling.
+    for (const k of [-1, 1]) box(wall, -0.5, 7.65, MID + k * 1.45, 2, 3.3, 0.1);
+    box(wall, -0.5, 9.31, MID, 2, 0.12, 3);
+    for (const k of [-1, 1]) box(wall, 2, 1.95, MID + k * 1.45, 3, 3.9, 0.1);
+    box(wall, 3.5, 1.95, MID, 0.1, 3.9, 3);
+    box(black, 3.56, 0.11, MID, 0.03, 0.22, 3);
+    box(stone, 2, 5.95, south + run / 2, 3, 0.1, run);
+    for (const [x0, z0, x1, z1] of guideLines) {
+      const w = Math.abs(x1 - x0) + 0.22,
+        d = Math.abs(z1 - z0) + 0.22;
+      box(amber, (x0 + x1) / 2, 6.004, (z0 + z1) / 2, w, 0.009, d);
+    }
+    for (const t of guideTiles) {
+      box(amber, t.x, t.y + 0.005, t.z, t.dx, 0.01, t.dz);
+      for (let a = -t.dx / 2 + 0.05; a < t.dx / 2; a += 0.1)
+        for (let b = -t.dz / 2 + 0.05; b < t.dz / 2; b += 0.1)
+          box(amber, t.x + a, t.y + 0.012, t.z + b, 0.04, 0.008, 0.04);
+    }
+    box(wall, 2, 9.31, south + run / 2, 3, 0.12, run);
+    box(wall, 3.5, 7.65, south + run / 2, 0.12, 3.3, run);
+    box(wall, 0.5, 7.65, (MID + 1.5 + 22) / 2, 0.12, 3.3, 22 - MID - 1.5);
+    box(wall, 2, 7.65, south, 3, 3.3, 0.12);
+    for (const k of [-1, 1]) {
+      box(strip, 2 + k * 1.1, 9.23, south + run / 2, 0.08, 0.03, run - 0.4);
+      box(metal, 2 + k * 1.38, 6.95, (MID + 1.5 + 22) / 2, 0.06, 0.06, 22 - MID - 1.5);
+    }
     p.add(wall, x, 9.5, z, 3, 1, 0.15);
     board(g, '↓  ' + line.id + ' 号线   站台  Platform', line.color, x, 8.78, z + 0.12 * sign, i * P);
-    board(g, '↑  站厅   出口  Exit', '#f5b335', x, 2.73, z - 12.52 * sign, (1 - i) * P);
+    board(g, '↑  站厅   出口  Exit', '#f5b335', at(RAMP - 0.3, MID)[0], 3.3, at(RAMP - 0.3, MID)[1], -P / 2 + i * P);
     p.add(amber, x, 6.004, z + sign * 4, 0.22, 0.009, 8);
     // Open lanes staggered around the stair axis.
     for (let j = -3; j <= 2; j++) {

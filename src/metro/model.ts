@@ -9,6 +9,7 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { lineDiagram, stationPanel, theme } from './signage';
 import type { Service } from './network';
+import { ISLAND, MID, RAMP, RUN, benches } from './path';
 
 const rounded = new RoundedBoxGeometry(1, 1, 1, 2, 0.13);
 const cube = new T.BoxGeometry();
@@ -76,9 +77,10 @@ export class Parts {
         .clone(),
     );
   }
-  finish(parent: T.Group) {
-    for (const [material, geometries] of this.batches)
+  finish(parent: T.Group, swap?: Map<T.Material, T.Material>) {
+    for (const [original, geometries] of this.batches)
       for (const [geometry, transforms] of geometries) {
+        const material = swap?.get(original) ?? original;
         const mesh = new T.InstancedMesh(geometry, material, transforms.length);
         transforms.forEach((t, i) => mesh.setMatrixAt(i, t));
         mesh.receiveShadow = material instanceof T.MeshStandardMaterial;
@@ -142,13 +144,6 @@ const concrete = new T.TextureLoader().load('/textures/scans/concrete.jpg');
 concrete.colorSpace = T.SRGBColorSpace;
 concrete.wrapS = concrete.wrapT = T.RepeatWrapping;
 concrete.anisotropy = 8;
-const stone = new T.MeshStandardMaterial({
-  map: concrete,
-  bumpMap: concrete,
-  bumpScale: 0.016,
-  roughness: 0.28,
-  color: 0xf4f3eb,
-});
 const vinyl = new T.MeshStandardMaterial({
   color: '#727473',
   roughness: 0.62,
@@ -158,10 +153,21 @@ const vinyl = new T.MeshStandardMaterial({
 });
 const lining = scan('concrete_wall_004', 0.82, 1, 0.35);
 
+// One set of cars with its sliding leaves and the cab ends of each livery.
+interface Rolling {
+  group: T.Group;
+  doors: [T.Group, T.Group];
+  cabs: ReturnType<typeof cab>[];
+}
+const rolling = (): Rolling => ({ group: new T.Group(), doors: [new T.Group(), new T.Group()], cabs: [] });
+// Stair core on the island's axis, open to the concourse above.
+const coreFrom = RAMP + 1.3,
+  coreTo = 3.5;
+const overCore = (x: number) => x > coreFrom && x < coreTo;
+
 export class MetroModel {
   optics = new Optics();
   private keyLight = new T.DirectionalLight(0xfff6ea, 1.11);
-  private cabs: ReturnType<typeof cab>[] = [];
   private seat = standard('#b5b8ba', 0.51, 0.28);
   private backrest = standard('#b5b8ba', 0.23, 0.31);
   private wall = white.clone();
@@ -170,11 +176,21 @@ export class MetroModel {
   scene = new T.Scene();
   static readonly near = 0.035;
   camera = new T.PerspectiveCamera(67, 1, MetroModel.near, 185);
-  train = new T.Group();
+  private short = rolling();
+  private long = rolling();
+  private farShort = rolling();
+  private farLong = rolling();
+  train = this.short.group;
   platform = new T.Group();
+  // The other face of the island: the same fittings turned half a circle.
+  private farFace = new T.Group();
+  private farScreens = [new T.Group(), new T.Group()];
+  private farIndicator = new T.MeshBasicMaterial({ color: 0xa5292b });
+  private farSigns = new T.Group();
+  private signSets = new Map<string, T.Group>();
   private trackLevel = new T.Group();
   tunnel = new T.Group();
-  doors = [new T.Group(), new T.Group()];
+  doors = this.long.doors;
   screens = [new T.Group(), new T.Group()];
   accent = standard('#ffffff', 0.2, 0.31);
   trim = standard('#fff');
@@ -186,11 +202,11 @@ export class MetroModel {
   private ceiling = standard('#e0dfdc', 0.22, 0.3);
   private panels = new T.Group();
   private key = '';
-  private longTrain: T.Group;
+  private longTrain = this.long.group;
   get activeTrain() {
     return this.train.visible ? this.train : this.longTrain;
   }
-  private shortDoors = [new T.Group(), new T.Group()];
+  private shortDoors = this.short.doors;
   private diagrams = new T.Group();
   private diagramKey = '';
 
@@ -205,29 +221,31 @@ export class MetroModel {
     this.scene.environmentIntensity = 0.74;
     this.scene.background = new T.Color(0x090e14);
     this.scene.fog = new T.FogExp2(0x131820, 0.016);
-    this.scene.add(this.platform, this.train, this.tunnel, this.flash, new T.HemisphereLight(0xfffcf2, 0x8393a1, 0.4));
-    this.platform.add(...this.screens, this.signs, this.panels);
+    this.scene.add(this.platform, this.longTrain, this.tunnel, this.flash, new T.HemisphereLight(0xfffcf2, 0x8393a1, 0.4));
+    this.farFace.rotation.y = Math.PI;
+    this.farFace.position.z = ISLAND;
+    this.farFace.add(...this.farScreens, this.farSigns, this.farLong.group, this.farShort.group);
+    this.platform.add(...this.screens, this.signs, this.panels, this.farFace);
     this.scene.add(this.headlight, this.headlight.target);
-    this.train.add(...this.doors);
-    for (const x of [-15, -10, -5, 0, 5, 10, 15]) {
-      const lamp = new T.PointLight(0xfffcf7, 2.45, 9);
-      lamp.position.set(x, 2.2, 0);
-      this.train.add(lamp);
-    }
+    for (const stock of [this.long, this.short])
+      for (const x of [-15, -10, -5, 0, 5, 10, 15]) {
+        const lamp = new T.PointLight(0xfffcf7, 2.45, 9);
+        lamp.position.set(x, 2.2, 0);
+        stock.group.add(lamp);
+      }
     for (let i = -3; i <= 3; i++) {
       const lamp = new T.PointLight(0xfffaf3, 21, 12);
-      lamp.position.set(i * 7, 3.4, 4.5);
+      lamp.position.set(i * 7, 3.4, MID);
       this.platform.add(lamp);
     }
     this.buildPlatform();
     this.buildTunnel();
-    this.buildTrain(6);
-    this.longTrain = this.train;
-    this.train = new T.Group();
+    this.buildTrain(6, this.long);
     this.scene.add(this.train, this.diagrams);
-    this.buildTrain(4);
-    const lights = this.longTrain.children.filter((c) => c instanceof T.PointLight);
-    for (const lamp of lights) this.train.add(lamp.clone());
+    this.buildTrain(4, this.short);
+    // The opposite trains are only seen from outside: no lamps of their own.
+    this.buildTrain(6, this.farLong);
+    this.buildTrain(4, this.farShort);
     this.captureInterior(renderer);
     // Nothing at track level is visible from a street flight. Group the
     // hidden geometry *and its lights* so the landing uses a small shader.
@@ -248,8 +266,8 @@ export class MetroModel {
     this.lightFor(0, 0, 0);
   }
 
-  aboveTracks(x: number, y: number, z: number) {
-    return y >= 6 && (z > 27 || Math.abs(x - 2) > 6);
+  aboveTracks(_x: number, y: number, z: number) {
+    return y >= 6 && z > ISLAND + 4;
   }
 
   hideTracks(hall: T.Group, active: boolean) {
@@ -289,148 +307,139 @@ export class MetroModel {
   }
 
   private buildPlatform() {
-    const p = new Parts(),
+    // `h` holds the fittings of one face: track wall, screen doors, edge
+    // markings and the ceiling above its aisle. It is drawn twice, the second
+    // time turned about the island's axis. `p` holds what the faces share.
+    const h = new Parts(),
+      p = new Parts(),
       leaves = this.screens.map(() => new Parts());
-    p.add(dark, 0, -0.61, 5.6, 120, 1.16, 8.1);
-    p.add(dark, 0, 4.14, 3.6, 120, 0.3, 13.5);
+    p.add(dark, 0, -0.61, MID, 120, 1.16, ISLAND - 3.1);
+    h.add(dark, 0, 4.14, 0.725, 120, 0.3, 7.75);
+    for (const [a, b] of [
+      [-60, coreFrom],
+      [coreTo, 60],
+    ])
+      p.add(dark, (a + b) / 2, 4.14, MID, b - a, 0.3, 3);
     for (let i = -5; i <= 5; i++) {
       const x = i * 10 + 2;
-      // Recessed frame around the illuminated wall display.
-      if (i % 3 !== 0) {
-        const exhibit = this.exhibits[(i + 6) % 3];
-        p.add(exhibit, x, 1.67, 9.535, 5.92, 0.985, 1, 0, back);
-      }
+      // Illuminated display behind the track. A station mural replaces two.
       const behind = this.exhibits[(i + 7) % 3];
-      p.add(charcoal, x, 1.57, -2.636, 5.8, 1.56, 0.09);
-      p.add(behind, x, 1.57, -2.586, 5.64, 1.41, 1, 0, front);
-      for (const h of [0.823, 2.318]) p.add(steel, x, h, -2.575, 5.74, 0.045, 0.036);
-
-      if (i === 0) continue; // Stair opening behind the central bay.
-      p.add(charcoal, x, 1.67, 9.556, 6.04, 1.12, 0.024);
-      for (const h of [1.134, 2.206]) p.add(steel, x, h, 9.524, 6.03, 0.036, 0.04);
-      if (i % 2 === 0) {
+      h.add(charcoal, x, 1.57, -2.636, 5.8, 1.56, 0.09);
+      if (Math.abs(i) !== 3) h.add(behind, x, 1.57, -2.586, 5.64, 1.41, 1, 0, front);
+      for (const y of [0.823, 2.318]) h.add(steel, x, y, -2.575, 5.74, 0.045, 0.036);
+    }
+    // Benches back to back along the axis, clear of the columns and the stair.
+    for (const x of benches)
+      for (const k of [-1, 1]) {
         for (const dx of [-1.27, 0, 1.27]) {
-          p.add(dim, x + dx, 0.222, 8.712, 0.124, 0.441, 0.424);
-          p.add(steel, x + dx, 0.033, 8.712, 0.28, 0.062, 0.496);
-          p.add(steel, x + dx, 0.583, 8.712, 0.032, 0.294, 0.54, 0, rounded);
+          p.add(dim, x + dx, 0.222, MID + k * 0.3, 0.124, 0.441, 0.424);
+          p.add(steel, x + dx, 0.033, MID + k * 0.3, 0.28, 0.062, 0.496);
         }
-        for (let j = 0; j < 10; j++) {
-          p.add(steel, x, 0.453, 8.463 + j * 0.054, 3.23, 0.042, 0.047, 0, rounded);
-          p.add(steel, x, 0.513 + j * 0.048, 8.991 + j * 0.012, 3.23, 0.042, 0.047, 0, rounded);
-        }
-      } else {
-        for (let k = 0; k < 2; k++) {
-          const bx = x + 4.04 + k * 0.769;
-          p.add(dim, bx, 1.134, 9.512, 0.764, 2.268, 0.093);
-          p.add(steel, bx, 1.153, 9.449, 0.742, 2.172, 0.056);
-          p.add(rubber, bx + (k ? -0.276 : 0.276), 1.13, 9.401, 0.051, 0.256, 0.041);
-          for (let j = 0; j < 9; j++) p.add(charcoal, bx, 0.228 + j * 0.03, 9.413, 0.532, 0.012, 0.012);
+        for (let j = 0; j < 8; j++) {
+          p.add(steel, x, 0.453, MID + k * (0.52 - j * 0.054), 3.23, 0.042, 0.047, 0, rounded);
+          p.add(steel, x, 0.513 + j * 0.048, MID + k * (0.06 - j * 0.006), 3.23, 0.042, 0.047, 0, rounded);
         }
       }
-    }
-    for (let i = -30; i < 30; i++) {
-      if (i === 1) continue;
-      if (i === 0 || i === 2) {
-        p.add(stone, i === 0 ? -0.25 : 4.25, 1.95, 9.65, 1.5, 4, 0.15);
-        continue;
-      }
-      p.add(stone, i * 2, 1.95, 9.65, 1.997, 4, 0.15);
-      p.add(charcoal, i * 2, 0.089, 9.55, 2, 0.18, 0.12);
-      p.add(steel, i * 2, 3.25, 9.55, 2, 0.09, 0.09);
-    }
     for (let i = -3; i <= 3; i++) {
       const x = i * 15 + 1.7;
-      p.add(charcoal, x, 2.81, 3.13, 0.189, 0.744, 1.4);
-      for (const side of [-1, 1]) p.add(steel, x, 3.33, 3.13 + side * 0.52, 0.044, 0.394, 0.045, 0, rod);
+      h.add(charcoal, x, 2.81, 3.13, 0.189, 0.744, 1.4);
+      for (const side of [-1, 1]) h.add(steel, x, 3.33, 3.13 + side * 0.52, 0.044, 0.394, 0.045, 0, rod);
     }
     for (const side of [-1, 1]) {
-      p.add(dim, side * 59.85, 1.98, 5.67, 0.18, 4, 8.17);
-      p.add(rubber, side * 59.7, 1.19, 4.64, 0.19, 2.36, 1.98);
-      p.add(steel, side * 59.57, 1.19, 4.64, 0.14, 2.26, 1.84);
-      p.add(light, side * 59.43, 2.65, 4.64, 0.11, 0.16, 0.6);
+      p.add(dim, side * 59.85, 1.98, MID, 0.18, 4, ISLAND - 3.1);
+      p.add(rubber, side * 59.7, 1.19, MID, 0.19, 2.36, 1.98);
+      p.add(steel, side * 59.57, 1.19, MID, 0.14, 2.26, 1.84);
+      p.add(light, side * 59.43, 2.65, MID, 0.11, 0.16, 0.6);
     }
     for (let i = -15; i < 15; i++) {
-      p.add(lining, i * 4 + 2, 1.5, -2.9, 4, 5.4, 0.25);
-      for (const h of [0.33, 2.68, 2.83]) p.add(charcoal, i * 4 + 2, h, -2.69, 4, 0.07, 0.087);
-      p.add(dark, i * 4, 1.4, -2.7, 0.114, 4, 0.084);
+      h.add(lining, i * 4 + 2, 1.5, -2.9, 4, 5.4, 0.25);
+      for (const y of [0.33, 2.68, 2.83]) h.add(charcoal, i * 4 + 2, y, -2.69, 4, 0.07, 0.087);
+      h.add(dark, i * 4, 1.4, -2.7, 0.114, 4, 0.084);
     }
     for (let i = -4; i <= 4; i++) {
       const x = 12 * i + 3;
-      p.add(charcoal, x, 2.94, 5.24, 0.11, 0.54, 2.82);
-      for (const side of [-1, 1]) {
-        p.add(steel, x, 3.515, 5.24 + side, 0.026, 0.62, 0.026, 0, rod);
-      }
+      h.add(charcoal, x, 2.94, 3.1, 0.11, 0.54, 2.82);
+      for (const side of [-1, 1]) h.add(steel, x, 3.515, 3.1 + side, 0.026, 0.62, 0.026, 0, rod);
     }
     for (let i = -20; i < 20; i++) for (let j = 0; j < 3; j++) p.add(granite, i * 3 + 1.5, -0.025, 3.1 + j * 3, 3, 0.048, 3);
-    for (let k = -5; k <= 5; k++) {
-      const x = k * 10 + 0.5;
-      p.add(this.decals.access, x, 2.675, 6.359, 0.29, 0.29, 1, 0, back);
-      p.add(charcoal, x, 2.675, 6.365, 0.312, 0.312, 0.005);
-    }
     const panelParts = new Parts();
     for (let i = -24; i < 24; i++) {
       panelParts.add(white, i * 2.5 + 1.25, 3.56, 3.17, 2.417, 0.12, 2.38);
       panelParts.add(cool, i * 2.5 + 1.25, 3.445, 3.15, 1.82, 0.054, 1.47);
     }
+    const farPanels = new T.Group();
+    farPanels.rotation.y = Math.PI;
+    farPanels.position.z = ISLAND;
     panelParts.finish(this.panels);
-    for (let j = 0; j < 14; j++) {
+    panelParts.finish(farPanels);
+    this.panels.add(farPanels);
+    for (let j = 0; j < 13; j++) {
       const z = 1.8 + j * 0.216;
-      p.add(this.fins, 0, 3.55, z, 120, 0.25, 0.07);
-      p.add(this.fins, 0, 3.418, z, 120, 0.016, 0.071);
+      h.add(this.fins, 0, 3.55, z, 120, 0.25, 0.07);
+      h.add(this.fins, 0, 3.418, z, 120, 0.016, 0.071);
     }
     for (let x = -59.5; x < 60; x++) {
-      p.add(yellow, x, 0.002, 1.92, 1, 0.006, 0.105);
-      p.add(dark, x, 0.001, 1.725, 1, 0.008, 0.246);
-      p.add(this.ceiling, x, 3.88, 7.17, 0.993, 0.12, 4.9);
-      p.add(steel, x, 3.79, 7.17, 0.014, 0.13, 4.9);
+      h.add(yellow, x, 0.002, 1.92, 1, 0.006, 0.105);
+      h.add(dark, x, 0.001, 1.725, 1, 0.008, 0.246);
+      if (!overCore(x)) {
+        p.add(this.ceiling, x, 3.88, MID, 0.993, 0.12, 3);
+        p.add(steel, x, 3.79, MID, 0.014, 0.13, 3);
+      }
       if ((x - 0.5) % 5 === 0) {
-        p.add(dark, x, 3.71, 3.15, 0.09, 0.06, 3.1);
-        p.add(dark, x, 3.73, 2.8, 0.27, 0.09, 1.8);
-        p.add(white, x, 3.709, 6.23, 0.17, 0.032, 0.17, 0, rod);
-        p.add(light, x, 3.69, 6.23, 0.137, 0.016, 0.137, 0, rod);
-        p.add(white, x, 1.92, 6.8, 0.89, 3.84, 0.86);
-        p.add(charcoal, x, 0.084, 6.8, 0.902, 0.174, 0.88);
-        for (const y of [0.94, 2.32, 3.57]) p.add(dim, x, y, 6.8, 0.896, 0.009, 0.868);
+        h.add(dark, x, 3.71, 3.15, 0.09, 0.06, 2.9);
+        h.add(dark, x, 3.73, 2.8, 0.27, 0.09, 1.8);
+      }
+      // Columns stand between two doors, on the axis of the island.
+      if ((x - 2.5) % 5 === 0 && (x < RAMP - 1 || x > coreTo + 1)) {
+        p.add(white, x, 1.92, MID, 0.89, 3.84, 0.86);
+        p.add(charcoal, x, 0.084, MID, 0.902, 0.174, 0.88);
+        for (const y of [0.94, 2.32, 3.57]) p.add(dim, x, y, MID, 0.896, 0.009, 0.868);
         for (const k of [-1, 1]) {
-          p.add(steel, x + k * 0.442, 1.92, 6.8, 0.025, 3.84, 0.89);
-          p.add(white, x + k * 0.456, 1.92, 6.8, 0.005, 3.84, 0.825);
+          p.add(steel, x + k * 0.442, 1.92, MID, 0.025, 3.84, 0.89);
+          p.add(white, x + k * 0.456, 1.92, MID, 0.005, 3.84, 0.825);
+        }
+        if ((x - 2.5) % 10 === 0) {
+          p.add(this.decals.access, x, 2.675, MID - 0.441, 0.29, 0.29, 1, 0, back);
+          p.add(charcoal, x, 2.675, MID - 0.435, 0.312, 0.312, 0.005);
+        } else {
+          p.add(this.decals.access, x, 2.675, MID + 0.441, 0.29, 0.29, 1, 0, front);
+          p.add(charcoal, x, 2.675, MID + 0.435, 0.312, 0.312, 0.005);
         }
       }
     }
-    p.add(charcoal, 0, 3.88, 3.15, 120, 0.11, 3.14);
-    for (const z of [2.12, 3.2, 4.51]) p.add(light, 0, 3.435, z, 120, 0.06, 0.137);
-    for (const z of [5.18, 8.75]) p.add(cool, 0, 3.764, z, 120, 0.06, 0.09);
-    for (const y of [0.072, 2.355]) p.add(charcoal, 0, y, 1.62, 120, 0.142, 0.106);
-    p.add(white, 0, 2.914, 1.6, 120, 0.962, 0.18);
-    p.add(this.accent, 0, 2.47, 1.698, 120, 0.062, 0.026);
-    p.add(steel, 0, 3.39, 1.69, 120, 0.025, 0.035);
-    p.add(light, 0, 3.353, 1.74, 120, 0.036, 0.04);
+    h.add(charcoal, 0, 3.88, 3.09, 120, 0.11, 3.02);
+    for (const z of [2.12, 3.2, 4.4]) h.add(light, 0, 3.435, z, 120, 0.06, 0.137);
+    for (const y of [0.072, 2.355]) h.add(charcoal, 0, y, 1.62, 120, 0.142, 0.106);
+    h.add(white, 0, 2.914, 1.6, 120, 0.962, 0.18);
+    h.add(this.accent, 0, 2.47, 1.698, 120, 0.062, 0.026);
+    h.add(steel, 0, 3.39, 1.69, 120, 0.025, 0.035);
+    h.add(light, 0, 3.353, 1.74, 120, 0.036, 0.04);
     for (let i = -12; i < 12; i++) {
       const x = i * 5;
-      p.add(this.optics.windows, x + 2.5, 1.2, 1.6, 3.4, 2.25, 0.04);
+      h.add(this.optics.windows, x + 2.5, 1.2, 1.6, 3.4, 2.25, 0.04);
       for (const dx of [0.82, 2.5, 4.18]) {
-        p.add(charcoal, x + dx, 1.18, 1.63, 0.092, 2.37, 0.114);
-        p.add(steel, x + dx, 1.18, 1.69, 0.024, 2.37, 0.014);
+        h.add(charcoal, x + dx, 1.18, 1.63, 0.092, 2.37, 0.114);
+        h.add(steel, x + dx, 1.18, 1.69, 0.024, 2.37, 0.014);
       }
-      p.add(red, x + 2.5, 1.108, 1.68, 3.35, 0.084, 0.01);
+      h.add(red, x + 2.5, 1.108, 1.68, 3.35, 0.084, 0.01);
       for (const dx of [1.65, 3.35]) {
-        p.add(this.decals.safety, x + dx, 1.108, 1.689, 0.458, 0.084, 1, 0, front);
-        p.add(dark, x + dx, 2.168, 1.638, 0.228, 0.136, 0.01);
-        p.add(yellow, x + dx, 2.168, 1.647, 0.093, 0.078, 0.01);
+        h.add(this.decals.safety, x + dx, 1.108, 1.689, 0.458, 0.084, 1, 0, front);
+        h.add(dark, x + dx, 2.168, 1.638, 0.228, 0.136, 0.01);
+        h.add(yellow, x + dx, 2.168, 1.647, 0.093, 0.078, 0.01);
       }
-      p.add(steel, x, 2.362, 1.709, 0.365, 0.073, 0.05);
-      p.add(this.indicator, x, 2.362, 1.742, 0.323, 0.05, 0.017);
+      h.add(steel, x, 2.362, 1.709, 0.365, 0.073, 0.05);
+      h.add(this.indicator, x, 2.362, 1.742, 0.323, 0.05, 0.017);
       for (const k of [-1, 1]) {
-        p.add(yellow, x + k * 0.92, 0.006, 2.44, 0.05, 0.006, 0.98);
-        p.add(yellow, x + k * 1.31, 0.006, 2.91, 0.8, 0.006, 0.054);
+        h.add(yellow, x + k * 0.92, 0.006, 2.44, 0.05, 0.006, 0.98);
+        h.add(yellow, x + k * 1.31, 0.006, 2.91, 0.8, 0.006, 0.054);
       }
-      p.add(steel, x, 0.009, 1.63, 1.61, 0.024, 0.25);
-      p.add(this.decals.warning, x, 0.011, 1.917, 0.763, 1, 0.092, 0, up);
+      h.add(steel, x, 0.009, 1.63, 1.61, 0.024, 0.25);
+      h.add(this.decals.warning, x, 0.011, 1.917, 0.763, 1, 0.092, 0, up);
       for (const side of [-1, 1]) {
-        p.add(steel, x + side * 0.963, 2.384, 1.687, 0.047, 0.041, 0.053, 0, rod);
-        p.add(steel, x + side * 1.14, 2.384, 1.687, 0.047, 0.041, 0.053, 0, rod);
+        h.add(steel, x + side * 0.963, 2.384, 1.687, 0.047, 0.041, 0.053, 0, rod);
+        h.add(steel, x + side * 1.14, 2.384, 1.687, 0.047, 0.041, 0.053, 0, rod);
       }
-      for (let k = 0; k < 5; k++) p.add(charcoal, x, 0.024, 1.54 + k * 0.034, 1.61, 0.007, 0.012);
+      for (let k = 0; k < 5; k++) h.add(charcoal, x, 0.024, 1.54 + k * 0.034, 1.61, 0.007, 0.012);
       for (const s of [-1, 1]) {
         const q = leaves[(s + 1) / 2];
         q.add(this.optics.windows, x + s * 0.4, 1.24, 1.56, 0.8, 2.46, 0.03);
@@ -439,12 +448,17 @@ export class MetroModel {
       }
     }
     p.finish(this.platform);
-    leaves.forEach((p, i) => p.finish(this.screens[i]));
+    h.finish(this.platform);
+    h.finish(this.farFace, new Map<T.Material, T.Material>([[this.indicator, this.farIndicator]]));
+    leaves.forEach((p, i) => {
+      p.finish(this.screens[i]);
+      p.finish(this.farScreens[i]);
+    });
   }
 
-  private buildTrain(cars: number) {
-    const doors = cars === 6 ? this.doors : this.shortDoors;
-    this.train.add(...doors);
+  private buildTrain(cars: number, stock: Rolling) {
+    const doors = stock.doors;
+    stock.group.add(...doors);
     const p = new Parts(),
       leaves = doors.map(() => new Parts());
     const end = cars * 10;
@@ -575,11 +589,11 @@ export class MetroModel {
       for (const line of cars === 4 ? [1] : [4, 5, 6]) {
         const assembly = cab(this.accent, white, side > 0, line);
         const nose = assembly.group;
-        this.cabs.push(assembly);
+        stock.cabs.push(assembly);
         nose.visible = line === 5;
         nose.position.x = side * end;
         if (side < 0) nose.rotation.y = Math.PI;
-        this.train.add(nose);
+        stock.group.add(nose);
       }
     }
     for (let x = -end + 7.5; x < end; x += 20) {
@@ -597,7 +611,7 @@ export class MetroModel {
       for (let k = -3; k <= 3; k++) p.add(dim, x + k * 0.082, 0.022, 0, 0.027, 0.02, 1.178);
       p.add(rubber, x, 2.25, 0, 0.28, 0.34, 2.8);
     }
-    p.finish(this.train);
+    p.finish(stock.group);
     leaves.forEach((p, i) => p.finish(doors[i]));
   }
 
@@ -636,7 +650,7 @@ export class MetroModel {
       for (let j = 0; j < 6; j++) p.add(lining, x + j * 0.66, -1.21, 0, 0.24, 0.14, 2.3);
     }
     p.finish(this.tunnel);
-    for (const z of [-0.72, 0.72]) {
+    for (const z of [-0.72, 0.72, ISLAND - 0.72, ISLAND + 0.72]) {
       const rail = new T.Mesh(cube, steel);
       rail.scale.set(400, 0.15, 0.085);
       rail.position.set(0, -1.08, z);
@@ -644,13 +658,46 @@ export class MetroModel {
     }
   }
 
-  update(s: Service) {
+  private boards(station: string, s: Service) {
+    const key = station + s.line.id + s.direction;
+    let set = this.signSets.get(key);
+    if (!set) {
+      set = new T.Group();
+      set.add(...stationBoards(station, s).children.slice());
+      const mural = stationPanel(station);
+      for (const i of [-3, 3]) {
+        const panel = mural.clone();
+        panel.position.set(i * 10 + 2, 1.57, -2.58);
+        set.add(panel);
+      }
+      this.signSets.set(key, set);
+    }
+    return set;
+  }
+  // Position of a train along its own track: it enters from +x and leaves
+  // towards -x, keeping the island on its left.
+  private static along(s: Service) {
+    const t = s.time;
+    return -RUN * (s.phase === 'arrive' ? 140 * (1 - t / 6) ** 2 : s.phase === 'depart' ? -140 * (t / 6) ** 2 : 0);
+  }
+  private static gap(s: Service) {
+    const t = s.time;
+    const open = s.phase === 'open' ? t : s.phase === 'dwell' ? 1 : s.phase === 'close' ? 1 - t : 0;
+    return T.MathUtils.smoothstep(open, 0, 1) * 0.79;
+  }
+  private static signal(s: Service, indicator: T.MeshBasicMaterial) {
+    const blink = s.phase === 'close' || s.phase === 'open' ? Math.floor(s.time * 5) % 2 : 0;
+    indicator.color.setRGB(s.phase === 'dwell' ? 0.015 : 0.32 + blink * 2, s.phase === 'dwell' ? 1.35 : 0.045, 0.02);
+  }
+
+  /** `s` runs on the occupied face, `far` on the other face of the island. */
+  update(s: Service, far?: Service) {
     const t = s.time,
       phase = s.phase;
     const progress = phase === 'travel' ? t / 22 : 0;
     const distance = 360 * (0.5 - 0.5 * Math.cos(Math.PI * progress));
-    this.optics.speed = ((180 * Math.PI) / 22) * Math.sin(Math.PI * progress);
-    const station = progress > 0.5 ? s.next : s.station;
+    this.optics.speed = RUN * ((180 * Math.PI) / 22) * Math.sin(Math.PI * progress);
+    const station = progress > 0.5 ? s.next! : s.station;
     const diagramKey = s.station + s.line.id + s.direction;
     if (diagramKey !== this.diagramKey) {
       this.diagramKey = diagramKey;
@@ -664,14 +711,21 @@ export class MetroModel {
           this.diagrams.add(panel);
         }
     }
-    const key = station + s.line.id + s.direction;
+    const short = s.line.id === 1;
+    const key = station + s.line.id + s.direction + (far ? far.station + far.direction : '');
     if (key !== this.key) {
       this.key = key;
       this.accent.color.set(s.line.color);
-      for (const c of this.cabs) {
-        c.group.visible = c.line === s.line.id;
-        if (c.group.visible) c.destination(s.destination);
-      }
+      for (const [stock, service] of [
+        [this.long, s],
+        [this.short, s],
+        [this.farLong, far],
+        [this.farShort, far],
+      ] as const)
+        for (const c of stock.cabs) {
+          c.group.visible = c.line === s.line.id;
+          if (c.group.visible && service) c.destination(service.destination);
+        }
       const seatColor = s.line.id === 4 ? '#ed9519' : s.line.id === 6 ? '#88c8d7' : '#b5b8ba';
       this.seat.color.set(seatColor);
       this.seat.metalness = s.line.id === 4 || s.line.id === 6 ? 0.09 : 0.54;
@@ -687,43 +741,50 @@ export class MetroModel {
           child.color.set(museum ? '#f6fcff' : classic ? '#f4f1e6' : '#fffaf3');
         }
       this.trim.color.set(theme(station)[0]);
-      disposeBoards(this.signs);
-      const mural = stationPanel(station);
-      const boards = stationBoards(station, s);
-      this.signs.add(...boards.children.slice());
-      for (let i = -3; i <= 3; i += 3) {
-        if (i === 0) continue;
-        const panel = mural.clone();
-        panel.position.set(i * 10 + 2, 1.67, 9.535);
-        panel.rotation.y = Math.PI;
-        this.signs.add(panel);
-      }
+      // Each face keeps its own direction boards. Crossing the island only
+      // exchanges the two sets: nothing is repainted.
+      const near = this.boards(station, s),
+        other = far && this.boards(far.station, far);
+      this.signs.clear();
+      this.farSigns.clear();
+      this.signs.add(near);
+      if (other && other !== near) this.farSigns.add(other);
+      for (const [name, set] of this.signSets)
+        if (set !== near && set !== other) {
+          disposeBoards(set);
+          this.signSets.delete(name);
+        }
     }
-    this.train.visible = s.line.id === 1;
+    this.train.visible = short;
     const stationExposure = s.line.id === 1 ? 0.49 : s.line.id === 6 ? 0.92 : 0.74;
     this.scene.environmentIntensity =
       0.61 + (stationExposure - 0.61) * Math.max(0, 1 - Math.min(distance, 360 - distance) / 75);
-    this.longTrain.visible = !this.train.visible;
-    const open = phase === 'open' ? t : phase === 'dwell' ? 1 : phase === 'close' ? 1 - t : 0;
-    this.doors.forEach(
-      (g, i) => (g.position.x = this.screens[i].position.x = (i ? 1 : -1) * T.MathUtils.smoothstep(open, 0, 1) * 0.79),
-    );
+    this.longTrain.visible = !short;
+    const gap = MetroModel.gap(s);
+    this.doors.forEach((g, i) => (g.position.x = this.screens[i].position.x = (i ? 1 : -1) * gap));
     this.shortDoors.forEach((g, i) => (g.position.x = this.doors[i].position.x));
-    this.diagrams.position.x =
-      this.longTrain.position.x =
-      this.train.position.x =
-        phase === 'arrive' ? -140 * (1 - t / 6) ** 2 : phase === 'depart' ? 140 * (t / 6) ** 2 : 0;
-    const noseX = this.train.position.x + (this.train.visible ? 42 : 62);
-    this.headlight.position.set(noseX + 0.3, 0.7, 0);
-    this.headlight.target.position.set(noseX + 8, -0.7, 0.6);
-    this.headlight.intensity = phase === 'arrive' ? 135 : 0;
-    const signal = phase === 'close' || phase === 'open' ? Math.floor(t * 5) % 2 : 0;
-    this.indicator.color.setRGB(phase === 'dwell' ? 0.015 : 0.32 + signal * 2, phase === 'dwell' ? 1.35 : 0.045, 0.02);
-    this.platform.position.x = (progress > 0.5 ? 360 : 0) - distance;
+    const x = MetroModel.along(s);
+    this.diagrams.position.x = this.longTrain.position.x = this.train.position.x = x;
+    const noseX = x + RUN * (short ? 42 : 62);
+    this.headlight.position.set(noseX + RUN * 0.3, 0.7, 0);
+    this.headlight.target.position.set(noseX + RUN * 8, -0.7, 0.6);
+    this.headlight.intensity = phase === 'arrive' && t > 0 ? 135 : 0;
+    MetroModel.signal(s, this.indicator);
+    this.platform.position.x = -RUN * (distance - (progress > 0.5 ? 360 : 0));
     this.tunnel.visible = progress > 0;
-    this.tunnel.position.x = 180 - distance;
-    this.flash.position.set(6 - ((distance + 4) % 12), 1.65, -2.21);
+    this.tunnel.position.x = -RUN * (distance - 180);
+    this.flash.position.set(-RUN * (((distance + 4) % 12) - 6), 1.65, -2.21);
     this.flash.intensity = distance > 60 && distance < 300 ? 7 : 0;
+    // The train of the other face, in that face's own frame.
+    const stock = short ? this.farShort : this.farLong;
+    (short ? this.farLong : this.farShort).group.visible = false;
+    stock.group.visible = !!far && far.phase !== 'travel';
+    if (far) {
+      stock.group.position.x = MetroModel.along(far);
+      const farGap = MetroModel.gap(far);
+      stock.doors.forEach((g, i) => (g.position.x = this.farScreens[i].position.x = (i ? 1 : -1) * farGap));
+      MetroModel.signal(far, this.farIndicator);
+    }
   }
 }
 
