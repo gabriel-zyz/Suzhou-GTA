@@ -169,6 +169,7 @@ import {
   benches,
   guideLines,
   guideTiles,
+  PLATFORM_END,
 } from '../src/metro/path.ts';
 // A bench on the island's axis stands clear between two columns (2.5 + 5k),
 // which stand between the doors.
@@ -211,6 +212,17 @@ for (const b of benches) assert(Math.abs(((((b - 2.5) % 5) + 5) % 5) - 2.5) < 0.
     // Fixed stair lane: beyond the rail beside the escalator, inside the railing.
     assert(t.z - t.dz / 2 >= MID - 0.092 && t.z + t.dz / 2 <= MID + 1.315 - 0.05, 'warning tile leaves the stair');
   }
+}
+// The island is walkable from end wall to end wall on both aisles (B254),
+// not only beside the open middle of the car.
+{
+  const branches = layouts.南门;
+  for (const faceB of [false, true])
+    for (let x = -PLATFORM_END + 0.1; x <= PLATFORM_END - 0.1; x += 0.25) {
+      const z = faceB ? ISLAND - 2.4 : 2.4;
+      assert(walkable(x, z, branches, false, true, false, false, false, faceB), 'island aisle blocked at x=' + x.toFixed(2));
+    }
+  assert(PLATFORM_END < 59.5 && PLATFORM_END > 58, 'island end inside the end wall');
 }
 // Flood-fill walkable space at quarter metre resolution. A sign or a station
 // record alone does not prove that its staircase actually reaches the train.
@@ -395,3 +407,78 @@ for (const upwards of [false, true]) {
   assert(!lift.busy && lift.opening(upwards) === 1);
 }
 console.log('Lift motion, door interlocking and recorded entrance types passed.');
+
+// Passenger flows (B254): every route a station's people follow, in from each
+// exit and out to it, through each gate lane, to and from doors on both
+// faces, keeps to walkable floor; so does every gallery stair-to-stair walk.
+{
+  const { registerHooks } = await import('node:module');
+  registerHooks({
+    resolve(spec, ctx, next) {
+      try {
+        return next(spec, ctx);
+      } catch (e) {
+        if (spec.startsWith('.')) return next(spec + '.ts', ctx);
+        throw e;
+      }
+    },
+  });
+  const { outbound, inbound, exitsOf, GATES, galleryTrip } = await import('../src/metro/flows.ts');
+  const { EDGE } = await import('../src/metro/path.ts');
+  let routes = 0;
+  const walk = (p, station, reverse, transfer) => {
+    const branches = layouts[station];
+    for (let i = 1; i < p.length; i++) {
+      const a = p[i - 1],
+        b = p[i],
+        n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.15);
+      for (let j = 0; j <= n; j++) {
+        const x = a.x + ((b.x - a.x) * j) / n,
+          z = a.z + ((b.z - a.z) * j) / n;
+        // Stepping through an open door into the car.
+        if (z < EDGE || (!b.hall && z > ISLAND - EDGE)) continue;
+        const ok = [b.hall, !b.hall].some((upper) => walkable(x, z, branches, reverse, transfer, false, false, upper));
+        assert(ok, `${station} flow blocked at ${x.toFixed(2)},${z.toFixed(2)}`);
+      }
+    }
+    routes++;
+  };
+  for (const station of Object.keys(layouts)) {
+    const transfer = serving(station).length === 2;
+    for (const reverse of transfer ? [false, true] : [false])
+      for (const exit of exitsOf(station))
+        for (const gate of GATES)
+          for (const face of [0, 1])
+            for (const door of [-55, -35, -15, 0, 20, 35, 55]) {
+              walk(outbound(station, reverse, face, door, exit, gate, 1.2), station, reverse, transfer);
+              walk(inbound(station, reverse, exit, gate, face, door + 1.12, 1.2), station, reverse, transfer);
+            }
+  }
+  for (const c of connections) {
+    const branches = layouts[c.north];
+    for (let j = 0; j < 16; j++)
+      for (let t = 0; t < 900; t += 0.5) {
+        const r = galleryTrip(c.branches, j, 1.1, t);
+        if (!r) continue;
+        const x = 14 + r.along,
+          z = 32 + r.w;
+        if (Math.abs(r.w) > 17.9) continue;
+        assert(walkable(x, z, branches, false, false, false, false, true), `${c.name} walker blocked at ${x.toFixed(2)},${z.toFixed(2)}`);
+      }
+  }
+  console.log('Passenger flow routes on walkable floor:', routes);
+}
+
+// The line band over the screen doors: the next stop lies on the arrow's side (left) of the station (B254).
+{
+  const { bandOrder, lines: all } = await import('../src/metro/network.ts');
+  for (const line of all)
+    for (const dir of [-1, 1])
+      line.stops.forEach((station, i) => {
+        const next = line.stops[i + dir];
+        if (!next) return;
+        const order = bandOrder(line.stops, dir);
+        assert(order.indexOf(next) < order.indexOf(station), `${line.id} 号线 ${station} band runs the wrong way`);
+      });
+  console.log('Screen-door line bands run towards the arrow.');
+}

@@ -129,3 +129,7 @@ export class Service {
 export function faces(station: string, line: Line, lead = 9): [Service, Service] {
   return [new Service(station, line, -1), new Service(station, line, 1, lead)];
 }
+
+/** Stops on the band over the screen doors, left to right. Its arrow points
+ * left, so the stop the train runs towards must be on the left (B254). */
+export const bandOrder = (stops: string[], direction: number) => (direction > 0 ? [...stops].reverse() : [...stops]);

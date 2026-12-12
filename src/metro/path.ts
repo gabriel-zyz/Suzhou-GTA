@@ -13,6 +13,13 @@ export const ISLAND = 12.2;
 export const MID = ISLAND / 2;
 export const RAMP = -11.5;
 export const EDGE = 1.94;
+// Walkable half-length of the island; only the middle of the car is open.
+export const PLATFORM_END = 59.25;
+// Half-lengths of a 4-car (Line 1) and 6-car train. Every door of the train is
+// usable; the cab partition stands 2.5 m inside each nose.
+export const SHORT_HALF = 40;
+export const LONG_HALF = 60;
+export const carReach = (line: number) => (line === 1 ? SHORT_HALF : LONG_HALF) - 2.5;
 const CORE_END = 3.5;
 // Benches back to back on the axis, halfway between two columns (2.5 + 5k),
 // and none in the run-out at the foot of the stair.
@@ -33,6 +40,10 @@ export const guideTiles = [
 ] as const;
 export const otherFace = (x: number, z: number) => ({ x: -x, z: ISLAND - z });
 const onRamp = (x: number, z: number) => x >= RAMP - 0.35 && x < 0.92 && Math.abs(z - MID) < 1.5;
+/** Columns stand on the island's axis every 5 m, between two doors, but
+ * none within 5.5 m of either end of the stair core: walkers come off the
+ * escalator and round the core there (B254). */
+export const hasColumn = (x: number) => Math.abs((((x - 2.5) % 5) + 5) % 5) < 1e-6 && (x < RAMP - 5.5 || x > CORE_END + 5.5);
 export const inCore = (x: number, z: number) => x >= RAMP && x <= CORE_END && Math.abs(z - MID) < 1.5;
 const onBridge = (x: number, z: number) => Math.abs(x - 2) < 1.08 && z > MID - 1.08;
 /** The corridor passes above the far aisle. Which of the two floors a walker
@@ -91,7 +102,9 @@ export function height(
   faceB = false,
 ) {
   if (faceB) ({ x, z } = otherFace(x, z));
-  if (branches === layouts.苏州火车站) {
+  // The rail halls (z > 12.38) lie beside the island in plan; on the island
+  // itself the platform runs on to its end walls (B254).
+  if (branches === layouts.苏州火车站 && z > ISLAND - 1.58) {
     if (Math.abs(x) >= 30) return 12 + Math.min(6, Math.max(0, (Math.abs(x) - 66) * 0.5));
     if (z > 41.6) return 6;
   }
@@ -138,16 +151,17 @@ export function walkable(
   open: boolean,
   upper = false,
   faceB = false,
+  reach = 17.2,
 ) {
   // The car and both sets of doors belong to the occupied face.
   if (z < EDGE && !upper) {
-    if (Math.abs(x) > 17.2 || z < -0.53) return false;
+    if (Math.abs(x) > reach || z < -0.53) return false;
     if (open && atDoor(x)) return true;
     return aboard && z < (atDoor(x) ? 1.09 : 0.51);
   }
   if (aboard && !open) return false;
   if (faceB) ({ x, z } = otherFace(x, z));
-  if (!aboard && branches === layouts.苏州火车站) {
+  if (!aboard && branches === layouts.苏州火车站 && z > ISLAND - 1.58) {
     const inside = railWalk(x, z);
     if (inside !== undefined) return inside;
   }
@@ -161,12 +175,13 @@ export function walkable(
     }
     if (upper) return onBridge(x, z);
     if (inCore(x, z)) return false;
-    if (z < EDGE || z > ISLAND - EDGE || Math.abs(x) > 17.2) return false;
+    // The whole 120 m island is open, up to the end walls at ±59.85.
+    if (z < EDGE || z > ISLAND - EDGE || Math.abs(x) > PLATFORM_END) return false;
     // Columns on the axis of the island, outside the stair core.
     if (
       Math.abs(z - MID) < 0.76 &&
-      Math.abs(x - 2.5 - Math.round((x - 2.5) / 5) * 5) < 0.78 &&
-      (x < RAMP - 1 || x > CORE_END + 1)
+      hasColumn(2.5 + Math.round((x - 2.5) / 5) * 5) &&
+      Math.abs(x - 2.5 - Math.round((x - 2.5) / 5) * 5) < 0.78
     )
       return false;
     if (Math.abs(z - MID) < 0.84 && benches.some((b) => Math.abs(x - b) < 1.86)) return false;
@@ -206,7 +221,13 @@ export interface Connection {
   north: string;
   south: string;
   length: number;
-  branches: { number: string; along: number; side: number; landmark: string; scale?: number }[];
+  branches: {
+    number: string;
+    along: number;
+    side: number;
+    landmark: string;
+    scale?: number;
+  }[];
 }
 export const connections: Connection[] = [
   {
@@ -289,17 +310,30 @@ export function threshold(owner: string, number: string, reverse = false, statio
   if (c) {
     const door = c.branches.find((b) => b.number === number)!;
     const base = station === c.north ? 14 : -14 - c.length;
-    return { x: (base + door.along) * sign, z: 32 + door.side * sign * 18.4, dx: 0, dz: door.side * sign };
+    return {
+      x: (base + door.along) * sign,
+      z: 32 + door.side * sign * 18.4,
+      dx: 0,
+      dz: door.side * sign,
+    };
   }
   const { bay, run } = layouts[owner].find((b) => b.number === number)!;
-  return { x: sign * side(bay) * (30 + run), z: 32 + sign * (lane(bay) - 32), dx: sign * side(bay), dz: 0 };
+  return {
+    x: sign * side(bay) * (30 + run),
+    z: 32 + sign * (lane(bay) - 32),
+    dx: sign * side(bay),
+    dz: 0,
+  };
 }
 export type Threshold = ReturnType<typeof threshold>;
 export function entryPoint(t: Threshold, u: number, d: number) {
   return { x: t.x + u * t.dz - d * t.dx, z: t.z - u * t.dx - d * t.dz };
 }
 export function doorLocal(t: Threshold, x: number, z: number) {
-  return { u: (x - t.x) * t.dz - (z - t.z) * t.dx, d: (t.x - x) * t.dx + (t.z - z) * t.dz };
+  return {
+    u: (x - t.x) * t.dz - (z - t.z) * t.dx,
+    d: (t.x - x) * t.dx + (t.z - z) * t.dz,
+  };
 }
 export function hallFor(owner: string, number: string) {
   const link = byPassageName(owner);

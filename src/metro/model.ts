@@ -9,7 +9,8 @@ import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { lineDiagram, stationPanel, theme } from './signage';
 import type { Service } from './network';
-import { ISLAND, MID, RAMP, RUN, benches } from './path';
+import { ISLAND, MID, RAMP, RUN, SHORT_HALF, benches, hasColumn } from './path';
+import { paintBoard } from './wayfinding';
 
 const rounded = new RoundedBoxGeometry(1, 1, 1, 2, 0.13);
 const cube = new T.BoxGeometry();
@@ -21,20 +22,13 @@ const front = new T.PlaneGeometry(),
   back = new T.PlaneGeometry().rotateY(Math.PI);
 const rod = new T.CylinderGeometry(0.5, 0.5, 1, 12);
 const matrix = new T.Matrix4();
-export function placard(text: string, color: string, width: number, height: number) {
+export function placard(text: string, _color: string, width: number, height: number) {
+  // Every hanging board in halls, galleries and the interchange follows the
+  // real Suzhou style (wayfinding.ts, B254). The old colour strip is gone.
   const c = document.createElement('canvas');
-  c.width = width > 3.84 || text.length > 19 ? 1024 : 640;
+  c.width = width / height > 7 ? 2048 : 1024;
   c.height = Math.round((c.width * height) / width);
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#152332';
-  g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = color;
-  g.fillRect(0, c.height * 0.87, c.width, c.height * 0.13);
-  g.fillStyle = 'white';
-  g.font = 'bold ' + Math.round(c.height * 0.56) + 'px sans-serif';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText(text, c.width / 2, c.height * 0.46, c.width * 0.928);
+  paintBoard(c.getContext('2d')!, text, c.width, c.height);
   const map = new T.CanvasTexture(c);
   map.colorSpace = T.SRGBColorSpace;
   map.anisotropy = 4;
@@ -159,7 +153,11 @@ interface Rolling {
   doors: [T.Group, T.Group];
   cabs: ReturnType<typeof cab>[];
 }
-const rolling = (): Rolling => ({ group: new T.Group(), doors: [new T.Group(), new T.Group()], cabs: [] });
+const rolling = (): Rolling => ({
+  group: new T.Group(),
+  doors: [new T.Group(), new T.Group()],
+  cabs: [],
+});
 // Stair core on the island's axis, open to the concourse above.
 const coreFrom = RAMP + 1.3,
   coreTo = 3.5;
@@ -185,6 +183,9 @@ export class MetroModel {
   // The other face of the island: the same fittings turned half a circle.
   private farFace = new T.Group();
   private farScreens = [new T.Group(), new T.Group()];
+  // Leaves beyond a 4-car train (|x| >= 40) stay shut on Line 1 (B254).
+  private outerScreens = [new T.Group(), new T.Group()];
+  private farOuterScreens = [new T.Group(), new T.Group()];
   private farIndicator = new T.MeshBasicMaterial({ color: 0xa5292b });
   private farSigns = new T.Group();
   private signSets = new Map<string, T.Group>();
@@ -224,8 +225,8 @@ export class MetroModel {
     this.scene.add(this.platform, this.longTrain, this.tunnel, this.flash, new T.HemisphereLight(0xfffcf2, 0x8393a1, 0.4));
     this.farFace.rotation.y = Math.PI;
     this.farFace.position.z = ISLAND;
-    this.farFace.add(...this.farScreens, this.farSigns, this.farLong.group, this.farShort.group);
-    this.platform.add(...this.screens, this.signs, this.panels, this.farFace);
+    this.farFace.add(...this.farScreens, ...this.farOuterScreens, this.farSigns, this.farLong.group, this.farShort.group);
+    this.platform.add(...this.screens, ...this.outerScreens, this.signs, this.panels, this.farFace);
     this.scene.add(this.headlight, this.headlight.target);
     for (const stock of [this.long, this.short])
       for (const x of [-15, -10, -5, 0, 5, 10, 15]) {
@@ -256,7 +257,14 @@ export class MetroModel {
     const key = this.keyLight;
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
-    Object.assign(key.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 0.2, far: 19 });
+    Object.assign(key.shadow.camera, {
+      left: -8,
+      right: 8,
+      top: 8,
+      bottom: -8,
+      near: 0.2,
+      far: 19,
+    });
     key.shadow.camera.updateProjectionMatrix();
     key.shadow.normalBias = 0.022;
     key.shadow.bias = -0.00037;
@@ -312,7 +320,8 @@ export class MetroModel {
     // time turned about the island's axis. `p` holds what the faces share.
     const h = new Parts(),
       p = new Parts(),
-      leaves = this.screens.map(() => new Parts());
+      leaves = this.screens.map(() => new Parts()),
+      outer = this.screens.map(() => new Parts());
     p.add(dark, 0, -0.61, MID, 120, 1.16, ISLAND - 3.1);
     h.add(dark, 0, 4.14, 0.725, 120, 0.3, 7.75);
     for (const [a, b] of [
@@ -390,7 +399,7 @@ export class MetroModel {
         h.add(dark, x, 3.73, 2.8, 0.27, 0.09, 1.8);
       }
       // Columns stand between two doors, on the axis of the island.
-      if ((x - 2.5) % 5 === 0 && (x < RAMP - 1 || x > coreTo + 1)) {
+      if (hasColumn(x)) {
         p.add(white, x, 1.92, MID, 0.89, 3.84, 0.86);
         p.add(charcoal, x, 0.084, MID, 0.902, 0.174, 0.88);
         for (const y of [0.94, 2.32, 3.57]) p.add(dim, x, y, MID, 0.896, 0.009, 0.868);
@@ -441,7 +450,7 @@ export class MetroModel {
       }
       for (let k = 0; k < 5; k++) h.add(charcoal, x, 0.024, 1.54 + k * 0.034, 1.61, 0.007, 0.012);
       for (const s of [-1, 1]) {
-        const q = leaves[(s + 1) / 2];
+        const q = (Math.abs(x) >= SHORT_HALF ? outer : leaves)[(s + 1) / 2];
         q.add(this.optics.windows, x + s * 0.4, 1.24, 1.56, 0.8, 2.46, 0.03);
         q.add(dark, x + s * 0.04, 1.24, 1.56, 0.068, 2.46, 0.055);
         q.add(red, x + s * 0.4, 1.108, 1.59, 0.78, 0.084, 0.015);
@@ -453,6 +462,10 @@ export class MetroModel {
     leaves.forEach((p, i) => {
       p.finish(this.screens[i]);
       p.finish(this.farScreens[i]);
+    });
+    outer.forEach((p, i) => {
+      p.finish(this.outerScreens[i]);
+      p.finish(this.farOuterScreens[i]);
     });
   }
 
@@ -762,6 +775,7 @@ export class MetroModel {
     this.longTrain.visible = !short;
     const gap = MetroModel.gap(s);
     this.doors.forEach((g, i) => (g.position.x = this.screens[i].position.x = (i ? 1 : -1) * gap));
+    this.outerScreens.forEach((g, i) => (g.position.x = short ? 0 : (i ? 1 : -1) * gap));
     this.shortDoors.forEach((g, i) => (g.position.x = this.doors[i].position.x));
     const x = MetroModel.along(s);
     this.diagrams.position.x = this.longTrain.position.x = this.train.position.x = x;
@@ -783,6 +797,7 @@ export class MetroModel {
       stock.group.position.x = MetroModel.along(far);
       const farGap = MetroModel.gap(far);
       stock.doors.forEach((g, i) => (g.position.x = this.farScreens[i].position.x = (i ? 1 : -1) * farGap));
+      this.farOuterScreens.forEach((g, i) => (g.position.x = short ? 0 : (i ? 1 : -1) * farGap));
       MetroModel.signal(far, this.farIndicator);
     }
   }

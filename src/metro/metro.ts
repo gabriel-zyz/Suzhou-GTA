@@ -28,7 +28,7 @@ import { concourse } from './hall';
 import type { ColourGrade } from '../grade';
 import type { Opening } from './opening';
 import { EntranceFloors, landingHeight, matchStair, type Entrance, local, pavilion, pavement, site } from './entrance';
-import { streetBelt } from './path';
+import { carReach, streetBelt } from './path';
 import {
   railDoors,
   railDoorAt,
@@ -126,6 +126,7 @@ export class Metro {
     this.view.yaw = yaw;
   }
   private frameAngle = 0;
+  private hubAxis?: number;
   get mapYaw() {
     return this.yaw + this.frameAngle;
   }
@@ -162,11 +163,21 @@ export class Metro {
     private sun: T.DirectionalLight,
     private sky: T.HemisphereLight,
   ) {
-    for (const [station, points] of Object.entries({ ...exits, ...linkExits })) {
+    for (const [station, points] of Object.entries({
+      ...exits,
+      ...linkExits,
+    })) {
       for (const [number, [x, y, osm]] of Object.entries(points)) {
         // Search around the surveyed point first. Snapping to a pavement before
         // checking the whole building can shift an entrance twice.
-        const origin = { station, number, ...streetSill(station, number, x, y), z: 0, estimated: !osm, angle: 0 };
+        const origin = {
+          station,
+          number,
+          ...streetSill(station, number, x, y),
+          z: 0,
+          estimated: !osm,
+          angle: 0,
+        };
         let e = site(origin, rescue, inside, this.entries);
         if (!e.curbGap) {
           const spot = rescue.placeNear(x, y, { x, y });
@@ -201,7 +212,12 @@ export class Metro {
           this.barriers.push(a.x, a.y, b.x, b.y, e.z + (headstart(e) ? 1.1 : 3.05));
           for (let j = 0; j <= 5; j++) this.obstacles.push(a.x + ((b.x - a.x) * j) / 5, a.y + ((b.y - a.y) * j) / 5, 0.42);
         }
-        map.icons.push({ kind: 'metro', x: e.x, y: e.y, name: station + ' ' + number + '口' });
+        map.icons.push({
+          kind: 'metro',
+          x: e.x,
+          y: e.y,
+          name: station + ' ' + number + '口',
+        });
       }
     }
     if (railway)
@@ -229,6 +245,9 @@ export class Metro {
         });
       }
     this.guide = new MetroGuide(map, this.entries);
+    // A rail door at +x faces the south front: face A of the hub is the
+    // building's own frame, turned a quarter.
+    if (railway) this.hubAxis = railway.data.a - P / 2;
   }
   private streetBuilding(e: Entrance) {
     let g = this.buildings.get(e);
@@ -322,7 +341,14 @@ export class Metro {
         cam.rotation.set(-0.18, yaw, 0, 'YXZ');
         m.hideTracks(this.hall!, upper);
         m.lightFor(x, y, z);
-        crowd.draw(renderer, s, false, 0, 0, { x, z, heading: P, pace: 0, look: this.player.look, landing: upper });
+        crowd.draw(renderer, s, false, 0, 0, {
+          x,
+          z,
+          heading: P,
+          pace: 0,
+          look: this.player.look,
+          landing: upper,
+        });
         if (preparedUpper !== upper) {
           renderer.compile(this.figures.group, cam, m.scene);
           preparedUpper = upper;
@@ -619,7 +645,12 @@ export class Metro {
       if (!door) return;
       const e = this.entries.find((e) => e.hub && e.number === door.number)!;
       const portal = threshold(railHub, e.number);
-      return { e, portal, ...doorLocal(portal, this.x, this.z), angle: e.angle - Math.atan2(portal.dx, portal.dz) };
+      return {
+        e,
+        portal,
+        ...doorLocal(portal, this.x, this.z),
+        angle: e.angle - Math.atan2(portal.dx, portal.dz),
+      };
     }
     const path = passageAt(this.x, this.z, this.branches, this.reverse);
     const branch = path?.exit ?? this.branches[exitAt(this.x, this.z, this.branches, this.reverse)];
@@ -627,7 +658,40 @@ export class Metro {
     const owner = path?.exit ? path.c.name : station;
     const e = this.entries.find((e) => e.station === owner && e.number === branch.number)!;
     const portal = threshold(owner, e.number, this.reverse, station);
-    return { e, portal, ...doorLocal(portal, this.x, this.z), angle: e.angle - Math.atan2(portal.dx, portal.dz) };
+    return {
+      e,
+      portal,
+      ...doorLocal(portal, this.x, this.z),
+      angle: e.angle - Math.atan2(portal.dx, portal.dz),
+    };
+  }
+  /** Map azimuth of the occupied frame: its -x runs the way the near train
+   * leaves, towards the next stop of the line in that direction. Inside a
+   * gallery +x runs north to south. The railway hub keeps the frame of the
+   * station building. */
+  private axisAngle(): number | undefined {
+    const s = this.service!;
+    const path = passageAt(this.x, this.z, this.branches, this.reverse);
+    let vx: number, vy: number;
+    if (path?.clear) {
+      const n = this.guide.centre(path.c.north),
+        so = this.guide.centre(path.c.south);
+      vx = path.sign * (n.x - so.x);
+      vy = path.sign * (n.y - so.y);
+    } else {
+      if (s.station === railHub) return this.hubAxis === undefined ? undefined : this.hubAxis - (this.faceB ? P : 0);
+      const stops = s.line.stops,
+        i = stops.indexOf(s.station),
+        here = this.guide.centre(s.station);
+      const ahead = stops[i + s.direction],
+        behind = stops[i - s.direction];
+      const p = ahead ? this.guide.centre(ahead) : behind ? this.guide.centre(behind) : undefined;
+      if (!p) return;
+      const k = ahead ? 1 : -1;
+      vx = k * (p.x - here.x);
+      vy = k * (p.y - here.y);
+    }
+    return Math.atan2(-vy, -vx);
   }
   private floor = (x: number, z: number) => {
     const h = height(x, z, this.branches, this.reverse, this.lift.y, this.upper, this.faceB);
@@ -638,14 +702,18 @@ export class Metro {
   focusStreet(camera: T.PerspectiveCamera, dt: number) {
     const s = this.service!,
       gate = this.gate();
+    // On the platform, aboard and in the hall the frame follows the real
+    // bearing of the line (or gallery). Only the last stretch of an exit
+    // corridor turns it towards the azimuth of that street opening, which it
+    // must match exactly at the threshold (ISSUES B254).
+    const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    const axis = this.axisAngle() ?? this.frameAngle;
+    let desired = axis;
     if (gate) {
       this.anchor = gate.e;
-      // Rotate the minimap gently as a different exit comes into view.
-      // At the top it must agree with the azimuth of the real street.
-      const delta = gate.angle - this.frameAngle;
-      this.frameAngle +=
-        Math.atan2(Math.sin(delta), Math.cos(delta)) * (1 - Math.exp(-dt * 2.4) * T.MathUtils.smoothstep(gate.d, 4, 10));
+      desired = axis + wrap(gate.angle - axis) * (1 - T.MathUtils.smoothstep(gate.d, 13, 19));
     } else if (this.anchor.station !== s.station) this.anchor = this.entries.find((e) => e.station === s.station)!;
+    this.frameAngle += wrap(desired - this.frameAngle) * (gate && gate.d <= 4 ? 1 : 1 - Math.exp(-dt * 3));
     const e = this.anchor;
     const yaw = this.yaw + (this.view.lookBack ? P : 0);
     const lift = gate?.e.architecture === 'lift' && gate.d <= 4;
@@ -754,6 +822,7 @@ export class Metro {
       s.phase === 'dwell' && (s.aboard || !!s.next),
       this.upper,
       this.faceB,
+      carReach(s.line.id),
     );
   }
   render(renderer: T.WebGLRenderer, streetCamera: T.PerspectiveCamera, grade: ColourGrade | null) {
@@ -806,18 +875,26 @@ export class Metro {
       street.prime(renderer, this.scene, streetCamera, gate.e, this.clock);
     }
     try {
-      this.crowd.draw(renderer, s, this.service ? this.reverse : false, this.clock, this.exchange, {
-        x,
-        z,
-        heading: this.heading,
-        pace: this.pace,
-        look: this.player.look,
-        floor: y,
-        outside: !this.service,
-        landing: upper,
-        upper: this.upper,
-        faceB: !!this.service && this.faceB,
-      });
+      this.crowd.draw(
+        renderer,
+        s,
+        this.service ? this.reverse : false,
+        this.clock,
+        this.exchange,
+        {
+          x,
+          z,
+          heading: this.heading,
+          pace: this.pace,
+          look: this.player.look,
+          floor: y,
+          outside: !this.service,
+          landing: upper,
+          upper: this.upper,
+          faceB: !!this.service && this.faceB,
+        },
+        this.service ? this.far : this.previewFar,
+      );
       m.optics.draw(renderer, m.scene, cam, lens, landing);
       grade?.present(renderer);
     } finally {
@@ -1046,9 +1123,14 @@ export class Metro {
             ? L(door ? '向车内走上车' : '对准黄色箭头，走进车门', 'Walk through the open doors')
             : L('本方向开往城外，未开放 · 请到对面站台', 'This train leaves the play area · Use the opposite platform')
         : L(
-            { arrive: '列车进站', depart: '列车离站', open: '正在开门', close: '正在关门', travel: '行驶中', dwell: '' }[
-              s.phase
-            ],
+            {
+              arrive: '列车进站',
+              depart: '列车离站',
+              open: '正在开门',
+              close: '正在关门',
+              travel: '行驶中',
+              dwell: '',
+            }[s.phase],
             s.phase,
           );
       detail = L(s.line.id + ' 号线 · 往' + s.destination, 'Line ' + s.line.id + ' → ' + place(s.destination));

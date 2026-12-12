@@ -13,7 +13,8 @@ import {
   FigureDaylight,
 } from '../people/figures';
 import { StationGait, FootShadows, flightAt } from './footing';
-import { passageFor, height, layouts, lane, side, walkable, beltSpeed, otherFace, ISLAND, MID, RAMP } from './path';
+import { passageFor, height, layouts, walkable, otherFace, ISLAND, MID, RAMP, SHORT_HALF, LONG_HALF } from './path';
+import { boarding, exitsOf, galleryTrip, GATES, inbound, outbound, sample, SPOT, timing, type Face, type Point } from './flows';
 import type { Service } from './network';
 import type { MetroModel } from './model';
 
@@ -43,37 +44,185 @@ function commuter(rng: () => number, i: number): Look {
 function turnTo(old: number, next: number, k: number) {
   return old + clamp(Math.atan2(Math.sin(next - old), Math.cos(next - old)), -k, k);
 }
-// A continuous circuit in face A coordinates: up the escalator, along the
-// corridor above the far track into the hall, back and down the fixed stair.
-const route = [
-  [RAMP - 0.09, MID - 0.8, beltSpeed],
-  [RAMP + 12.17, MID - 0.8, 1.02],
-  [2.6, MID + 0.6, 1.1],
-  [2.6, 22.17, 1.09],
-  [3.98, 24.1, 1.12],
-  [4, 29.05, 1.13],
-  [2, 29.72, 1.12],
-  [2, 24.2, 0.95],
-  [1.45, 22, 1.02],
-  [1.45, MID + 0.75, 0.9],
-  [0.9, MID + 0.6, 0.81],
-  [RAMP, MID + 0.6, 0.98],
-  [RAMP - 1.5, MID + 0.6, 0.96],
-  [RAMP - 1.5, MID - 0.8, 1.04],
+
+// One-way trips along the station's passenger flow (flows.ts, B254): off a
+// train, up the escalator, through the gates and out of an exit; or in from
+// an exit, down the fixed stair, waiting beside a door and boarding the next
+// train. People appear only at a train door or an exit stair and leave the
+// same way. Slots are actor indices free of other roles.
+const SLOTS = [
+  ...Array(22).keys(),
+  ...Array.from({ length: 21 }, (_, i) => 59 + i),
+  ...Array.from({ length: 12 }, (_, i) => 132 + i),
 ];
-const legs = route.map(([x, z, speed], i) => {
-  const [endX, endZ] = route[(i + 1) % route.length],
-    dx = endX - x,
-    dz = endZ - z;
-  return { x, z, dx, dz, speed: i ? speed : 0, duration: Math.hypot(dx, dz) / speed };
-});
-const cycle = legs.reduce((n, l) => n + l.duration, 0);
-function loop(t: number, half: number) {
-  const d = t % (2 * half),
-    dir = d < half ? 1 : -1;
-  const z = half - Math.abs(half - d);
-  return { z, dir, speed: smoothstep(Math.min(z, half - z), 0, 0.65) };
+interface Trip {
+  slot: number;
+  kind: 'out' | 'in' | 'wait' | 'board';
+  route: Point[];
+  times: number[];
+  start: number;
+  face: Face;
+  spot: number;
+  door: number;
+  v: number;
+  order: number;
 }
+class Flow {
+  trips: Trip[] = [];
+  key = '';
+  private nextIn = 0;
+  private phases: string[] = ['', ''];
+  private seed = 1;
+  private rnd() {
+    this.seed = (this.seed * 16807) % 2147483647;
+    return (this.seed - 1) / 2147483646;
+  }
+  private pick<T>(a: T[]) {
+    return a[Math.floor(this.rnd() * a.length) % a.length];
+  }
+  private free() {
+    return SLOTS.find((slot) => !this.trips.some((t) => t.slot === slot));
+  }
+  private door(line: number) {
+    const reach = (line === 1 ? SHORT_HALF : LONG_HALF) - 5;
+    const n = Math.floor(reach / 5);
+    return 5 * (Math.floor(this.rnd() * (2 * n + 1)) - n);
+  }
+  private trip(
+    kind: Trip['kind'],
+    route: Point[],
+    start: number,
+    face: Face,
+    door: number,
+    spot: number,
+    v: number,
+    slot: number,
+  ) {
+    this.trips.push({
+      slot,
+      kind,
+      route,
+      times: timing(route),
+      start,
+      face,
+      door,
+      spot,
+      v,
+      order: this.rnd(),
+    });
+  }
+  private addIn(station: string, reverse: boolean, line: number, start: number) {
+    const slot = this.free();
+    const exits = exitsOf(station);
+    if (slot === undefined || !exits.length) return;
+    const face = (this.rnd() < 0.5 ? 0 : 1) as Face,
+      door = this.door(line),
+      spot = door + (this.rnd() < 0.5 ? -1.12 : 1.12),
+      v = 1.05 + this.rnd() * 0.3;
+    this.trip(
+      'in',
+      inbound(station, reverse, this.pick(exits), this.pick(GATES), face, spot, v),
+      start,
+      face,
+      door,
+      spot,
+      v,
+      slot,
+    );
+  }
+  private addOut(station: string, reverse: boolean, face: Face, door: number, start: number) {
+    const slot = this.free();
+    const exits = exitsOf(station);
+    if (slot === undefined || !exits.length) return;
+    const v = 1.1 + this.rnd() * 0.32;
+    this.trip(
+      'out',
+      outbound(station, reverse, face, door, this.pick(exits), this.pick(GATES), v),
+      start,
+      face,
+      door,
+      door,
+      v,
+      slot,
+    );
+  }
+  private wait(face: Face, line: number, slot: number) {
+    const door = this.door(line),
+      spot = door + (this.rnd() < 0.5 ? -1.12 : 1.12);
+    this.trip('wait', [{ x: spot, z: SPOT[face], hall: false, speed: 0 }], 0, face, door, spot, 1.1, slot);
+  }
+  /** Advance every trip; `faces` are the services of face A and face B with their dwell clocks. */
+  update(
+    station: string,
+    reverse: boolean,
+    t: number,
+    faces: ({ s: Service; dwell: number } | undefined)[],
+    released: (slot: number) => void,
+  ) {
+    const line = (faces[0] ?? faces[1])!.s.line.id;
+    const key = station + reverse;
+    if (key !== this.key) {
+      this.key = key;
+      for (const trip of this.trips) released(trip.slot);
+      this.trips = [];
+      this.seed = 7 + ([...station].reduce((n, c) => n * 31 + c.charCodeAt(0), 0) % 100000);
+      // A station already in use: people waiting, others half way along a trip.
+      for (const face of [0, 1] as Face[])
+        for (let i = 0; i < 4; i++) {
+          const slot = this.free();
+          if (slot !== undefined) this.wait(face, line, slot);
+        }
+      for (let i = 0; i < 9; i++) {
+        this.addOut(station, reverse, (i % 2) as Face, this.door(line), 0);
+        const trip = this.trips.at(-1);
+        if (trip) trip.start = t - this.rnd() * trip.times.at(-1)! * 0.9;
+      }
+      for (let i = 0; i < 7; i++) {
+        this.addIn(station, reverse, line, 0);
+        const trip = this.trips.at(-1);
+        if (trip) trip.start = t - this.rnd() * trip.times.at(-1)! * 0.9;
+      }
+      this.nextIn = t + 2;
+      this.phases = faces.map((f) => f?.s.phase ?? '');
+    }
+    if (t >= this.nextIn) {
+      this.addIn(station, reverse, line, t);
+      this.nextIn = t + 3.5 + this.rnd() * 4;
+    }
+    faces.forEach((f, face) => {
+      if (!f) return;
+      // Doors open: a few step off at doors along the train.
+      if (f.s.phase === 'dwell' && this.phases[face] !== 'dwell') {
+        const n = 2 + Math.floor(this.rnd() * 3);
+        for (let i = 0; i < n; i++) this.addOut(station, reverse, face as Face, this.door(line), t + i * 0.6);
+      }
+      this.phases[face] = f.s.phase;
+    });
+    this.trips = this.trips.filter((trip) => {
+      const age = t - trip.start;
+      if (trip.kind === 'wait') {
+        const f = faces[trip.face];
+        if (f && f.s.phase === 'dwell' && f.dwell > 1.6 + trip.order * 2.2) {
+          trip.kind = 'board';
+          trip.route = boarding(trip.face, trip.spot, trip.door, trip.v);
+          trip.times = timing(trip.route);
+          trip.start = t;
+        }
+        return true;
+      }
+      if (age < trip.times.at(-1)!) return true;
+      if (trip.kind === 'in') {
+        trip.kind = 'wait';
+        trip.route = [trip.route.at(-1)!];
+        trip.times = [0];
+        return true;
+      }
+      released(trip.slot);
+      return false;
+    });
+  }
+}
+
 export class Passengers {
   private occupants;
   private feet = new T.Matrix4();
@@ -102,7 +251,8 @@ export class Passengers {
     this.shadows = new FootShadows(model.scene);
     this.suit = figureRoomMaterials(figures.group, this.daylight);
   }
-  draw(renderer: T.WebGLRenderer, s: Service, reverse: boolean, t: number, exchange: number, hero: Walker) {
+  private flow = new Flow();
+  draw(renderer: T.WebGLRenderer, s: Service, reverse: boolean, t: number, exchange: number, hero: Walker, far?: Service) {
     const f = this.figures,
       m = this.model,
       branches = layouts[s.station];
@@ -189,11 +339,6 @@ export class Passengers {
       if (actor) pose.head += 0.08 * Math.sin(t * 0.77 + i * 1.13);
       f.add(this.feet.makeRotationY(a).setPosition(x, y, z), look, pose, y, 1, this.shadows.at(x, y, z, flight));
     };
-    // Face A coordinates of the occupied line, seen from either face.
-    const hall = (i: number, x: number, z: number, a: number, pace = 0) => {
-      if (faceB) ({ x, z } = otherFace(x, z));
-      person(i, travel + x, z, faceB ? a + P : a, pace);
-    };
     if (!hero.outside) {
       const c = faceB ? otherFace(hero.x, hero.z) : hero;
       const stair = c.x > RAMP - 0.4 && c.x < 0.92 && Math.abs(c.z - MID) < 1.5;
@@ -209,107 +354,55 @@ export class Passengers {
     const sign = reverse ? -1 : 1;
     // In the middle of a trip the whole platform and its occupants are out of sight.
     if (Math.abs(travel) < 94) {
-      for (let i = 0; i < 10 && !faceB; i++) {
-        const v = 0.99 + (i % 5) * 0.079;
-        const d = loop(t * v + i * 7.51, 22);
-        const x = d.z - 11,
-          z = 29.12 + (i % 5) * 1.44;
-        person(i, travel + sign * x, 32 + sign * (z - 32), (d.dir * P) / 2 + (reverse ? P : 0), v * d.speed, 'platform');
-      }
-      for (let i = 0; i < 12; i++) {
-        const v = 1.12 + (i % 4) * 0.087;
-        const d = loop(t * v + i * 11.1, 31);
-        const x = i < 6 ? d.z - 15.5 : (i - 8.5) * 5 + 1.27,
-          z = i < 6 ? 2.45 + i * 0.25 : 2.85,
-          a = i < 6 ? (d.dir * P) / 2 : P + 0.23 * Math.sin(i),
-          pace = i < 6 ? v * d.speed : 0;
-        person(10 + i, travel + x, z, a, pace, 'platform');
-        // The same number wait and stroll along the other face.
-        const e = loop(t * v + i * 17.3, 31);
-        person(
-          132 + i,
-          travel - (i < 6 ? e.z - 15.5 : (i - 8.5) * 5 + 2.2),
-          ISLAND - z,
-          i < 6 ? -(e.dir * P) / 2 : 0.23 * Math.sin(i),
-          i < 6 ? v * e.speed : 0,
-          'platform',
-        );
-      }
-      // Down the fixed stair, up the escalator. Each return crosses a gate lane.
-      for (let i = 0; i < 4; i++) {
-        let clock = (t + (i * cycle) / 4) % cycle;
-        for (const leg of legs) {
-          if (clock < leg.duration) {
-            const u = clock / leg.duration;
-            hall(62 + i, leg.x + u * leg.dx, leg.z + u * leg.dz, Math.atan2(leg.dx, leg.dz), leg.speed);
-            break;
-          }
-          clock -= leg.duration;
+      // Face A of the canonical frame is the occupied face unless the hero
+      // crossed the island. Its dwell clock is held while the hero boards.
+      const mine = { s, dwell: s.phase === 'dwell' ? exchange : 0 },
+        other = far && { s: far, dwell: far.phase === 'dwell' ? far.time : 0 };
+      this.flow.update(s.station, reverse, t, faceB ? [other, mine] : [mine, other], (slot) => {
+        this.occupants[slot].active = false;
+      });
+      for (const trip of this.flow.trips) {
+        let x: number, z: number, a: number, pace: number, inHall: boolean;
+        if (trip.kind === 'wait') {
+          x = trip.spot;
+          z = SPOT[trip.face];
+          a = Math.atan2(trip.door - trip.spot, (trip.face ? ISLAND : 0) - z);
+          pace = 0;
+          inHall = false;
+        } else {
+          const at = sample(trip.route, trip.times, t - trip.start);
+          if (t < trip.start) continue;
+          ({ x, z } = at);
+          a = at.heading;
+          pace = at.pace;
+          inHall = at.hall;
         }
+        if (faceB) {
+          ({ x, z } = otherFace(x, z));
+          a += P;
+        }
+        person(trip.slot, travel + x, z, a, pace, inHall ? 'hall' : 'platform');
       }
-      // Keep along-distance and actor identity when the end of a passage
-      // becomes the next active station. The throat admits two narrow lanes.
+      // Gallery walkers come down one street stair and leave up another
+      // (B254): never turning back at a wall. Along-distance and actor
+      // identity carry over when the far end becomes the active station.
       const gallery = passageFor(s.station);
       if (gallery && !faceB) {
         const base = gallery.north === s.station ? 14 : -14 - gallery.length;
+        const doors = gallery.branches;
         for (let j = 0; j < 16; j++) {
-          const v = 0.98 + (j % 4) * 0.093;
-          const trip = loop(v * t + j * 27.63, gallery.length + 4.4);
-          const along = trip.z - 2.2;
-          const x = travel + sign * (base + along);
+          const v = 1.02 + (j % 4) * 0.09;
+          const route = galleryTrip(doors, j, v, t);
+          if (!route) continue;
+          const x = travel + sign * (base + route.along);
           if (Math.abs(x - hero.x) > 64) continue;
-          const flare = smoothstep(Math.min(along, gallery.length - along), 26.6, 35.6);
-          const z = 32 + sign * trip.dir * (0.39 + flare * (0.31 + (j % 3) * 0.36));
-          person(80 + j, x, z, (sign * trip.dir * P) / 2, trip.speed * v);
+          person(80 + j, x, 32 + sign * route.w, route.heading + (reverse ? P : 0), route.pace);
         }
       }
       if (s.station === '苏州火车站' && !faceB) {
-        for (let j = 0; j < 9; j++) {
-          const trip = loop(t * (1 + 0.086 * (j % 4)) + j * 10.3, 51);
-          person(
-            80 + j,
-            travel + trip.z - 25.5,
-            j % 2 ? 48.58 : 52.67,
-            (trip.dir * P) / 2,
-            trip.speed * (1 + 0.086 * (j % 4)),
-          );
-        }
-        for (const k of [-1, 1]) {
-          if (k * (hero.x - travel) < -11) continue;
-          for (let j = 0; j < 17; j++) {
-            const v = 1.07 + (j % 4) * 0.104,
-              trip = loop(v * t + j * 7.31, 30);
-            const x = k * (33 + trip.z) + travel,
-              z = 32 + ((j % 6) - 2.5) * 1.82;
-            person(90 + (k < 0 ? 17 : 0) + j, x, z, (k * trip.dir * P) / 2, trip.speed * v);
-          }
-          for (let j = 0; j < 4; j++) {
-            const trip = loop(0.81 * t + 9.2 * j, 19.2);
-            person(
-              124 + (k < 0 ? 4 : 0) + j,
-              travel + k * (60.05 + trip.z),
-              j % 2 ? 16.42 : 47.58,
-              (k * trip.dir * P) / 2,
-              0.81 * trip.speed,
-            );
-          }
-        }
-      }
-      // Passers-by on the approach to the hall use their own entrance's flight.
-      for (let i = 0; i < (faceB ? 0 : branches.length); i++) {
-        const b = branches[i],
-          k = sign * side(b.bay);
-        if (b.lift || (s.station === '苏州火车站' && b.number === '3')) continue;
-        const walk = loop(t * 0.88 + i * 7.37, 14 + b.run);
-        const x = k * (12.77 + walk.z);
-        const u =
-          b.belts === 2
-            ? -0.268 * walk.dir * (b.scale ?? 1)
-            : b.belts === 1
-              ? (-0.6 - 0.362 * walk.dir) * (b.scale ?? 1)
-              : -0.52 * walk.dir;
-        const z = 32 + sign * (lane(b.bay) - 32) - k * u;
-        person(66 + i, x + travel, z, (k * walk.dir * P) / 2, 0.88 * walk.speed);
+        // Line 2 cannot be boarded: its riders wait on the two red platforms.
+        for (let j = 0; j < 9; j++)
+          person(80 + j, travel + (j - 4) * 5.3 + 1.2, j % 2 ? 48.58 : 52.67, j % 2 ? 0 : P, 0);
       }
     }
     // Sitters keep their seat and clothing as the train passes between stations.

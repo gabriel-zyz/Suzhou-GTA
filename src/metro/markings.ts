@@ -1,22 +1,9 @@
 import * as T from 'three';
-import { interchangeAt, type Service } from './network';
-import { MID, RAMP } from './path';
+import { bandOrder, interchangeAt, type Service } from './network';
+import { MID, RAMP, hasColumn } from './path';
+import { chip, paintBoard, pinyin } from './wayfinding';
 
-export const names: Record<string, string> = {
-  养育巷: 'Yangyuxiang',
-  乐桥: 'Leqiao',
-  临顿路: 'Lindun Lu',
-  相门: 'Xiangmen',
-  苏州火车站: 'Suzhou Railway Station',
-  北寺塔: 'Beisita',
-  察院场: 'Chayuanchang',
-  三元坊: 'Sanyuanfang',
-  南门: 'Nanmen',
-  南园北路: 'Nanyuan Beilu',
-  拙政园苏博: 'Humble Administrator’s Garden · Suzhou Museum',
-  悬桥巷: 'Xuanqiaoxiang',
-  望星桥苏大: 'Wangxingqiao · Soochow University',
-};
+export const names = pinyin;
 function paint(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, lit = false) {
   const c = document.createElement('canvas');
   c.width = w;
@@ -56,19 +43,26 @@ export function stationBoards(station: string, s: Service) {
     2048,
     320,
     (g) => {
-      g.fillStyle = '#f6f4ee';
+      // The band over the screen doors (南门 4 号线, 2025): white enamel,
+      // the line colour along its lower edge, the station in black on the
+      // left and the direction in the line colour on the right.
+      g.fillStyle = '#f5f5f2';
       g.fillRect(0, 0, 2048, 320);
       g.fillStyle = s.line.color;
-      g.fillRect(0, 302, 2048, 18);
-      g.fillRect(55, 80, 136, 136);
-      label(g, '' + s.line.id, 123, 153, 107, 'white');
-      label(g, '号线', 268, 121, 50);
-      label(g, 'Line ' + s.line.id, 268, 178, 34);
-      label(g, station, 922, 122, 110, '#1b2025', 858);
-      label(g, names[station], 922, 226, 46, '#1b2025', 885);
-      label(g, '←  往 ' + s.destination, 1734, 132, 73, '#202834', 560);
+      g.fillRect(0, 286, 2048, 34);
+      g.textAlign = 'left';
+      label(g, station, 70, 118, 118, '#141518', 760);
+      label(g, names[station], 70, 222, 44, '#2b2d31', 760);
+      const arrowX = 1040;
+      g.fillStyle = s.line.color;
+      g.font = '700 150px "PingFang SC", sans-serif';
+      g.fillText('←', arrowX, 150);
+      label(g, '往' + s.destination, arrowX + 175, 118, 84, s.line.color, 560);
+      label(g, 'To ' + (pinyin[s.destination] ?? s.destination), arrowX + 178, 202, 38, s.line.color, 560);
+      chip(g, s.line.id, 1830, 150, 120);
+      g.textAlign = 'center';
       const next = s.line.stops[s.line.stops.indexOf(station) + s.direction];
-      label(g, next ? '下一站  ' + next : '', 1734, 214, 40, '#363d46', 571);
+      label(g, next ? '下一站 ' + next + '  Next ' + names[next] : '', 1430, 262, 26, '#3a3d42', 900);
     },
     true,
   );
@@ -98,7 +92,7 @@ export function stationBoards(station: string, s: Service) {
       g.fillStyle = s.line.color;
       g.fillRect(0, 302, 2048, 18);
       g.fillRect(0, 222, 2048, 16);
-      const order = s.direction > 0 ? s.line.stops : [...s.line.stops].reverse();
+      const order = bandOrder(s.line.stops, s.direction);
       order.forEach((stop, index) => {
         const x = ((index + 0.5) * 2048) / order.length;
         g.fillStyle = stop === station ? '#ed482f' : s.line.color;
@@ -121,23 +115,19 @@ export function stationBoards(station: string, s: Service) {
     1024,
     192,
     (g) => {
-      g.fillStyle = '#13191c';
-      g.fillRect(0, 0, 1024, 192);
-      label(
+      // Hanging board as on the 南门 platform: line, then the exit in yellow.
+      paintBoard(
         g,
-        interchange ? '↑  出口  Exit    换乘 ' + interchange.id + ' 号线   ↗' : '↑   出口  Exit       无障碍电梯   ↗',
-        512,
-        98,
-        56,
-        '#ffe77c',
-        963,
+        interchange ? '↑  ' + interchange.id + ' 号线   出站  Exit   ↗' : '↑   出站  Exit   ·   无障碍电梯   ↗',
+        1024,
+        192,
       );
     },
     true,
   );
   // The stair foot as this face sees it: face B looks at the island turned round.
   const foot = s.direction < 0 ? RAMP : -RAMP;
-  const blank = new T.MeshBasicMaterial({ color: '#13191c' });
+  const blank = new T.MeshBasicMaterial({ color: '#25272d' });
   for (let i = -4; i <= 4; i++)
     for (const side of [-1, 1]) {
       // No sign hangs beside the stair core: it would brush its wall.
@@ -181,7 +171,7 @@ export function stationBoards(station: string, s: Service) {
       [column, 0.82, 0.89, i * 5 + 2.5, 1.595, MID - 0.442, Math.PI],
     ] as const) {
       // Column wraps only where a column stands, outside the stair core.
-      if (material === column && x > RAMP - 1.6 && x < 5) continue;
+      if (material === column && !hasColumn(x)) continue;
       const item = new T.Mesh(new T.PlaneGeometry(w, h), material);
       item.position.set(x, y, z);
       item.rotation.y = a;

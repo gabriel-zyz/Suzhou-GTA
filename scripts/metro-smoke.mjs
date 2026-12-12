@@ -185,6 +185,42 @@ try {
     }
   } else if (process.argv.includes('--audit')) {
     await auditEntrances({ entries, evaluate, snap, OUT });
+  } else if (process.argv.includes('--ends')) {
+    // B254. At 乐桥 Line 1 runs west-east and Line 4 north-south in reality.
+    // Whatever exit we came in by, the map frame on each platform must agree
+    // with that geography (not with the arithmetic in axisAngle), and both
+    // ends of the Line 1 island must be walkable with the 4-car train in.
+    await run('g.input.down.add("KeyW")');
+    for (let i = 0; i < 100 && !(await evaluate('!!__game.metro.service')); i++) await sleep(100);
+    await run('g.input.down.clear()');
+    await check('!!m.service && m.service.station==="乐桥"');
+    // -x of the occupied frame on the map: east = -cos, north = -sin.
+    const along = (east, north) =>
+      `(()=>{const a=m.frameAngle;return -Math.cos(a)*${east}-Math.sin(a)*${north}})()>0.9`;
+    // Line 1, face A: trains to 木渎 (west), so -x points west.
+    await run('m.upper=false;m.x=0;m.z=4;m.faceB=false;return [m.service.line.id,m.service.direction]');
+    await sleep(2500);
+    await check('m.service.line.id===1 && m.service.direction===-1');
+    await check(along(-1, 0));
+    // Both ends of the line 1 island, with a train at the platform.
+    await run('m.service.phase="dwell";m.service.time=0;m.x=-55;m.z=3;m.yaw=Math.PI/2+0.4');
+    await sleep(600);
+    await snap('ends-l1-west');
+    await run('m.service.phase="dwell";m.service.time=0;m.x=30;m.z=3;m.yaw=-Math.PI/2-0.5');
+    await sleep(600);
+    await snap('ends-l1-door30');
+    await check('m.allows(30,0.3) && !m.allows(45,0.3)');
+    await run('m.service.phase="dwell";m.service.time=0;m.x=55;m.z=3;m.yaw=-Math.PI/2-0.4');
+    await sleep(600);
+    await snap('ends-l1-east');
+    // Line 4 at the same station (the second line, its hall turned round):
+    // face A trains run to 龙道浜, north, so -x points north.
+    // Step through the transfer neck: update() turns the frame and boards Line 4.
+    await run('m.service.phase="arrive";m.service.time=0;m.x=-2;m.z=40.5;m.upper=true;m.update(0.02,g.input);return [m.service.line.id,m.reverse]');
+    await run('m.upper=false;m.x=0;m.z=4;m.faceB=false;return [m.service.line.id,m.service.direction,m.reverse]');
+    await sleep(2500);
+    await check('m.service.line.id===4 && m.service.direction===-1');
+    await check(along(0, 1));
   } else if (access) {
     await accessTrip({ evaluate, run, check, snap, sleep, walk });
   } else if (hub) {
@@ -218,6 +254,20 @@ try {
     await walk(P / 2, 'x', -12.5);
     await check('m.faceB && m.service.direction===1');
     await walk(0, 'z', 4);
+    // The map frame follows the line: -x is where this face's trains go,
+    // east to 南园北路 on 5 号线 (B254). Before, it followed the exit used.
+    await sleep(2500);
+    await check(
+      '(()=>{const a=m.frameAngle,c=m.guide.centre(m.service.station),n=m.guide.centre(m.service.next);' +
+        'const vx=n.x-c.x,vy=n.y-c.y;return (-Math.cos(a)*vx-Math.sin(a)*vy)/Math.hypot(vx,vy)>0.995})()',
+    );
+    // Both ends of the island are open up to the end walls (B254).
+    await walk(P / 2, 'x', -57);
+    await run('m.yaw=Math.PI/2+0.25');
+    await snap('platform-west-end');
+    await walk(-P / 2, 'x', 57);
+    await run('m.yaw=-Math.PI/2-0.25');
+    await snap('platform-east-end');
     await walk(P / 2, 'x', 0);
     await run('m.yaw=0;m.service.phase="open";m.service.time=.999');
     await snap('platform');

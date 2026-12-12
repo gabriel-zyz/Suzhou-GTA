@@ -85,3 +85,15 @@
 | 站厅和站台的关系 | 站厅在站台正上方，楼梯扶梯沿岛台中线上下 | 楼梯扶梯在岛台中线上；站厅在站台一侧，上到头经一段跨过一股道的通道进站厅 |
 | 站台层数 | 多数地下二层；乐桥 1 号线、临顿路 6 号线、南门 5 号线、苏州火车站 4 号线在地下三层 | 各线站台同深，未分层 |
 | 换乘节点 | 乐桥十字；临顿路、南门 T 形；苏州火车站 2 号线东西向在上、4 号线南北向在下 | 两线站台各在站厅两端，经站厅换乘，未做十字和 T 形节点 |
+
+## 站内导向（2026-12-13，B254）
+
+照 Wikimedia Commons 三张实拍做：[乐桥 1 号线站厅 2026](https://commons.wikimedia.org/wiki/File:Concourse_of_Leqiao_Sta._of_Suzhou_Metro_Line_1_20260426.jpg)、[乐桥站厅 2018](https://commons.wikimedia.org/wiki/File:Station_Hall_of_Leqiao_Station-20180717.jpg)、[南门 4 号线站台 2025](https://commons.wikimedia.org/wiki/File:Platform_(to_Tongli)_of_Nanmen_Sta._of_Suzhou_Rail_Transit_Line_4_20250308.jpg)。另参考了没逐张核对的：[临顿路 6 号线站厅](https://commons.wikimedia.org/wiki/File:Concourse_of_Lindunlu_Sta._of_Suzhou_Metro_Line_6_20250927.jpg)、[南门 5 号线站台](https://commons.wikimedia.org/wiki/File:Platform_(to_Taihu_Xiangshan)_of_Nanmen_Sta._of_Suzhou_Rail_Transit_Line_5_20250308.jpg)、[乐桥 1 号口](https://commons.wikimedia.org/wiki/File:Exit_No._1_of_Leqiao_Sta._of_Suzhou_Metro_20260426.jpg)。图只作对照，不进游戏。
+
+| 项 | 现实 | 游戏 |
+| --- | --- | --- |
+| 吊挂灯箱 | 近黑炭灰底（照片取色约 #25272D），白字白箭头；线路号是线色圆角方块白数字，旁边上「号线」下「Line 4」；中文在上、英文在下；几段之间细竖线 | 同，`wayfinding.ts` 的 `paintBoard`，站厅、通道、换乘、电梯的牌子都经 `placard` 走它 |
+| 出口 | 同一块黑底上，出口部分整段黄字：「出口 Exit」加大号裸数字（如「1/5」），黄箭头；站台上写「出站 Exit」 | 黄字，数字不套框；周边路名只在通道口牌上有（站厅口牌照旧只写口号） |
+| 屏蔽门上方横带 | 白底，下沿一道线色；左边黑色大站名加拼音，右边线色箭头和「往同里大道 To Tongli Rd」，配线路方块 | 同（`markings.ts` 的 `strip`）；和线路图条隔门交替 |
+| 站台吊牌 | 「↑ [列车] 5 号线 Line 5 │ 出站 Exit →」 | 「↑ 换乘线号线 │ 出站 Exit ↗」，没有列车小图标 |
+| 没做的 | 出口牌上的周边路名、列车和出口小图标、6 号线书法站名和墙面换乘色带 | ③ 缺逐口路名表，图标待补 |
