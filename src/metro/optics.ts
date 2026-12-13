@@ -79,6 +79,13 @@ export class Optics {
       gl_FragColor=vec4((r*weight*facing+vec3(.004,.012,.013))/alpha,alpha);
     }`,
   });
+  private reflectionFrame = 0;
+  private previousView = new T.Quaternion();
+  private previousEye = new T.Vector3();
+  private previousMirrors = 0;
+  private previousPlane = 0;
+  private previousFloor = 0;
+  private previousFov = 0;
   private mirror = new T.PerspectiveCamera();
   private flip = new T.Matrix4().makeScale(1, -1, 1);
   private right = new T.Matrix4().makeScale(-1, 1, 1);
@@ -161,9 +168,11 @@ export class Optics {
     renderer.getDrawingBufferSize(this.size);
     const w = Math.min(1920, this.size.x),
       h = Math.round((w * this.size.y) / this.size.x);
-    this.left.setSize(Math.round(w * 0.45), Math.round(h * 0.45));
-    this.pane.setSize(Math.round(w * 0.55), Math.round(h * 0.55));
+    const resized = w !== this.color.width || h !== this.color.height;
+    this.left.setSize(Math.round(w * 0.32), Math.round(h * 0.32));
+    this.pane.setSize(Math.round(w * 0.36), Math.round(h * 0.36));
     this.color.setSize(w, h);
+    // Thinner than half size, the ceiling strips break into dashes on the floor (B257 blind look).
     this.floor.setSize(Math.round(w * 0.5), Math.round(h * 0.5));
     const proj = lens.projectionMatrix.elements;
     this.uniforms.finalDepth.value.set(0.5 - proj[10] * 0.5, proj[14] * 0.5);
@@ -200,7 +209,30 @@ export class Optics {
     try {
       // The screen doors' glass is only on the platform: none of it is seen from the hall above (B256).
       const platform = floorHeight === 0;
-      if (!landing && platform && z < 16 && (z > 1.51 ? facing < 0.86 : facing > -0.86)) {
+      // The main pass refreshes the shadow map once. A second update
+      // from the first mirror draws all the same casters.
+      renderer.shadowMap.needsUpdate = false;
+      const pane = !landing && platform && z < 16 && (z > 1.51 ? facing < 0.86 : facing > -0.86);
+      const left = !landing && platform && z <= 1.51 && facing < 0.86;
+      const mirrors = (pane ? 1 : 0) | (left ? 2 : 0) | (landing ? 0 : 4);
+      // Stagger the blurred floor and glass when the lens is steady. On
+      // any cut, resize, level or side change, refresh both immediately.
+      const refresh =
+        resized ||
+        mirrors !== this.previousMirrors ||
+        plane !== this.previousPlane ||
+        floorHeight !== this.previousFloor ||
+        Math.abs(camera.fov - this.previousFov) > 0.5 ||
+        camera.position.distanceToSquared(this.previousEye) > 0.01 ||
+        Math.abs(camera.quaternion.dot(this.previousView)) < 0.99995;
+      this.previousEye.copy(camera.position);
+      this.previousView.copy(camera.quaternion);
+      this.previousMirrors = mirrors;
+      this.previousPlane = plane;
+      this.previousFloor = floorHeight;
+      this.previousFov = camera.fov;
+      const glass = (this.reflectionFrame++ & 1) === 0;
+      if (pane && (refresh || glass)) {
         renderer.clippingPlanes = [new T.Plane(new T.Vector3(0, 0, sign), -sign * plane - 0.09)];
         m.matrix.copy(this.paneFlip).multiply(camera.matrixWorld).multiply(this.right);
         m.matrixWorldNeedsUpdate = true;
@@ -212,7 +244,7 @@ export class Optics {
           restore();
         }
       }
-      if (!landing && platform && z <= 1.51 && facing < 0.86) {
+      if (left && (refresh || glass)) {
         this.paneFlip.elements[14] = -2.82;
         renderer.clippingPlanes = [new T.Plane(new T.Vector3(0, 0, 1), 1.32)];
         m.matrix.copy(this.paneFlip).multiply(camera.matrixWorld).multiply(this.right);
@@ -220,7 +252,7 @@ export class Optics {
         renderer.setRenderTarget(this.left);
         renderer.render(scene, m);
       }
-      if (!landing) {
+      if (!landing && (refresh || !glass)) {
         // Everything below a hall floor is clipped from its mirror anyway: skip drawing it.
         if (this.below && !platform) below = hide([this.below], true);
         renderer.clippingPlanes = [new T.Plane(new T.Vector3(0, 1, 0), -floorHeight - 0.025)];

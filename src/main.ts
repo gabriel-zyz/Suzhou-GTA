@@ -3107,8 +3107,13 @@ async function main(): Promise<void> {
     }
     // Everything moved this frame (and whatever was streamed in) in place, once, for both views.
     if (!underground) metro.streetView(renderer, camera, dt);
-    scene.updateMatrixWorld();
-    uploadSkinRows(renderer);
+    // The metro draws its own figure batch and uploads its own skin rows.
+    // Keep the street simulation running, but only submit its transforms
+    // when there is a visible opening or an exit to prime.
+    if (metro.needsStreet) {
+      scene.updateMatrixWorld();
+      uploadSkinRows(renderer);
+    }
     prof?.gpuBegin();
     // The canals' mirror image every other frame on the middle tier (it keeps the last one; the ripples hide
     // a frame's lag): a whole second pass of the town, ISSUES F19.

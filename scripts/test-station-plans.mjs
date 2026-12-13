@@ -115,7 +115,19 @@ for (const station of wanted) {
   for (const a of arrivals) check(!outside(a.x, a.z, a.y), `${a.deck.line}号线不过闸也能进`);
   // Passenger routes: from every platform through every gate line to every
   // street door, along walkable floor.
-  const routes = new PlanRoutes(p);
+  // Recreate the worker boundary. No breadth-first searches should be
+  // needed for live passenger trips after transferring the prepared walks.
+  const original = new PlanRoutes(p);
+  const data = new PlanRoutes(p).prepare();
+  const routes = new PlanRoutes(p, structuredClone(data, { transfer: [data.open.buffer] }));
+  for (const deck of halled)
+    for (const start of P.cores(deck))
+      for (const door of p.doors)
+        for (const lane of [0, 1, 2]) {
+          const face = { ...deck, pose: start };
+          assert.deepEqual(routes.exitWalk(face, door, lane), original.exitWalk(face, door, lane));
+        }
+  assert.equal(routes.fields.size, 0, station + ' 客流仍在主线程寻路');
   let count = 0;
   for (const deck of halled)
     for (const j of [0, 1, 2])

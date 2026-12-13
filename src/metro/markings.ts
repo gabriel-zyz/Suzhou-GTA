@@ -5,6 +5,19 @@ import { TRANSFER_X, TWIN_X, byTwin, nearTransfer } from './island';
 import { chip, paintBoard, pinyin } from './wayfinding';
 
 export const names = pinyin;
+
+// Column and interchange decals are the only non-instanced alpha-tested
+// boards. Disposing the last one also evicts its two GPU programs. Reuse
+// the materials, releasing the much larger canvases on every station change.
+const spareDecals: T.MeshStandardMaterial[] = [];
+export function releaseBoard(material: T.MeshStandardMaterial | T.MeshBasicMaterial) {
+  material.map?.dispose();
+  if (material instanceof T.MeshStandardMaterial) {
+    material.map = null;
+    spareDecals.push(material);
+  } else material.dispose();
+}
+
 function paint(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, lit = false) {
   const c = document.createElement('canvas');
   c.width = w;
@@ -16,7 +29,11 @@ function paint(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void
   const map = new T.CanvasTexture(c);
   map.colorSpace = T.SRGBColorSpace;
   map.anisotropy = 8;
-  return lit ? new T.MeshBasicMaterial({ map }) : new T.MeshStandardMaterial({ map, roughness: 0.32, alphaTest: 0.4 });
+  if (lit) return new T.MeshBasicMaterial({ map });
+  const material = spareDecals.pop() ?? new T.MeshStandardMaterial({ roughness: 0.32, alphaTest: 0.4 });
+  material.map = map;
+  material.needsUpdate = true;
+  return material;
 }
 
 function label(g: CanvasRenderingContext2D, s: string, x: number, y: number, size: number, ink = '#202834', width = 900) {

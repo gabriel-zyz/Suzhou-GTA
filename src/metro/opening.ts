@@ -96,6 +96,9 @@ export class StreetOpening {
   // street becomes visible. Use a narrow slice, no shadow pass, at most
   // twice per second. The result is never used for the visible opening.
   private nextPrime = 0;
+  private shadowAt = -Infinity;
+  private shadowEye = new T.Vector3();
+  private shadowView = new T.Quaternion();
   prime(renderer: T.WebGLRenderer, scene: T.Scene, lens: T.PerspectiveCamera, e: Entrance, clock: number) {
     if (clock < this.nextPrime) return;
     this.nextPrime = clock + 0.52;
@@ -183,6 +186,33 @@ export class StreetOpening {
     c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
     return true;
   }
+  // Is every ray headed deeper into the covered vestibule? The floor,
+  // lintel and end wall close it off. For glazed sides all four corners
+  // must also stay between the windows as far as the back wall.
+  private enclosed(e: Entrance, d: number) {
+    const c = this.camera;
+    if (e.hub || d < 0.1 || d > 3.96 || c.position.y < e.z || c.position.y > e.z + 2.8) return false;
+    const sin = Math.sin(e.angle),
+      cos = Math.cos(e.angle);
+    const u = (c.position.x - e.x) * cos - (c.position.z + e.y) * sin;
+    const half = 1.48 * (e.widthScale ?? 1);
+    if (Math.abs(u) >= half) return false;
+    for (const x of [-1, 1])
+      for (const y of [-1, 1]) {
+        const ray = this.corner.set(x, y, 1, 1).applyMatrix4(c.projectionMatrixInverse);
+        ray.w = 0;
+        ray.applyMatrix4(c.matrixWorld);
+        const forward = -ray.x * sin - ray.z * cos;
+        if (forward <= 0) return false;
+        const side = ray.x * cos - ray.z * sin;
+        if (
+          (e.architecture === 'wave' || e.architecture === 'skylight') &&
+          Math.abs(u + ((4.05 - d) * side) / forward) >= half
+        )
+          return false;
+      }
+    return true;
+  }
   capture(renderer: T.WebGLRenderer, scene: T.Scene, lens: T.PerspectiveCamera, through: Opening, samples: number) {
     const { e, portal } = through,
       shift = headstart(e),
@@ -192,6 +222,12 @@ export class StreetOpening {
     c.updateMatrixWorld(true);
     const d = -(c.position.x - e.x) * Math.sin(e.angle) - (c.position.z + e.y) * Math.cos(e.angle);
     const street = new T.Vector3(e.x, e.z, -e.y);
+    if (!shift && !lift && this.enclosed(e, d)) {
+      // Cull the hidden city, retaining the whole pavilion and foreground.
+      // Only the depth rows change. cityInverse below decodes this projection.
+      c.far = 10;
+      c.updateProjectionMatrix();
+    }
     if (shift && d > 3.88 && c.position.y < e.z + 0.057) {
       // Slope from the comb to the inside face of the rear parapet.
       // A horizontal plane also slices every distant pavement and road.
@@ -217,7 +253,20 @@ export class StreetOpening {
     }
     try {
       renderer.setRenderTarget(target);
-      renderer.shadowMap.needsUpdate = true;
+      // The city has two sun cascades. Reuse them briefly at the sill,
+      // where both the city and the room are drawn. The street colour and
+      // depth still follow the lens every frame, including moving traffic.
+      const now = performance.now();
+      const update =
+        now - this.shadowAt >= 80 ||
+        this.shadowEye.distanceToSquared(c.position) > 0.36 ||
+        Math.abs(this.shadowView.dot(c.quaternion)) < 0.995;
+      if (update) {
+        this.shadowEye.copy(c.position);
+        this.shadowView.copy(c.quaternion);
+        this.shadowAt = now;
+      }
+      renderer.shadowMap.needsUpdate = update;
       renderer.render(scene, c);
     } finally {
       renderer.setRenderTarget(out);

@@ -143,33 +143,78 @@ const nearFence = (f: Fence, x: number, z: number) => {
   return t > -0.4 && t < L + 0.4 && Math.abs(q) < 0.6;
 };
 
+export interface PreparedRoutes {
+  open: Uint8Array<ArrayBuffer>;
+  walks: Map<string, Q[] | undefined>;
+}
+
 /** Routes of one station, cached per gate line and street door. */
 export class PlanRoutes {
   private grid: Grid;
-  private open: Uint8Array;
+  private open: Uint8Array<ArrayBuffer>;
+  private walks = new Map<string, Q[] | undefined>();
   private fields = new Map<string, Field>();
   readonly plan: Plan;
-  constructor(plan: Plan) {
+  constructor(plan: Plan, prepared?: PreparedRoutes) {
     this.plan = plan;
     const g = (this.grid = new Grid(plan));
-    this.open = new Uint8Array(g.w * g.h);
-    for (let c = 0; c < this.open.length; c++) {
-      const p = g.centre(c);
-      // The cell and a ring round it: a straight walk between two open cells
-      // must not clip the corner of an opening or a railing.
-      const ok = [
-        [0, 0],
-        [0.25, 0],
-        [-0.25, 0],
-        [0, 0.25],
-        [0, -0.25],
-      ].every(([dx, dz]) => {
-        const f = floorAt(plan, p.x + dx, p.z + dz, HALL_Y, 0.25);
-        // Columns and gate posts over the whole cell, not just its centre.
-        return f && Math.abs(f.y - HALL_Y) < 0.05 && !blockedAt(plan, p.x + dx, p.z + dz, HALL_Y);
-      });
-      this.open[c] = ok && !plan.fences.some((q) => nearFence(q, p.x, p.z)) ? 1 : 0;
+    if (prepared) {
+      this.open = prepared.open;
+      this.walks = prepared.walks;
+      return;
     }
+    this.open = new Uint8Array(g.w * g.h);
+    // A 16×16 tile fits inside this circle, including the quarter-metre
+    // probes at the cell edges. Reject distant strips once per tile rather
+    // than projecting every cell on every corridor of a long gallery.
+    const size = 16,
+      radius = (Math.SQRT2 * size * CELL) / 2 + 1e-5;
+    const tile = { ...plan };
+    const clear = (x: number, z: number) => {
+      const f = floorAt(tile, x, z, HALL_Y, 0.25);
+      return f && Math.abs(f.y - HALL_Y) < 0.05 && !blockedAt(tile, x, z, HALL_Y);
+    };
+    for (let j = 0; j < g.h; j += size)
+      for (let i = 0; i < g.w; i += size) {
+        const cx = g.x0 + (i + size / 2) * CELL,
+          cz = g.z0 + (j + size / 2) * CELL;
+        tile.strips = plan.strips.filter((s) => {
+          const { t, q, L } = project(s, cx, cz);
+          return t >= -radius && t <= L + radius && Math.abs(q) <= s.w / 2 + radius;
+        });
+        tile.discs = plan.discs.filter((d) => Math.hypot(cx - d.x, cz - d.z) <= d.r + radius);
+        if (!tile.strips.length && !tile.discs.length) continue;
+        tile.columns = plan.columns.filter((c) => Math.hypot(cx - c.x, cz - c.z) <= 1.5 + radius);
+        tile.fences = plan.fences.filter((f) => {
+          const { t, q, L } = project(f, cx, cz);
+          return t >= -radius - 1 && t <= L + radius + 1 && Math.abs(q) <= radius + 1;
+        });
+        for (let row = j; row < Math.min(j + size, g.h); row++)
+          for (let col = i; col < Math.min(i + size, g.w); col++) {
+            const c = row * g.w + col,
+              { x, z } = g.centre(c);
+            if (
+              clear(x, z) &&
+              clear(x + 0.25, z) &&
+              clear(x - 0.25, z) &&
+              clear(x, z + 0.25) &&
+              clear(x, z - 0.25) &&
+              !tile.fences.some((f) => nearFence(f, x, z))
+            )
+              this.open[c] = 1;
+          }
+      }
+  }
+  /** Both faces may start from different stairs, even on the same line. */
+  prepare(): PreparedRoutes {
+    for (const deck of this.plan.decks) {
+      if (deck.twin) continue;
+      for (const face of (deck.side ? [0, 1] : [0]) as Face[]) {
+        const start = onFace(deck, face).deck;
+        for (const door of this.plan.doors) for (let lane = 0; lane < 3; lane++) this.exitWalk(start, door, lane);
+      }
+    }
+    return { open: this.open, walks: this.walks };
   }
   private field(key: string, seed: Q) {
     let f = this.fields.get(key);
@@ -224,11 +269,17 @@ export class PlanRoutes {
   /** From a deck's arrival in the hall to a street door through lane `j` of
    * the first gate line that leads there: hall points in S, or nothing. */
   exitWalk(deck: Deck, door: Door, j: number) {
+    const key = [deck.line, deck.pose.x, deck.pose.z, deck.pose.a, door.owner, door.number, j].join('/');
+    if (this.walks.has(key)) return this.walks.get(key);
     const lines = this.gateLines();
     for (let k = 0; k < lines.length; k++) {
       const route = this.hallOut(deck, lines[(k + j) % lines.length], j, door);
-      if (route) return route;
+      if (route) {
+        this.walks.set(key, route);
+        return route;
+      }
     }
+    this.walks.set(key, undefined);
   }
   /** Through gate line `g` lane `j` only. */
   hallOut(deck: Deck, g: number, j: number, door: Door) {

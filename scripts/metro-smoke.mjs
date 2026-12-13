@@ -16,7 +16,7 @@ import { hubTrip } from './lib/metro-hub.mjs';
 import { downTo, outThrough, planTrip, planWalker, transferTrip } from './lib/metro-plan-trip.mjs';
 const hub = process.argv.includes('--hub');
 // --ends and --plan --side start at 乐桥 (B254, B255).
-const leqiao = ['--ends', '--side', '--perf', '--transfer'].some((a) => process.argv.includes(a));
+const leqiao = ['--transitions', '--ends', '--side', '--perf', '--transfer'].some((a) => process.argv.includes(a));
 import { cdp, gpuFlags, launchChrome } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '1280x800').split('x').map(Number);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -81,9 +81,10 @@ try {
     source:
       "window.metroTestErrors=[];window.addEventListener('unhandledrejection',e=>metroTestErrors.push(String(e.reason)));window.addEventListener('error',e=>metroTestErrors.push(e.message));const realError=console.error;console.error=(...a)=>{if(a[0] instanceof Error || String(a[0]).includes('Program')||String(a[0]).includes('WebGL'))metroTestErrors.push(a.join(' '));realError(...a)};Object.defineProperty(document, 'hidden', { get: () => false }); Object.defineProperty(document, 'visibilityState', { get: () => 'visible' });",
   });
+  const cold = process.argv.includes('--cold') && process.argv.includes('--transitions');
   const spawn =
     process.env.ENTRY ??
-    (hub ? '苏州火车站4口' : lift ? '南门站4口' : access ? '北寺塔站3口' : leqiao ? '乐桥站1口' : '南门站1口');
+    (hub ? '苏州火车站4口' : lift ? '南门站4口' : access ? '北寺塔站3口' : leqiao && !cold ? '乐桥站1口' : '南门站1口');
   await send('Page.navigate', {
     url: `${base}?spawn=${encodeURIComponent(spawn)}&lang=zh${process.env.QUERY ? `&${process.env.QUERY}` : ''}`,
   });
@@ -184,18 +185,60 @@ try {
     if (!Array.isArray(ok) || Math.abs(ok[axis === 'x' ? 0 : 1] - end) > 0.095)
       throw Error('Path blocked ' + axis + ' ' + end);
   };
-  if (process.argv.includes('--perf')) {
+  if (process.argv.includes('--transitions')) {
+    const { transitions } = await import('./lib/metro-transitions.mjs');
+    if (cold) {
+      // The loader saw 南门. Start outside the 乐桥 preview radius so that
+      // the first sight of the station and its first shaders are timed.
+      await run(`const e=m.entries.find(e=>e.station==='乐桥'&&e.number==='1');
+        g.view.yaw=e.angle;
+        g.player.teleport(e.x+15*Math.sin(e.angle),e.y-15*Math.cos(e.angle),e.angle+Math.PI,e.z);
+        g.view.cut();`);
+    }
+    await sleep(3500);
+    if (cold) await check('!m.visible && !m.service');
+    // TRACE=1 also records a Chrome trace (GPU process, GC, frame marks) for the stalls the frame laps miss.
+    const trace = process.env.TRACE && [];
+    if (trace) {
+      browser.on((msg) => msg.method === 'Tracing.dataCollected' && trace.push(...msg.params.value));
+      await browser.send('Tracing.start', {
+        transferMode: 'ReportEvents',
+        traceConfig: {
+          includedCategories: ['toplevel', 'v8.gc', 'gpu', 'disabled-by-default-gpu.service', 'blink.user_timing', 'devtools.timeline', 'viz'],
+        },
+      });
+    }
+    try {
+      await transitions(evaluate, (r) => writeFileSync(join(OUT, 'metro-transitions.json'), JSON.stringify(r)));
+    } finally {
+      if (trace) {
+        const done = new Promise((r) => browser.on((msg) => msg.method === 'Tracing.tracingComplete' && r()));
+        await browser.send('Tracing.end');
+        await done;
+        writeFileSync(join(OUT, 'metro-transitions-trace.json'), JSON.stringify(trace));
+      }
+    }
+  } else if (process.argv.includes('--perf')) {
     // B256: underground frames drew the whole train fleet three times over (6-7 M triangles).
-    // Per stop: 3 s of live frames (ms only printed; QUERY=prof adds the per-part laps), then one
-    // frame's passes counted, whose triangle total must stay under the budget.
+    // Per stop: 3 s of live frames (ms only printed; QUERY=prof adds the per-part laps), and the heaviest of
+    // twelve frames counted, whose triangle total must stay under the budget.
     const passes = async (tag, budget) => {
-      await evaluate(
-        `(()=>{const r=__game.renderer;if(!window.__passes){const o=r.render.bind(r);r.render=(sc,c)=>{o(sc,c);window.__passes?.push(r.info.render.triangles)};}window.__passes=[];})()`,
-      );
-      await sleep(300);
-      await evaluate('window.__passes.length=0');
-      await sleep(40);
-      const each = await evaluate('window.__passes.splice(0)');
+      // A fixed 40 ms interval can contain zero, one, or three frames.
+      // Collect complete frames even on high-refresh and throttled screens.
+      const each = await evaluate(`new Promise(resolve=>{
+        const {renderer:r,input}=__game, draw=r.render, end=input.endFrame;
+        let frame=[], samples=[];
+        r.render=function(...args){draw.apply(this,args);frame.push(r.info.render.triangles)};
+        input.endFrame=function(...args){
+          end.apply(this,args);
+          samples.push(frame);frame=[];
+          if(samples.length===12){
+            r.render=draw;input.endFrame=end;
+            const total=a=>a.reduce((s,v)=>s+v,0);
+            resolve(samples.sort((a,b)=>total(b)-total(a))[0]);
+          }
+        };
+      })`);
       const frame = (await evaluate('window.__prof?.read()')) ?? {};
       await sleep(3000);
       const laps = (await evaluate('window.__prof?.read()')) ?? {};

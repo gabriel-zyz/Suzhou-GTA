@@ -12,7 +12,7 @@ import type { Rescue } from '../player/rescue';
 import type { Player } from '../player/player';
 import type { FigureBatch } from '../people/figures';
 import { Passengers, type Ground } from './passengers';
-import { PlanRoutes, inboundOn as planIn, outboundOn as planOut } from './planFlows';
+import { PlanRoutes, type PreparedRoutes, inboundOn as planIn, outboundOn as planOut } from './planFlows';
 import { flightAt } from './footing';
 import { transferDoor } from './island';
 import type { Minimap } from '../minimap';
@@ -22,6 +22,7 @@ import { L, place } from '../lang';
 import type { StationLayout } from '../world/stationLayout';
 import type { StreetCube } from '../world/shading';
 import { prepareRailway } from '../world/railwayLight';
+import { releaseStandIns, standIns } from './warmStreet';
 import rail from '../world/railway.json';
 import { STATION_Y } from '../world/surfaceLevels';
 import { Service, faces, serving, railHub, stationName } from './network';
@@ -117,6 +118,10 @@ export class Metro {
   get cityVisible() {
     return !this.service || !!this.opening;
   }
+  // The street can also be drawn offscreen to prime an upcoming exit.
+  get needsStreet() {
+    return this.cityVisible || !!this.gate();
+  }
   get streetReflections() {
     if (!this.opening) return !this.service;
     const e = this.opening.e,
@@ -136,6 +141,8 @@ export class Metro {
   private car?: T.Object3D;
   /** The hall's gate flap leaves (B256) and when they last moved. */
   private flaps: T.Object3D[] = [];
+  private hallLights: T.PointLight[] = [];
+  private hallEye = new T.Vector3();
   private flapClock = 0;
   private get yaw() {
     return this.view.yaw;
@@ -271,6 +278,26 @@ export class Metro {
       (s) => this.guide.centre(s),
     ))
       this.plans.set(name, new StationFrame(plan));
+    this.prepareRoutes();
+  }
+
+  // Start while the city is loading. A gallery can put over 130,000 cells
+  // into one station's grid. Never build those on first sight of the stairs.
+  private prepareRoutes() {
+    let worker: Worker | undefined;
+    try {
+      worker = new Worker(new URL('./routeWorker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = ({ data }: MessageEvent<{ station: string; routes: PreparedRoutes }>) => {
+        const sf = this.plans.get(data.station)!;
+        this.routes.set(data.station, new PlanRoutes(sf.plan, data.routes));
+        if (this.routes.size === this.plans.size) worker?.terminate();
+      };
+      worker.onerror = () => worker?.terminate();
+      for (const sf of this.plans.values()) worker.postMessage(sf.plan);
+    } catch {
+      // A browser that blocks workers can still use the synchronous path.
+      worker?.terminate();
+    }
   }
   private streetBuilding(e: Entrance) {
     let g = this.buildings.get(e);
@@ -282,13 +309,16 @@ export class Metro {
     return g;
   }
   private stream(eye: T.Vector3) {
+    let budget = this.service?.aboard ? 1 : Infinity;
     // Keep collision, route markers and thresholds permanently. Stream
     // only the visible buildings, with hysteresis at the visibility limit.
     for (const e of this.entries) {
       if (e.hub) continue;
       const d = (eye.x - e.x) ** 2 + (eye.z + e.y) ** 2;
-      if (d < 235 * 235) this.streetBuilding(e).visible = true;
-      else {
+      if (d < 235 * 235) {
+        if (!this.buildings.has(e) && budget-- <= 0) continue;
+        this.streetBuilding(e).visible = true;
+      } else {
         const shell = this.buildings.get(e);
         if (!shell) continue;
         shell.visible = false;
@@ -305,13 +335,10 @@ export class Metro {
     else layout = this.plans.has(name) ? planHall(this.plans.get(name)!.plan) : concourse(name);
     this.halls.set(name, layout);
     if (this.halls.size > 3) {
-      const [key, old] = this.halls.entries().next().value!;
+      // While prefetching on a train the current hall is still mounted.
+      const [key, old] = [...this.halls].find(([, room]) => room !== this.hall)!;
       unloadRoom(old);
       this.halls.delete(key);
-      if (this.hall === old) {
-        this.hall = undefined;
-        this.car = undefined;
-      }
     }
     return layout;
   }
@@ -355,14 +382,18 @@ export class Metro {
       let preparedUpper: boolean | undefined;
       for (const [x, y, z, yaw, upper, landing] of [
         [0, 0, 5, 0, false, false],
+        [0, 0, 0, P, false, false],
         [0, 0, 0, -P / 2, false, false],
         [2, 6, 25, 0, false, false],
+        [1, 6, 6.7, P / 2, false, false],
+        [1, 6, 6.7, P / 2, true, false],
         [0, 6, 33, 1.45, true, false],
         [0, 6, 33, 1.45, true, true],
       ] as const) {
         cam.position.set(x, y + 1.8, z);
         cam.rotation.set(-0.18, yaw, 0, 'YXZ');
         m.hideTracks(this.hall!, upper);
+        this.lightHall();
         m.lightFor(x, y, z);
         crowd.draw(renderer, s, false, 0, 0, {
           x,
@@ -373,7 +404,17 @@ export class Metro {
           landing: upper,
         });
         if (preparedUpper !== upper) {
-          renderer.compile(this.figures.group, cam, m.scene);
+          // Include every outfit in the clipped mirrors too. A particular
+          // accessory may first come into view halfway down the stairs.
+          const planes = renderer.clippingPlanes;
+          try {
+            for (const clip of [[], [new T.Plane()]]) {
+              renderer.clippingPlanes = clip;
+              m.compileRoom(renderer, upper);
+            }
+          } finally {
+            renderer.clippingPlanes = planes;
+          }
           preparedUpper = upper;
         }
         this.warmShadows(() => m.optics.draw(renderer, m.scene, cam, cam, landing));
@@ -438,6 +479,8 @@ export class Metro {
     outwards.updateProjectionMatrix();
     const culled: T.Mesh[] = [];
     const distant: T.Object3D[] = [];
+    const clock = performance.now();
+    const stand = standIns(this.scene, [this.figures.group, ...details]);
     try {
       for (const group of details) {
         if (!group.visible) {
@@ -453,6 +496,10 @@ export class Metro {
       }
       // Prime the projected and reflected views, which differ in lighting
       // and shadow variants. Only the small loader target is drawn here.
+      // The stand-ins go through every pass: the street reflection cube keeps
+      // updating in play and needs its own pipelines (one pass left the stair
+      // frames at 41–56 ms instead of 35–39).
+      this.scene.add(stand);
       this.warmShadows(() => {
         if (cube) for (let i = 0; i < 6; i++) cube.step(renderer, this.scene, outwards, true);
         for (let i = 0; i < 2; i++) {
@@ -462,6 +509,12 @@ export class Metro {
         }
       });
     } finally {
+      // Read by metro-smoke --transitions: how many and how long the loader spent.
+      (globalThis as { __standIns?: unknown }).__standIns = {
+        count: stand.children.length,
+        ms: Math.round(performance.now() - clock),
+      };
+      releaseStandIns(stand);
       for (const part of culled) part.frustumCulled = true;
       for (const group of distant) group.visible = false;
     }
@@ -479,6 +532,19 @@ export class Metro {
   // A game normally starts blocks from the first station. Build the next
   // hall on approach, then upload its signs a few at a time. Keep the same
   // three-hall limit when walking between neighbouring entrances.
+  private queueHall(name: string) {
+    const hall = this.stationHall(name);
+    this.pendingSigns.length = 0;
+    hall.traverse((obj) => {
+      if (obj instanceof T.Mesh && obj.userData.roomSign && obj.material.map instanceof T.CanvasTexture)
+        this.pendingSigns.push(obj.material.map);
+    });
+  }
+
+  private uploadSigns(renderer: T.WebGLRenderer) {
+    for (let i = 0; i < 2 && this.pendingSigns.length; i++) renderer.initTexture(this.pendingSigns.pop()!);
+  }
+
   private prefetch(renderer: T.WebGLRenderer, feet: T.Vector3) {
     if (this.clock >= this.nextSurvey) {
       this.nextSurvey = this.clock + 0.4;
@@ -486,12 +552,7 @@ export class Metro {
       if (e) {
         const name = hallFor(e.station, e.number);
         if (!this.halls.has(name)) {
-          const hall = this.stationHall(name);
-          this.pendingSigns.length = 0;
-          hall.traverse((obj) => {
-            if (obj instanceof T.Mesh && obj.userData.roomSign && obj.material.map instanceof T.CanvasTexture)
-              this.pendingSigns.push(obj.material.map);
-          });
+          this.queueHall(name);
           return;
         }
         if (!this.opening && this.preview?.station !== name) {
@@ -500,7 +561,8 @@ export class Metro {
         }
       }
     }
-    for (let i = 0; i < 2 && this.pendingSigns.length; i++) renderer.initTexture(this.pendingSigns.pop()!);
+    this.uploadSigns(renderer);
+    this.model.uploadBoard(renderer);
   }
   streetView(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, dt: number) {
     this.clock += dt;
@@ -674,22 +736,36 @@ export class Metro {
       this.model.platform.add(hall);
       this.car = hall.getObjectByName('lift-car');
       this.flaps = [];
-      hall.traverse((o) => o.name === 'flap' && this.flaps.push(o));
+      this.hallLights = [];
+      hall.traverse((o) => {
+        if (o.name === 'flap') this.flaps.push(o);
+        if (o instanceof T.PointLight) this.hallLights.push(o);
+      });
     }
     this.hall.rotation.y = turn;
     this.hall.position.set(shift.x, shift.y, shift.z);
     const twin = !!sf?.deck.twin;
     // 乐桥: each side of the transfer door shows the other as a stand-in (B256).
-    this.hall.traverse((o) => {
-      if (o.name === 'standin-platform') o.visible = twin;
-      if (o.name === 'standin-island') o.visible = !twin;
-    });
+    for (const child of this.hall.children) {
+      if (child.name === 'standin-platform') child.visible = twin;
+      if (child.name === 'standin-island') child.visible = !twin;
+    }
     this.model.layout(
       !!sf?.deck.side,
       sf ? sf.mirrored : faceB,
       twin,
       sf?.plan.transfer && sf.deck.side ? transferDoor(sf.faceB) : undefined,
     );
+  }
+  // Three compiles a full set of programs per light count. A hall has
+  // 3–6 lamps, 16 m apart with a 15 m range. The nearest three cover the
+  // walker and both neighbours without changing programs at every stop.
+  private lightHall() {
+    const lights = this.hallLights;
+    if (lights.length <= 3) return;
+    const eye = this.hall!.worldToLocal(this.hallEye.copy(this.model.camera.position));
+    lights.sort((a, b) => a.position.distanceToSquared(eye) - b.position.distanceToSquared(eye));
+    for (let i = 0; i < lights.length; i++) lights[i].visible = i < 3;
   }
   /** Threshold of an entrance in the occupied frame. */
   private portalOf(owner: string, number: string, station: string) {
@@ -873,7 +949,10 @@ export class Metro {
       camera.position.y += 1.65;
       camera.rotation.set(-0.04, this.mapYaw, 0, 'YXZ');
     }
-    this.stream(gate && gate.d < 13 ? camera.position : this.surface);
+    // Only entrance corridors can look out. Streaming pavilions under a
+    // moving train builds and discards entire blocks that are never seen.
+    if (!s.aboard || s.phase !== 'travel' || s.time > 17)
+      this.stream(gate && gate.d < 13 ? camera.position : this.surface);
     const eye = gate && doorLocal(gate.portal, cam.position.x, cam.position.z);
     const behind = eye && eye.d > (headstart(e) ? 7.6 : 4.28) && facing > 0.78;
     // At the lower lift doors the street remains hidden, including when
@@ -1025,7 +1104,6 @@ export class Metro {
     if (!routes) {
       routes = new PlanRoutes(sf.plan);
       this.routes.set(sf.plan.station, routes);
-      if (this.routes.size > 3) this.routes.delete(this.routes.keys().next().value!);
     }
     // Below the hall, the side platform across the tracks is a face A of
     // its own: look it up there, its flight turned back (B255).
@@ -1144,7 +1222,14 @@ export class Metro {
     const cam = m.camera,
       street = m.optics.street;
     const far = this.service ? (s.phase === 'travel' && s.time > 11 ? this.farNext : this.far) : this.previewFar;
+    // Use the tunnel journey to build the next hall and upload its signs
+    // incrementally, before opening the doors. Keep the current hall mounted.
+    if (s.phase === 'travel' && s.next && s.time > 2) {
+      if (!this.halls.has(s.next)) this.queueHall(s.next);
+      else this.uploadSigns(renderer);
+    }
     m.update(s, far);
+    m.uploadBoard(renderer);
     if (this.car) moveLift(this.car, this.lift);
     this.swingFlaps();
     escalatorTime(this.clock);
@@ -1157,6 +1242,7 @@ export class Metro {
     // omit the train and its lights until approaching those gates.
     const upper = landing || (this.sf && this.service ? this.sf.overTracks(x, z, y) : m.aboveTracks(x, y, z));
     m.hideTracks(this.hall!, upper);
+    this.lightHall();
     m.lightFor(x, y, z);
     street.clear();
     const lens = this.opening ? streetCamera : cam;

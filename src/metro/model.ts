@@ -1,7 +1,7 @@
 import { exhibition } from './lightboxes';
 import { coat, finishMaps, irradiance } from './finish';
 import { cab } from './cab';
-import { stationBoards, stickers } from './markings';
+import { releaseBoard, stationBoards, stickers } from './markings';
 import { section } from './profiles';
 import { Optics } from './optics';
 import * as T from 'three';
@@ -246,6 +246,11 @@ export class MetroModel {
   private farIndicator = new T.MeshBasicMaterial({ color: 0xa5292b });
   private farSigns = new T.Group();
   private signSets = new Map<string, T.Group>();
+  private pendingBoards: T.Texture[] = [];
+  uploadBoard(renderer: T.WebGLRenderer) {
+    const map = this.pendingBoards.pop();
+    if (map) renderer.initTexture(map);
+  }
   private trackLevel = new T.Group();
   tunnel = new T.Group();
   doors = this.long.doors;
@@ -387,6 +392,17 @@ export class MetroModel {
     const host = active ? this.scene : this.platform;
     if (hall.parent !== host) host.add(hall);
     this.trackLevel.visible = !active;
+  }
+
+  // compile traverses hidden meshes too. Exclude the trains entirely
+  // when preparing the upstairs program set, just as in hideTracks.
+  compileRoom(renderer: T.WebGLRenderer, upper: boolean) {
+    if (upper) this.trackLevel.removeFromParent();
+    try {
+      renderer.compile(this.scene, this.camera);
+    } finally {
+      if (upper) this.scene.add(this.trackLevel);
+    }
   }
 
   // A stable light in the room frame: orbiting the camera cannot rotate a person's shadow.
@@ -873,6 +889,11 @@ export class MetroModel {
         panel.position.set(i * 10 + 2, 1.57, -2.58);
         set.add(panel);
       }
+      const maps = new Set<T.Texture>();
+      for (const child of set.children) {
+        if (child instanceof T.Mesh && child.material.map) maps.add(child.material.map);
+      }
+      this.pendingBoards.push(...maps);
       this.signSets.set(key, set);
     }
     return set;
@@ -918,6 +939,7 @@ export class MetroModel {
     const key = station + s.line.id + s.direction + (far ? far.station + far.direction : '');
     if (key !== this.key) {
       this.key = key;
+      this.pendingBoards.length = 0;
       this.accent.color.set(s.line.color);
       for (const [stock, service] of [
         [this.long, s],
@@ -994,16 +1016,14 @@ export class MetroModel {
 }
 
 function disposeBoards(group: T.Group) {
-  const materials = new Set<T.MeshBasicMaterial>(),
+  type Board = T.MeshBasicMaterial | T.MeshStandardMaterial;
+  const materials = new Set<Board>(),
     shapes = new Set<T.BufferGeometry>();
-  for (const board of group.children as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>[]) {
+  for (const board of group.children as T.Mesh<T.BufferGeometry, Board>[]) {
     materials.add(board.material);
     shapes.add(board.geometry);
   }
-  for (const material of materials) {
-    material.map?.dispose();
-    material.dispose();
-  }
+  for (const material of materials) releaseBoard(material);
   for (const shape of shapes) shape.dispose();
   group.clear();
 }
