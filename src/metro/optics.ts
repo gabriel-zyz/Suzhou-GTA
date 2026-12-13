@@ -12,6 +12,26 @@ function target(depth = false) {
   });
 }
 
+// Hide what a mirror pass need not draw without hiding a light: a pass with fewer lights needs its own
+// shader programs, compiled on the spot (B256). The largest light-free subtrees of each root.
+function lightless(roots: T.Object3D[]) {
+  const out: T.Object3D[] = [];
+  const lit = (o: T.Object3D): boolean => o instanceof T.Light || o.children.some(lit);
+  const walk = (o: T.Object3D) => {
+    if (!lit(o)) out.push(o);
+    else for (const c of o.children) walk(c);
+  };
+  roots.forEach(walk);
+  return out;
+}
+function hide(roots: T.Object3D[], when: boolean) {
+  const parts = when ? lightless(roots).filter((o) => o.visible) : [];
+  for (const o of parts) o.visible = false;
+  return () => {
+    for (const o of parts) o.visible = true;
+  };
+}
+
 export class Optics {
   speed = 0;
   private color = target(true);
@@ -26,6 +46,12 @@ export class Optics {
     screen: { value: new T.Vector2() },
     plane: { value: 1.61 },
   };
+  /** The track level: hidden for a hall floor's mirror pass, which clips everything below that floor. */
+  below?: T.Object3D;
+  /** The cars' seats, poles and straps: too small to read in a reflection, so not drawn in one. */
+  insides: T.Object3D[] = [];
+  /** This face's trains: beyond the screen doors' glass, so clipped from its mirror pass. */
+  nearTrains: T.Object3D[] = [];
   readonly windows = new T.ShaderMaterial({
     uniforms: this.paneUniforms,
     transparent: true,
@@ -169,15 +195,24 @@ export class Optics {
     const sign = Math.sign(z - plane);
     this.paneFlip.elements[14] = plane * 2;
     this.windows.visible = false;
+    const insides = hide(this.insides, true);
+    let below = () => {};
     try {
-      if (!landing && z < 16 && (z > 1.51 ? facing < 0.86 : facing > -0.86)) {
+      // The screen doors' glass is only on the platform: none of it is seen from the hall above (B256).
+      const platform = floorHeight === 0;
+      if (!landing && platform && z < 16 && (z > 1.51 ? facing < 0.86 : facing > -0.86)) {
         renderer.clippingPlanes = [new T.Plane(new T.Vector3(0, 0, sign), -sign * plane - 0.09)];
         m.matrix.copy(this.paneFlip).multiply(camera.matrixWorld).multiply(this.right);
         m.matrixWorldNeedsUpdate = true;
         renderer.setRenderTarget(this.pane);
-        renderer.render(scene, m);
+        const restore = hide(this.nearTrains, z > 1.51);
+        try {
+          renderer.render(scene, m);
+        } finally {
+          restore();
+        }
       }
-      if (!landing && z <= 1.51 && facing < 0.86) {
+      if (!landing && platform && z <= 1.51 && facing < 0.86) {
         this.paneFlip.elements[14] = -2.82;
         renderer.clippingPlanes = [new T.Plane(new T.Vector3(0, 0, 1), 1.32)];
         m.matrix.copy(this.paneFlip).multiply(camera.matrixWorld).multiply(this.right);
@@ -186,6 +221,8 @@ export class Optics {
         renderer.render(scene, m);
       }
       if (!landing) {
+        // Everything below a hall floor is clipped from its mirror anyway: skip drawing it.
+        if (this.below && !platform) below = hide([this.below], true);
         renderer.clippingPlanes = [new T.Plane(new T.Vector3(0, 1, 0), -floorHeight - 0.025)];
         m.matrix.copy(this.flip).multiply(camera.matrixWorld).multiply(this.right);
         m.matrixWorldNeedsUpdate = true;
@@ -194,6 +231,8 @@ export class Optics {
       }
     } finally {
       this.windows.visible = true;
+      below();
+      insides();
       renderer.clippingPlanes = previous;
       renderer.setRenderTarget(output);
     }

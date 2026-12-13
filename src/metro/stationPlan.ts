@@ -7,7 +7,8 @@
 // corridor bends towards the azimuth of its street opening, and the
 // pedestrian galleries run along the real line between their two stations.
 // Pure geometry: no three.js, so node tests can import it.
-import { ISLAND, MID, RAMP, SIDE_GAP } from './island';
+import { HEAD_OUT, ISLAND, MID, RAMP, SIDE_GAP, SIDE_WALL, TRANSFER_W, TRANSFER_X } from './island';
+export { HEAD_OUT };
 
 export const HALL_Y = 6;
 export const STREET_Y = 12;
@@ -51,7 +52,7 @@ export const along = (h: number) => ({ x: Math.sin(h), z: Math.cos(h) });
 /** Map heading of a map vector (east, north): three's yaw convention, z = -north. */
 export const mapHeading = (vx: number, vy: number) => Math.atan2(vx, -vy);
 
-export type Kind = 'hall' | 'walk' | 'flight' | 'landing' | 'gallery' | 'lift' | 'paid';
+export type Kind = 'hall' | 'walk' | 'flight' | 'landing' | 'gallery' | 'lift' | 'paid' | 'transfer';
 /** A straight strip of floor from a to b, rising linearly from ya to yb. */
 export interface Strip {
   kind: Kind;
@@ -98,7 +99,21 @@ export interface Deck {
   pose: Pose;
   /** Side platforms: each face has its own stair core (B255). */
   side?: boolean;
+  /** 乐桥 line 1 (B256): no stair to the hall. Its island has a second
+   * core, `pose`'s core turned about the crossing, and each rises to a door
+   * in the back wall of one of the side platforms above. */
+  twin?: Pose;
 }
+/** Every stair core of a deck as drawn: a transfer island has two. */
+export const stairCores = (d: Deck) => (d.twin ? [d.pose, d.twin] : cores(d));
+/** Line 1's transfer at 乐桥: which side face each of its stair cores reaches. */
+export interface Transfer {
+  deck: Deck;
+  side: Deck;
+  /** Face B of the side platforms, per entry of stairCores(deck). */
+  faces: boolean[];
+}
+
 /** The faces of a deck that have a stair core of their own, as face A poses
  * of the island model: one shared core on an island, one per side platform. */
 export const cores = (d: Deck) => (d.side ? [d.pose, faceB(d.pose, true)] : [d.pose]);
@@ -139,6 +154,7 @@ export interface Plan {
   /** Hall columns: two rows along the long hall, clear of openings, fences
    * and doorways. */
   columns: { x: number; z: number }[];
+  transfer?: Transfer;
 }
 
 // ----- strip geometry -----
@@ -283,9 +299,6 @@ const UNPAID = 14,
   PAID_MARGIN = 7.5;
 /** Stations with many street exits get longer unpaid ends to spread them. */
 const unpaidFor = (exits: number) => UNPAID + 2.5 * Math.max(0, exits - 5);
-/** Wing of the paid area above another platform's flights. */
-const WING = 16,
-  WING_W = 10;
 const FLIGHT = 12,
   LANDING = 4;
 const GALLERY_W = 4.8,
@@ -298,9 +311,9 @@ export interface Stack {
   /** T-junction: this island crosses under the end of the hall that lies
    * towards this map heading, its stair rising straight into the paid area. */
   end?: number;
-  /** Otherwise it rises in a paid wing joining the hall at `cross` metres
-   * along the first island. */
-  cross?: number;
+  /** Otherwise it lies under the side platforms of the first line and its
+   * escalators rise straight onto them (乐桥, B256). */
+  transfer?: boolean;
   /** Side platforms instead of an island (the first line only). */
   side?: boolean;
 }
@@ -310,7 +323,8 @@ export interface Stack {
  * 4 (B2) across its east end. 临顿路: line 6 (B3) under the long hall along
  * 临顿路, line 1 (B2) across its south end. 乐桥: line 4 (B2) under the hall,
  * line 1 (B3) beneath it; line 4 has side platforms there, each with its
- * own stair to the hall (user 12-13). */
+ * own stair to the hall (user 12-13), and line 1's two escalators rise
+ * from its island straight onto them, 18 m towards 龙道浜 (floor plan, B256). */
 export const stacking: Record<string, Stack[]> = {
   南门: [
     { id: 5, deep: true },
@@ -322,7 +336,7 @@ export const stacking: Record<string, Stack[]> = {
   ],
   乐桥: [
     { id: 4, side: true },
-    { id: 1, deep: true, cross: -4.7 },
+    { id: 1, deep: true, transfer: true },
   ],
 };
 
@@ -492,8 +506,8 @@ export function buildPlan(input: PlanInput): Plan {
     paid1 = Math.max(paid1, -CORE_FOOT + PAID_MARGIN);
   }
   const hall: Strip[] = [],
-    paid: Strip[] = [],
-    wings: Strip[] = [];
+    paid: Strip[] = [];
+  let transfer: Transfer | undefined;
   const strips: Strip[] = [],
     holes: Strip[] = [],
     discs: Disc[] = [];
@@ -514,23 +528,30 @@ export function buildPlan(input: PlanInput): Plan {
       else paid0 = c - half - PAID_MARGIN + 2;
       return;
     }
-    // Otherwise its flights rise towards the hall, ending in a paid wing
-    // that joins it from the side at its crossing.
-    const join = { x: l.cross ?? (CORE_FOOT + arrival(decks[0])) / 2, z: axis };
-    const up = along(P / 2 + d.pose.a);
-    const head = { x: join.x - up.x * WING, z: join.z - up.z * WING };
-    const at = toS({ x: 0, z: 0, a: d.pose.a, y: 0 }, arrival(d), MID);
+    if (!l.transfer || !decks[0].side) throw new Error(`${input.station} ${l.id}号线：只会 T 形或侧台换乘`);
+    // Under the side platforms, square to them. Each core climbs towards
+    // the crossing from behind a back wall, so its head lies HEAD_OUT behind
+    // the door and nothing cuts the 5.7 m platform above (B256).
+    d.pose.a = Math.round(d.pose.a / (P / 2)) * (P / 2);
+    const u = toS({ x: 0, z: 0, a: d.pose.a, y: 0 }, 1, 0);
+    const north = u.z < 0;
+    const wall = north ? SIDE_WALL : -SIDE_GAP - SIDE_WALL;
+    const head = { x: -TRANSFER_X, z: wall + (north ? HEAD_OUT : -HEAD_OUT) };
+    const at = toS({ x: 0, z: 0, a: d.pose.a, y: 0 }, CORE_TOP, MID);
     d.pose.x = head.x - at.x;
     d.pose.z = head.z - at.z;
-    const tail = toS(d.pose, (deep(d) ? CORE_TOP : CORE_FOOT) - 2, MID);
-    wings.push(strip('hall', tail, join, WING_W, HALL_Y));
-    paid0 = Math.min(paid0, join.x - WING_W / 2 - 1);
-    paid1 = Math.max(paid1, join.x + WING_W / 2 + 1);
+    // The second core: the first turned about the island's point under the
+    // middle of the three tracks.
+    const s = fromS(d.pose, -TRANSFER_X, -SIDE_GAP / 2).x;
+    d.twin = { ...toS(d.pose, 2 * s, ISLAND), a: d.pose.a + P, y: d.pose.y };
+    transfer = { deck: d, side: decks[0], faces: [!north, north] };
+    for (const c of stairCores(d))
+      strips.push(strip('transfer', toS(c, CORE_TOP, MID), toS(c, CORE_TOP + HEAD_OUT + 0.5, MID), TRANSFER_W, c.y + 6));
   });
   const unpaid = unpaidFor(input.exits.length);
-  hall.push(box(paid0 - unpaid, z0, paid1 + unpaid, z1, HALL_Y, 'hall'), ...wings);
-  paid.push(box(paid0, z0, paid1, z1, HALL_Y, 'paid'), ...wings.map((w) => ({ ...w, kind: 'paid' as Kind })));
-  for (const d of decks)
+  hall.push(box(paid0 - unpaid, z0, paid1 + unpaid, z1, HALL_Y, 'hall'));
+  paid.push(box(paid0, z0, paid1, z1, HALL_Y, 'paid'));
+  for (const d of decks.filter((d) => !d.twin))
     for (const pose of cores(d)) {
       const from = toS(pose, CORE_FOOT, MID),
         top = toS(pose, CORE_TOP, MID);
@@ -641,6 +662,7 @@ export function buildPlan(input: PlanInput): Plan {
     paid,
     gates,
     conflicts,
+    transfer,
   };
 }
 
@@ -822,7 +844,7 @@ export const doorLocalS = (d: Door, x: number, z: number) => ({
 export function deckNear(plan: Plan, x: number, z: number, range: number) {
   let best: Deck | undefined,
     gap = range;
-  for (const d of plan.decks) {
+  for (const d of plan.decks.filter((d) => !d.twin)) {
     const a = toS(d.pose, (CORE_FOOT + arrival(d)) / 2, MID);
     const r = Math.hypot(x - a.x, z - a.z) - (arrival(d) - CORE_FOOT) / 2;
     if (r < gap) {

@@ -57,6 +57,11 @@ export function journey(origin: string, target: string): Leg[] {
  * each side, except the two side platforms of Line 4 at Leqiao (see
  * docs/metro-refs.md). Trains keep right, so an island lies on their left. */
 export const sidePlatforms = new Set(['乐桥:4']);
+/** Line 1's island at 乐桥 has two stair cores, each rising straight to one
+ * of line 4's side platforms (B256): the first to face A (往龙道浜), the
+ * second, turned about TWIN_X / 2, to face B (往同里). test-station-plans
+ * checks this order against the plan. */
+export const twinIslands: Record<string, { line: number; to: number }> = { 乐桥: { line: 1, to: 4 } };
 export const platformForm = (station: string, line: Line | typeof hubLine) =>
   sidePlatforms.has(station + ':' + line.id) ? 'side' : 'island';
 /** Face A is the track away from the ticket hall. Its trains run towards the

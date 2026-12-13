@@ -1,6 +1,7 @@
 import * as T from 'three';
-import { bandOrder, interchangeAt, type Service } from './network';
+import { bandOrder, interchangeAt, platformForm, serving, twinIslands, type Service } from './network';
 import { MID, RAMP, hasColumn } from './path';
+import { TRANSFER_X, TWIN_X, byTwin, nearTransfer } from './island';
 import { chip, paintBoard, pinyin } from './wayfinding';
 
 export const names = pinyin;
@@ -18,15 +19,7 @@ function paint(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void
   return lit ? new T.MeshBasicMaterial({ map }) : new T.MeshStandardMaterial({ map, roughness: 0.32, alphaTest: 0.4 });
 }
 
-function label(
-  g: CanvasRenderingContext2D,
-  s: string,
-  x: number,
-  y: number,
-  size: number,
-  ink = '#202834',
-  width = 900,
-) {
+function label(g: CanvasRenderingContext2D, s: string, x: number, y: number, size: number, ink = '#202834', width = 900) {
   g.fillStyle = ink;
   g.font = '600 ' + size + 'px "PingFang SC", sans-serif';
   g.fillText(s, x, y, width);
@@ -111,29 +104,46 @@ export function stationBoards(station: string, s: Service) {
   );
   const group = new T.Group();
   const interchange = interchangeAt(station, s.line);
-  const route = paint(
-    1024,
-    192,
-    (g) => {
+  // 乐桥 line 1: two stair cores, each to one direction of line 4 (B256).
+  const twin =
+    twinIslands[station]?.line === s.line.id ? serving(station).find((l) => l.id === twinIslands[station].to) : undefined;
+  const board = (text: string) =>
+    paint(
+      1024,
+      192,
       // Hanging board as on the 南门 platform: line, then the exit in yellow.
-      paintBoard(
-        g,
-        interchange ? '↑  ' + interchange.id + ' 号线   出站  Exit   ↗' : '↑   出站  Exit   ·   无障碍电梯   ↗',
-        1024,
-        192,
-      );
-    },
-    true,
-  );
-  // The stair foot as this face sees it: face B looks at the island turned round.
-  const foot = s.direction < 0 ? RAMP : -RAMP;
+      (g) => paintBoard(g, text, 1024, 192),
+      true,
+    );
+  // 乐桥 line 4's side platforms: line 1 through the back door, not the stair.
+  const over = Object.entries(twinIslands).find(([k, t]) => k === station && t.to === s.line.id)?.[1];
+  const routes = twin
+    ? twin.ends.map((end) => board('↑  ' + twin.id + ' 号线  往' + end + '   出站  Exit'))
+    : over
+      ? [board('↑   出站  Exit   ·   无障碍电梯   ↗'), board('↑  ' + over.line + ' 号线   换乘  Transfer')]
+      : [board(interchange ? '↑  ' + interchange.id + ' 号线   出站  Exit   ↗' : '↑   出站  Exit   ·   无障碍电梯   ↗')];
+  // Face B of an island looks at it turned round; a side platform is a
+  // face A of its own. `o` takes face A x to this face's and back.
+  const turned = s.direction > 0 && platformForm(station, s.line) !== 'side';
+  const o = (x: number) => (turned ? -x : x);
+  // Each stair core as this face sees it: its foot, and the way it climbs.
+  const cores = [{ foot: o(RAMP), up: o(1) }, ...(twin ? [{ foot: o(TWIN_X - RAMP), up: o(-1) }] : [])];
+  // Where the hanging boards point: each core's foot, and a side
+  // platform's transfer door (at -x on face A, +x on face B).
+  const goals = [...cores.map((c) => c.foot), ...(over ? [s.direction > 0 ? TRANSFER_X : -TRANSFER_X] : [])];
+  const nearest = (x: number) => goals.reduce((a, f, k) => (Math.abs(x - f) < Math.abs(x - goals[a]) ? k : a), 0);
+  const sided = platformForm(station, s.line) === 'side';
+  /** A column stands at this face's x (B256: none by 乐桥's transfer doors or second core). */
+  const columnAt = (x: number) => hasColumn(o(x)) && !(sided && nearTransfer(o(x), 1)) && !(twin && byTwin(o(x)));
   const blank = new T.MeshBasicMaterial({ color: '#25272d' });
   for (let i = -4; i <= 4; i++)
     for (const side of [-1, 1]) {
-      // No sign hangs beside the stair core: it would brush its wall.
-      if ((i * 12 + 3 - foot) * Math.sign(-foot) > -0.5 && (i * 12 + 3 - foot) * Math.sign(-foot) < 15.5) continue;
-      // Only the side met on the way to the stair carries the arrow.
-      const sign = new T.Mesh(new T.PlaneGeometry(2.756, 0.481), side * (i * 12 + 3 - foot) > 0 ? route : blank);
+      const x = i * 12 + 3;
+      // No sign hangs beside a stair core: it would brush its wall.
+      if (cores.some((c) => (x - c.foot) * c.up > -0.5 && (x - c.foot) * c.up < 15.5)) continue;
+      // Only the side met on the way to the nearest stair carries its arrow.
+      const k = nearest(x);
+      const sign = new T.Mesh(new T.PlaneGeometry(2.756, 0.481), side * (x - goals[k]) > 0 ? routes[k] : blank);
       sign.position.set(i * 12 + 3 + side * 0.056, 2.94, 3.1);
       sign.rotation.y = (side * Math.PI) / 2;
       group.add(sign);
@@ -153,7 +163,11 @@ export function stationBoards(station: string, s: Service) {
     for (let i = -3; i <= 3; i++) {
       const item = new T.Mesh(new T.PlaneGeometry(4.29, 0.81), transfer);
       item.position.set(13 * i, 0.013, 3.6);
-      item.rotation.set(-Math.PI / 2, 0, 13 * i > foot ? Math.PI / 2 : -Math.PI / 2);
+      item.rotation.set(
+        -Math.PI / 2,
+        0,
+        13 * i > (over ? goals.at(-1)! : goals[nearest(13 * i)]) ? Math.PI / 2 : -Math.PI / 2,
+      );
       group.add(item);
     }
   }
@@ -171,7 +185,7 @@ export function stationBoards(station: string, s: Service) {
       [column, 0.82, 0.89, i * 5 + 2.5, 1.595, MID - 0.442, Math.PI],
     ] as const) {
       // Column wraps only where a column stands, outside the stair core.
-      if (material === column && !hasColumn(x)) continue;
+      if (material === column && !columnAt(x)) continue;
       const item = new T.Mesh(new T.PlaneGeometry(w, h), material);
       item.position.set(x, y, z);
       item.rotation.y = a;

@@ -33,6 +33,11 @@ export function streetSill(owner: string, id: string, x: number, y: number) {
   // row leaves 3 m wide. The pin falls 8.6 m behind that front, so the cut
   // became a dark tunnel. Against the front the cut opens onto the pavement.
   if (owner === '三元坊' && id === '4') return { x: -74.65, y: -623.03 };
+  // The real canopy stands on the 竹辉路 pavement, north side. Facing west
+  // from the pin, the cut ran 29 m through the block (buildings[526]) to a
+  // low dark tunnel. At the block's south-west corner it is a 9 m arcade
+  // open to 竹辉路 and the lane to the west (B256).
+  if (owner === '南门' && id === '3') return { x: 47.39, y: -1001.11 };
   return { x, y };
 }
 function inFrame(lot: Lot, x: number, y: number) {

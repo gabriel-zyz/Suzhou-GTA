@@ -13,10 +13,10 @@ import { seamTrip } from './lib/metro-seam.mjs';
 const access = process.argv.includes('--access');
 const lift = process.argv.includes('--lift');
 import { hubTrip } from './lib/metro-hub.mjs';
-import { downTo, outThrough, planTrip, planWalker } from './lib/metro-plan-trip.mjs';
+import { downTo, outThrough, planTrip, planWalker, transferTrip } from './lib/metro-plan-trip.mjs';
 const hub = process.argv.includes('--hub');
 // --ends and --plan --side start at 乐桥 (B254, B255).
-const leqiao = process.argv.includes('--ends') || process.argv.includes('--side');
+const leqiao = ['--ends', '--side', '--perf', '--transfer'].some((a) => process.argv.includes(a));
 import { cdp, gpuFlags, launchChrome } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '1280x800').split('x').map(Number);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -107,6 +107,12 @@ try {
       quality: 90,
     });
     writeFileSync(join(OUT, 'metro-' + name + '.jpg'), Buffer.from(shot.data, 'base64'));
+    // B256: in every shot no passenger stands inside the player, on a flight or in a gallery as
+    // much as on the platform (hall walkers against an upper player, platform ones below).
+    const overlap =
+      await evaluate(`(()=>{const m=__game.metro;if(!m.service||m.service.aboard)return null;const a=m.crowd.drawn;let best=9,w;
+      for(let i=0;i<a.length;i+=6){if(a[i+4]!==(m.upper?0:1))continue;const d=Math.hypot(a[i]-m.x,a[i+1]-m.z);if(d<best){best=d;w=a.slice(i,i+6)}}return best<0.3?[best,w,m.x,m.z]:null})()`);
+    if (overlap) throw Error(`metro-${name}.jpg 乘客和主角叠在一起 ` + JSON.stringify(overlap));
     // Every state check can pass while the lens sits inside a wall (one flat
     // colour) or outside the station box (solid black void). Judge the upper
     // 70% of the frame, clear of the HUD: luminance spread, and how many
@@ -178,7 +184,76 @@ try {
     if (!Array.isArray(ok) || Math.abs(ok[axis === 'x' ? 0 : 1] - end) > 0.095)
       throw Error('Path blocked ' + axis + ' ' + end);
   };
-  if (process.argv.includes('--seam')) {
+  if (process.argv.includes('--perf')) {
+    // B256: underground frames drew the whole train fleet three times over (6-7 M triangles).
+    // Per stop: 3 s of live frames (ms only printed; QUERY=prof adds the per-part laps), then one
+    // frame's passes counted, whose triangle total must stay under the budget.
+    const passes = async (tag, budget) => {
+      await evaluate(
+        `(()=>{const r=__game.renderer;if(!window.__passes){const o=r.render.bind(r);r.render=(sc,c)=>{o(sc,c);window.__passes?.push(r.info.render.triangles)};}window.__passes=[];})()`,
+      );
+      await sleep(300);
+      await evaluate('window.__passes.length=0');
+      await sleep(40);
+      const each = await evaluate('window.__passes.splice(0)');
+      const frame = (await evaluate('window.__prof?.read()')) ?? {};
+      await sleep(3000);
+      const laps = (await evaluate('window.__prof?.read()')) ?? {};
+      const total = each.reduce((a, b) => a + b, 0);
+      console.log(
+        'PERF',
+        tag,
+        `${(total / 1e6).toFixed(2)} M triangles`,
+        JSON.stringify({
+          main: laps['main thread'],
+          gpu: laps['gpu (reflection + drawing)'],
+          frames: laps.frames,
+          programs: await evaluate('__game.renderer.info.programs.length'),
+        }),
+      );
+      void frame;
+      if (budget && total > budget) throw Error(`${tag} 一帧 ${(total / 1e6).toFixed(2)} M 三角形，超过 ${budget / 1e6} M`);
+    };
+    const walkTo = planWalker(evaluate);
+    const pts = await evaluate('__game.metro.debugWalk("乐桥","1",false)');
+    const hall = pts.findIndex((p, i) => i > 0 && p.y < pts[0].y - 5);
+    await passes('street');
+    await run('g.input.down.add("KeyW")');
+    for (let i = 0; i < 100 && !(await evaluate('!!__game.metro.service')); i++) await sleep(100);
+    await run('g.input.down.clear()');
+    await check('!!m.service');
+    // The walk runs street → corridor → hall → platform (B256): sample each level on the way.
+    let last = hall;
+    while (last + 1 < pts.length && Math.abs(pts[last + 1].y - pts[hall].y) < 1) last++;
+    // The foot of the street flight: the corridor's own frame, the street no longer drawn.
+    await walkTo(pts.slice(1, hall + 1), 'perf-in');
+    // Passengers in view swing it 0.8–1.6 M (B256); before the fix 6–7 M.
+    await passes('corridor', 2e6);
+    await walkTo(pts.slice(hall + 1, last + 1), 'perf-hall');
+    await check('m.upper');
+    await passes('hall', 4e6);
+    await walkTo(pts.slice(last + 1), 'perf-down');
+    await check('!m.upper && Math.abs(m.y)<0.1');
+    await passes('platform', 4.5e6);
+    await run('m.debugBoard(m.service.line.id);m.service.phase="dwell";m.service.time=2');
+    await passes('train', 4.5e6);
+    if (process.env.LIGHTS) {
+      console.log(
+        'LIGHTS',
+        JSON.stringify(
+          await evaluate(
+            '(()=>{const out={};__game.metro.model.scene.traverseVisible(o=>{if(o.isLight)out[o.type]=(out[o.type]||0)+1});return out})()',
+          ),
+        ),
+      );
+      await run('m.debugBoard(m.service.line.id);m.x=-6;m.z=3;m.service.phase="dwell";m.service.time=2');
+      await passes('platform-again');
+      await evaluate('(()=>{__game.metro.model.scene.traverse(o=>{if(o.isPointLight&&o.distance<10)o.visible=false})})()');
+      await passes('platform-no-car-lamps');
+    }
+  } else if (process.argv.includes('--transfer')) {
+    await transferTrip({ evaluate, run, check, snap, sleep });
+  } else if (process.argv.includes('--seam')) {
     await seamTrip({ evaluate, OUT });
     if (process.argv.includes('--repeat')) {
       // Immediately turn on the pavement and walk back to the same
@@ -264,6 +339,34 @@ try {
     await check('m.service.line.id===5 && m.service.direction===1');
     await walkTo([(await evaluate('__game.metro.faceB')) ? { x: 20, z: 8.2 } : { x: -20, z: 4 }], 'aisle');
     await check('g.crowd.tick>' + before[0] + ' && g.clock.minutes!==' + before[1]);
+    // B256: passengers step round, or wait behind, a player standing in their way; none walks through them.
+    // Stand 1.2 m ahead of a walking passenger, three times (car doors first, z < 2.2), and watch 3 s of live frames each.
+    for (let tries = 0, done = 0; done < 3 && tries < 40; tries++) {
+      const placed = await evaluate(`(()=>{const m=__game.metro,a=m.crowd.drawn;
+        for(let i=0;i<a.length;i+=6){if(a[i+3]<0.3||(${tries < 20 ? 1 : 0}&&a[i+1]>2.2))continue;const x=a[i]+1.2*Math.sin(a[i+2]),z=a[i+1]+1.2*Math.cos(a[i+2]);
+          if(z<1.2||z>10||!m.allows(x,z))continue;m.x=x;m.z=z;m.yaw=a[i+2]+Math.PI;return [x,z];}return null})()`);
+      if (!placed) {
+        await sleep(500);
+        continue;
+      }
+      let closest = Infinity;
+      for (let k = 0; k < 30; k++) {
+        await sleep(100);
+        closest = Math.min(
+          closest,
+          await evaluate(
+            '(()=>{const m=__game.metro,a=m.crowd.drawn;let best=Infinity,w;for(let i=0;i<a.length;i+=6){const d=Math.hypot(a[i]-m.x,a[i+1]-m.z);if(d<best){best=d;w=a.slice(i,i+6)}}if(best<0.5)window.__near=[w,m.x,m.z];return best})()',
+          ),
+        );
+      }
+      console.log('in the way at', placed.map((v) => v.toFixed(1)).join(','), 'closest passenger', closest.toFixed(2), 'm');
+      if (closest < 0.35)
+        throw Error(
+          '乘客和主角叠在一起，最近 ' + closest.toFixed(2) + ' m ' + JSON.stringify(await evaluate('window.__near')),
+        );
+      done++;
+    }
+    await walkTo([(await evaluate('__game.metro.faceB')) ? { x: 20, z: 8.2 } : { x: -20, z: 4 }], 'aisle-back');
     // The map frame follows the line: -x is where this face's trains go,
     // east to 南园北路 on 5 号线 (B254). Before, it followed the exit used.
     await sleep(2500);

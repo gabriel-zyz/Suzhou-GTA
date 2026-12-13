@@ -185,6 +185,96 @@ async function sideTrip(walkTo, { evaluate, run, check, snap, sleep }) {
   await snap('side-returned');
 }
 
+// metro-smoke --transfer (B256): 乐桥 line 1's two escalators rise straight
+// to line 4's side platforms. From the line 1 island up each one, along its
+// passage and through the back door onto a side platform: the walker belongs
+// to line 4 there, on the face whose trains run where the sign at the foot
+// of that escalator says; then back down to the island through the door.
+export async function transferTrip({ evaluate, run, check, snap, sleep }) {
+  const walkTo = planWalker(evaluate);
+  await run('g.input.down.add("KeyW")');
+  for (let i = 0; i < 100 && !(await evaluate('!!__game.metro.service')); i++) await sleep(100);
+  await run('g.input.down.clear()');
+  await check('!!m.service && m.service.station==="乐桥" && !m.sf.deck.twin');
+  const T = await evaluate(
+    '(()=>{const t=__game.metro.sf.plan.transfer;return {faces:t.faces,ends:__game.metro.service.line.id===4?__game.metro.service.line.ends:null}})()',
+  );
+  // The boards inside each gate line, seen from just outside it (B256).
+  for (const gi of [0, 1]) {
+    await run(
+      `const sf=m.sf,gt=sf.plan.gates[${gi}];const o=sf.o(gt.x+gt.nx*2.4,gt.z+gt.nz*2.4),v=sf.dirO(-gt.nx,-gt.nz);` +
+        'm.x=o.x;m.z=o.z;m.upper=true;m.y=6-sf.pose.y;m.yaw=Math.atan2(-v.x,-v.z);m.heading=Math.atan2(v.x,v.z);for(let k=0;k<40;k++)m.update(.016,g.input)',
+    );
+    await sleep(800);
+    await snap('transfer-gate-' + gi);
+  }
+  // Flaps (B256): shut while no one is near; standing in a lane folds its two leaves away.
+  const leaves = await evaluate(`(async()=>{const m=__game.metro,sf=m.sf,gt=sf.plan.gates[0];
+    const shut=()=>m.flaps.filter(f=>f.scale.x>f.userData.width*0.9).length,before=shut();
+    const o=sf.o(gt.x,gt.z);m.x=o.x;m.z=o.z;for(let k=0;k<30;k++){await new Promise(requestAnimationFrame)}
+    const open=m.flaps.filter(f=>f.scale.x<f.userData.width*0.2).length;return [m.flaps.length,before,open]})()`);
+  console.log('flaps (all, shut before, open in lane)', leaves);
+  if (!(leaves?.[1] >= leaves?.[0] - 2 && leaves?.[2] >= 2 && leaves?.[2] <= 4))
+    throw Error('gate flaps ' + JSON.stringify(leaves));
+  const TWIN_X = 2 * (0.92 + 2.5 + 7.66 + 4.8);
+  // Points of the first core, turned for the second (about TWIN_X / 2).
+  const turn = (core, pts) => pts.map(([x, z]) => (core ? { x: TWIN_X - x, z: 12.2 - z } : { x, z }));
+  for (const core of [0, 1]) {
+    await run('m.debugBoard(1);m.service.phase="arrive";m.service.time=0');
+    await sleep(300);
+    await check('m.service.line.id===1 && m.sf.deck.twin && !m.upper');
+    // Round the foot of the escalator, where the sign names the platform above.
+    let r = await walkTo(turn(core, [[-17, core ? 9.5 : 2.7]]), `transfer-${core}-aisle`);
+    // yaw: the lens looks along (-sin, -cos); heading: the walker faces (sin, cos).
+    const aim = (yaw) =>
+      `m.yaw=${yaw};m.heading=Math.atan2(-Math.sin(${yaw}),-Math.cos(${yaw}));for(let k=0;k<40;k++)m.update(.016,g.input)`;
+    await run(aim(core ? 'Math.PI/2' : '-Math.PI/2'));
+    await sleep(800);
+    await snap(`transfer-${core}-foot`);
+    r = await walkTo(
+      turn(core, [
+        [-13.5, 6.7],
+        [-12, 6.7],
+        [0.6, 6.7],
+        [2.6, 6.7],
+        [5.5, 6.1],
+        [7, 6.1],
+      ]),
+      `transfer-${core}-up`,
+    );
+    await check(`m.service.line.id===4 && m.sf.deck.side && !m.upper && Math.abs(m.y)<0.05 && m.faceB===${T.faces[core]}`);
+    await check(`m.service.destination===${JSON.stringify(T.ends[T.faces[core] ? 1 : 0])}`);
+    // From the platform, the doorway and the passage behind it.
+    const door = T.faces[core] ? 18 : -18;
+    await run(`m.x=${door};m.z=4.4;` + aim('Math.PI'));
+    await sleep(800);
+    await snap(`transfer-${core}-door`);
+    // Back through the door and down to the island.
+    r = await walkTo(
+      [
+        { x: door, z: 5 },
+        { x: door, z: 8.5 },
+      ].map((q) => (T.faces[core] ? { x: -q.x, z: -9.6 - q.z } : q)),
+      `transfer-${core}-back`,
+    );
+    await check('m.service.line.id===1 && m.sf.deck.twin && m.upper');
+    await run(aim(core ? '-Math.PI/2' : 'Math.PI/2'));
+    await sleep(800);
+    await snap(`transfer-${core}-head`);
+    r = await walkTo(
+      turn(core, [
+        [2.6, 6.7],
+        [0.6, 6.7],
+        [-12, 6.7],
+        [-13.5, 2.95],
+        [-6, 2.95],
+      ]),
+      `transfer-${core}-down`,
+    );
+    await check('m.service.line.id===1 && !m.upper && Math.abs(m.y)<0.05');
+  }
+}
+
 const CORE_DOWN = [
   [2.4, 6.7],
   [0.6, 6.7],

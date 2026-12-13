@@ -3,8 +3,21 @@
 // the cameras do. The island and its stair core are answered as before; the
 // hall, the exit corridors, the deeper platforms' second flights and the
 // gallery come from the station plan in its frame S, converted on the way.
-import { ISLAND, MID, RAMP, SIDE_WALL, acrossTracks, otherFace } from './island';
-import { beltSpeed, height as islandHeight, walkable as islandWalkable } from './path';
+import {
+  CORE_END,
+  EDGE,
+  ISLAND,
+  MID,
+  RAMP,
+  SIDE_WALL,
+  TRANSFER_W,
+  acrossTracks,
+  nearTransfer,
+  otherFace,
+  transferDoor,
+} from './island';
+import { beltSpeed, height as islandHeight, onBelt, walkable as islandWalkable } from './path';
+import { flightAt } from './footing';
 import {
   CORE_TOP,
   HALL_Y,
@@ -72,18 +85,49 @@ export class StationFrame {
   dirO(dx: number, dz: number) {
     return fromS({ ...this.pose, x: 0, z: 0 }, dx, dz);
   }
+  /** Face A coordinates of the island. */
+  private canon(x: number, z: number) {
+    return this.mirrored ? otherFace(x, z) : { x, z };
+  }
+  /** 乐桥 line 1 (B256): a point by the island's second core, as the same
+   * point by the first, in face A coordinates. */
+  twin(x: number, z: number) {
+    const q = this.byTwin(x, z);
+    return q && q.x > RAMP - 2.5 && q.x < CORE_END + 0.5 && Math.abs(q.z - MID) < 1.6 ? q : undefined;
+  }
+  /** Any point in the second core's own face A coordinates, near it or not. */
+  private byTwin(x: number, z: number) {
+    const t = this.deck.twin;
+    if (!t) return;
+    const c = this.canon(x, z),
+      p = toS(this.deck.pose, c.x, c.z);
+    return fromS(t, p.x, p.z);
+  }
+  /** Face A x where the occupied platform has no column or bench: by a side
+   * platform's transfer door, or round line 1's second core at 乐桥 (B256). */
+  private clear = (x: number) => {
+    if (this.deck.side) return nearTransfer(x, 1.5);
+    const t = this.deck.twin;
+    if (!t) return false;
+    const q = fromS(this.deck.pose, toS(t, 0, MID).x, toS(t, 0, MID).z).x;
+    return x < q - RAMP + 5.5 && x > q - CORE_END - 5.5;
+  };
   inCore(x: number, z: number) {
-    const c = this.mirrored ? otherFace(x, z) : { x, z };
+    const q = this.twin(x, z);
+    if (q) return inCoreA(q.x, q.z);
+    const c = this.canon(x, z);
     return inCoreA(c.x, c.z);
   }
   /** Island or plan: a walker is on the island below the hall until the
    * upper half of a core flight, and stays up until the lower half. */
   level(x: number, z: number, upper: boolean) {
     if (!this.inCore(x, z)) return upper;
-    const c = this.mirrored ? otherFace(x, z) : { x, z };
+    const c = this.twin(x, z) ?? this.canon(x, z);
     return c.x - RAMP > 6;
   }
   floor(x: number, z: number, y: number, upper: boolean) {
+    const q = this.twin(x, z);
+    if (q && (!upper || inCoreA(q.x, q.z))) return islandHeight(q.x, q.z, [], false, 12, false, false);
     if (!upper || this.inCore(x, z)) return islandHeight(x, z, [], false, 12, false, this.mirrored);
     const p = this.s(x, z),
       f = floorAt(this.plan, p.x, p.z, y + this.pose.y, 0);
@@ -92,9 +136,16 @@ export class StationFrame {
   walkable(x: number, z: number, y: number, upper: boolean, aboard: boolean, open: boolean, reach: number) {
     if (!upper || this.inCore(x, z)) {
       if (upper && !this.inCore(x, z)) return false;
-      // The back wall of a side platform, just past its stair core.
-      if (this.deck.side && z > SIDE_WALL - 0.42) return false;
-      return islandWalkable(x, z, [], false, false, aboard, open, false, this.mirrored, reach);
+      const q = this.twin(x, z);
+      if (q) return islandWalkable(q.x, q.z, [], false, false, aboard, open, false, false, reach);
+      if (this.deck.side && z > SIDE_WALL - 0.42) {
+        // The back wall, just past the stair core, and its door onto line 1's
+        // transfer passage at 乐桥 (B256).
+        const door =
+          this.plan.transfer?.faces.includes(this.faceB) && Math.abs(x - transferDoor(this.faceB)) < TRANSFER_W / 2 - 0.42;
+        return !!door && !aboard && z < SIDE_WALL + 0.6;
+      }
+      return islandWalkable(x, z, [], false, false, aboard, open, false, this.mirrored, reach, this.clear);
     }
     if (aboard) return false;
     const p = this.s(x, z);
@@ -126,6 +177,12 @@ export class StationFrame {
   /** The flight under the walker: a street flight, a deep platform's second
    * flight, or the island core (answered by footing's own rule). */
   flight(x: number, z: number, y: number, upper: boolean, clock: number, pitch: number): Flight | undefined {
+    const q = this.twin(x, z);
+    if (q && y < 6.5) {
+      // The second core climbs the other way along the island.
+      const f = flightAt(q.x, q.z, [], false, clock, false);
+      return f && { ...f, dx: this.mirrored ? 1 : -1 };
+    }
     if (!upper || this.inCore(x, z)) return;
     const p = this.s(x, z);
     const f = floorAt(this.plan, p.x, p.z, y + this.pose.y, 0);
@@ -146,6 +203,8 @@ export class StationFrame {
   }
   /** Velocity of the escalator under the walker, in O. */
   belt(x: number, z: number, y: number, upper: boolean) {
+    const q = this.twin(x, z);
+    if (q) return onBelt(q.x, q.z) ? { x: (this.mirrored ? 1 : -1) * beltSpeed, z: 0 } : undefined;
     if (!upper || this.inCore(x, z)) return;
     const p = this.s(x, z);
     const s = floorAt(this.plan, p.x, p.z, y + this.pose.y, 0)?.strip;
@@ -169,7 +228,8 @@ export class StationFrame {
     const mine = gap(this.deck, this.deck.side ? this.pose : this.deck.pose);
     let best: { deck: Deck; faceB: boolean } | undefined,
       near = mine - 3;
-    for (const d of this.plan.decks)
+    if (this.deck.twin) return;
+    for (const d of this.plan.decks.filter((d) => !d.twin))
       cores(d).forEach((pose, i) => {
         const faceB = i === 1;
         if (d === this.deck && (!d.side || faceB === this.faceB)) return;
@@ -180,6 +240,25 @@ export class StationFrame {
         }
       });
     return best;
+  }
+  /** 乐桥 (B256): through a side platform's back door onto line 1's
+   * transfer passage, or from the passage onto the platform. The walker
+   * changes deck and level on the door line, 0.2 m either side of it. */
+  handoff(x: number, z: number, y: number, upper: boolean): { deck: Deck; faceB: boolean; upper: boolean } | undefined {
+    const t = this.plan.transfer;
+    if (!t) return;
+    if (this.deck === t.side) {
+      if (upper || !t.faces.includes(this.faceB) || z < SIDE_WALL + 0.2) return;
+      if (Math.abs(x - transferDoor(this.faceB)) > TRANSFER_W / 2) return;
+      return { deck: t.deck, faceB: false, upper: true };
+    }
+    if (this.deck !== t.deck || !upper || Math.abs(y + this.pose.y) > 0.5) return;
+    const p = this.s(x, z);
+    for (const faceB of t.faces) {
+      const o = fromS(cores(t.side)[faceB ? 1 : 0], p.x, p.z);
+      if (Math.abs(o.x - transferDoor(faceB)) < TRANSFER_W / 2 && o.z < SIDE_WALL - 0.2 && o.z > EDGE)
+        return { deck: t.side, faceB, upper: false };
+    }
   }
   /** Rebase onto `deck` face A of `plan` (this one or the neighbour across a
    * gallery): position, heading turn and height shift in the new O. */
@@ -220,8 +299,10 @@ export class StationFrame {
     const c = this.mirrored ? otherFace(x, z) : { x, z };
     const away = (c: { x: number; z: number }) =>
       Math.hypot(Math.max(0, RAMP - 2 - c.x, c.x - 4), Math.max(0, Math.abs(c.z - MID) - 3)) > 7;
-    // Either side platform's stair looks down on the tracks.
-    return away(c) && (!this.deck.side || away(acrossTracks(c.x, c.z)));
+    // Either side platform's stair looks down on the tracks, and at 乐桥
+    // either of line 1's cores (B256: by the second the island had vanished).
+    const twin = this.byTwin(x, z);
+    return away(c) && (!this.deck.side || away(acrossTracks(c.x, c.z))) && (!twin || away(twin));
   }
   doorLocal(d: Door, x: number, z: number) {
     const p = this.s(x, z);

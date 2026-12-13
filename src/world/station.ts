@@ -115,7 +115,7 @@ function texture(c: HTMLCanvasElement, anisotropy: number, repeat = true): THREE
 }
 
 /** Pale granite slabs, 0.8 m square (512 px = 4 m), each a little different, fine joints. */
-function pavingTexture(anisotropy: number): THREE.CanvasTexture {
+export function pavingTexture(anisotropy: number): THREE.CanvasTexture {
   const [c, g] = canvas(512, 512), r = rng(11), S = 512 / 5;
   for (let i = 0; i < 5; i++) {
     for (let j = 0; j < 5; j++) {

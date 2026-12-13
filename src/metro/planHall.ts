@@ -8,8 +8,25 @@ import { Parts } from './model';
 import { connections, guideTiles } from './path';
 import { MID, RAMP } from './island';
 import { serving } from './network';
-import { amber, black, board, green, metal, slab, stairs, strip as lamp, wall } from './hall';
-import { COLUMN, CORE_TOP, HALL_Y, cores, deep, heading, inside, project, toS, type Plan } from './stationPlan';
+import { amber, black, board, flap, green, metal, pane, slab, stairs, strip as lamp, wall } from './hall';
+import {
+  COLUMN,
+  CORE_TOP,
+  HALL_Y,
+  HEAD_OUT,
+  arrival,
+  cores,
+  deep,
+  heading,
+  inside,
+  project,
+  stairCores,
+  toS,
+  type Deck,
+  type Plan,
+  type Pose,
+} from './stationPlan';
+import { EDGE, ISLAND, SIDE_WALL, TRANSFER_W, transferDoor } from './island';
 import { exhibition } from './lightboxes';
 import { dressHall } from './architecture';
 import { theme } from './signage';
@@ -31,6 +48,81 @@ function openAt(plan: Plan, x: number, z: number) {
     if (s.ya + ((s.yb - s.ya) * t) / L < HALL_Y + 0.6) return true;
   }
   return plan.discs.some((d) => Math.hypot(x - d.x, z - d.z) < d.r);
+}
+
+/** 乐桥 (B256): from the head of one of line 1's escalators along a short
+ * passage to the door in a side platform's back wall. Each side shows the
+ * other as a stand-in while the walker belongs to it: the platform past the
+ * door from the passage, the island at the escalator's foot from above. */
+/** What a stair from the hall leads to: the line, and on a side platform
+ * its direction, and at 乐桥 the transfer to line 1 beyond it (B256). */
+function platformName(plan: Plan, d: Deck, nth: number) {
+  const line = serving(plan.station).find((l) => l.id === d.line)!;
+  if (!d.side) return line.id + ' 号线   站台  Platform';
+  const t = plan.transfer?.side === d ? serving(plan.station).find((l) => l.id === plan.transfer!.deck.line) : undefined;
+  return line.id + ' 号线  往' + line.ends[nth] + (t ? '  ·  经此换乘 ' + t.id + ' 号线' : '');
+}
+function transferPassage(g: T.Group, p: Parts, plan: Plan, pose: Pose, core: number, floor: T.Material) {
+  const t = plan.transfer!,
+    faceB = t.faces[core],
+    y = pose.y + 6,
+    high = 3,
+    at = (u: number, v: number) => toS(pose, u, v);
+  const end = CORE_TOP + HEAD_OUT;
+  const mid = at((CORE_TOP + end) / 2 - 0.5, MID);
+  p.turned(floor, mid.x, y - 0.05, mid.z, HEAD_OUT + 1, 0.1, TRANSFER_W, pose.a);
+  p.turned(wall, mid.x, y + high + 0.06, mid.z, HEAD_OUT + 1, 0.12, TRANSFER_W + 0.3, pose.a);
+  for (const k of [-1, 1]) {
+    const w = at((CORE_TOP + end) / 2 - 0.5, MID + k * (TRANSFER_W / 2 + 0.07));
+    p.turned(wall, w.x, y + high / 2, w.z, HEAD_OUT + 1, high, 0.14, pose.a);
+    p.turned(black, w.x, y + 0.11, w.z, HEAD_OUT + 1, 0.22, 0.16, pose.a);
+  }
+  for (let i = 0; i < 3; i++) {
+    const c = at(CORE_TOP + 0.4 + i * 0.9, MID);
+    p.turned(lamp, c.x, y + high - 0.01, c.z, 0.5, 0.02, 1.6, pose.a);
+  }
+  // Stand-in of the platform beyond the door, seen from line 1's frame.
+  const side = cores(t.side)[faceB ? 1 : 0],
+    sat = (u: number, v: number) => toS(side, u, v),
+    dx = transferDoor(faceB);
+  const platform = new T.Group(),
+    q = new Parts();
+  platform.name = 'standin-platform';
+  const c = sat(dx, (EDGE + SIDE_WALL) / 2);
+  q.turned(floor, c.x, -0.05, c.z, 14, 0.1, SIDE_WALL - EDGE, side.a);
+  q.turned(wall, c.x, 3.94, c.z, 14, 0.12, SIDE_WALL - EDGE + 2, side.a);
+  for (const k of [-1, 1]) {
+    const w = sat(dx + k * (TRANSFER_W / 2 + 3.5), SIDE_WALL + 0.08);
+    q.turned(wall, w.x, 1.98, w.z, 7, 3.96, 0.16, side.a);
+  }
+  const lintel = sat(dx, SIDE_WALL + 0.08);
+  q.turned(wall, lintel.x, 3.33, lintel.z, TRANSFER_W, 1.26, 0.16, side.a);
+  const edge = sat(dx, EDGE - 0.02);
+  q.turned(amber, edge.x, 0.003, edge.z, 14, 0.006, 0.1, side.a);
+  const pit = sat(dx, EDGE - 2.5);
+  q.turned(black, pit.x, 1.2, pit.z, 14, 5, 4.9, side.a);
+  q.finish(platform);
+  g.add(platform);
+  // Over the door, on the platform side: where line 1 is.
+  const lines = serving(plan.station),
+    one = lines.find((l) => l.id === t.deck.line)!;
+  const over = sat(dx, SIDE_WALL - 0.03);
+  board(g, '↑  ' + one.id + ' 号线   换乘  Transfer', one.color, over.x, 3.3, over.z, side.a + P, TRANSFER_W);
+  // Stand-in of the island at the escalator's foot, seen from the platform.
+  const island = new T.Group(),
+    r = new Parts();
+  island.name = 'standin-island';
+  const f = at(RAMP - 4, MID);
+  r.turned(floor, f.x, pose.y - 0.05, f.z, 9, 0.1, ISLAND - 2 * EDGE, pose.a);
+  r.turned(wall, f.x, pose.y + 3.94, f.z, 9, 0.12, ISLAND - 2 * EDGE, pose.a);
+  for (const k of [-1, 1]) {
+    const e = at(RAMP - 4, MID + k * (MID - EDGE - 0.02));
+    r.turned(amber, e.x, pose.y + 0.003, e.z, 9, 0.006, 0.1, pose.a);
+    const v = at(RAMP - 4, MID + k * (MID + 0.5));
+    r.turned(black, v.x, pose.y + 1.5, v.z, 9, 5, 4.9, pose.a);
+  }
+  r.finish(island);
+  g.add(island);
 }
 
 export function planHall(plan: Plan) {
@@ -131,7 +223,7 @@ export function planHall(plan: Plan) {
   }
   // Each platform's stair core, its cheeks, and a railing round the opening.
   for (const d of plan.decks)
-    for (const pose of cores(d)) {
+    stairCores(d).forEach((pose, nth) => {
       const turn = P / 2 + pose.a;
       const at = (u: number, v: number) => toS(pose, u, v);
       // A B3 core never reaches the hall: it keeps its roof and walls. Only a
@@ -179,7 +271,8 @@ export function planHall(plan: Plan) {
       );
       const lid = at((CORE_TOP + 3.5) / 2, MID);
       p.turned(wall, lid.x, pose.y + 3.94, lid.z, 3.5 - CORE_TOP, 0.12, 3, pose.a);
-      if (deep(d)) {
+      if (d.twin) transferPassage(g, p, plan, pose, nth, floor);
+      else if (deep(d)) {
         const second = stairs(false, false, 1, true);
         const head = at(CORE_TOP, MID);
         second.position.set(head.x, pose.y + 6, head.z);
@@ -190,16 +283,33 @@ export function planHall(plan: Plan) {
       } else shaft(RAMP - 0.35, CORE_TOP, 3.82, 3.82);
       const lines = serving(plan.station);
       const line = lines.find((l) => l.id === d.line) ?? lines[0];
-      const sign = at(deep(d) ? CORE_TOP + 12.4 : CORE_TOP + 0.5, MID);
-      board(g, '↓  ' + line.id + ' 号线   站台  Platform', line.color, sign.x, HALL_Y + 2.8, sign.z, turn + P);
-      p.turned(black, sign.x, HALL_Y + 3.4, sign.z, 0.12, 1.1, 0.12, pose.a);
-      board(g, '↑  站厅   出口  Exit', '#f5b335', at(RAMP - 0.3, MID).x, pose.y + 3.3, at(RAMP - 0.3, MID).z, turn - P);
+      if (!d.twin) {
+        const sign = at(deep(d) ? CORE_TOP + 12.4 : CORE_TOP + 0.5, MID);
+        board(g, '↓  ' + platformName(plan, d, nth), line.color, sign.x, HALL_Y + 2.8, sign.z, turn + P);
+        p.turned(black, sign.x, HALL_Y + 3.4, sign.z, 0.12, 1.1, 0.12, pose.a);
+      }
+      // At 乐桥 line 1's escalators lead to line 4's platforms, and only
+      // through them to the hall (B256): the sign names the platform.
+      const to = plan.transfer && lines.find((l) => l.id === plan.transfer!.side.line);
+      const text =
+        d.twin && to
+          ? '↑  ' + to.id + ' 号线  往' + to.ends[plan.transfer!.faces[nth] ? 1 : 0] + '   出口  Exit'
+          : '↑  站厅   出口  Exit';
+      board(
+        g,
+        text,
+        d.twin && to ? to.color : '#f5b335',
+        at(RAMP - 0.3, MID).x,
+        pose.y + 3.3,
+        at(RAMP - 0.3, MID).z,
+        turn - P,
+      );
       // Tactile guide tiles of the island, turned with the deck.
       for (const t of guideTiles) {
         const c = at(t.x, t.z);
         p.turned(amber, c.x, pose.y + t.y + 0.005, c.z, t.dx, 0.01, t.dz, pose.a);
       }
-    }
+    });
   for (const o of plan.holes) {
     const { L } = project(o, o.bx, o.bz);
     const ux = (o.bx - o.ax) / L,
@@ -216,6 +326,56 @@ export function planHall(plan: Plan) {
     p.turned(metal, x, HALL_Y + 1.05, z, 0.05, 0.05, o.w + 0.3, yaw);
     p.turned(wall, x, HALL_Y + 0.5, z, 0.08, 1, o.w + 0.3, yaw);
   }
+  // Inside each gate line, where more than one stair leaves the paid area: a
+  // board per stair, its arrow pointing at that stair's head (B256: at 乐桥
+  // the two side platforms, each the way to line 1 too).
+  const heads = plan.decks
+    .filter((d) => !d.twin)
+    .flatMap((d) => cores(d).map((pose, nth) => ({ d, nth, head: toS(pose, arrival(d) + 1.5, MID) })));
+  if (heads.length > 1)
+    for (const gt of plan.gates) {
+      const fx = -gt.nx,
+        fz = -gt.nz;
+      // Boards in the order their stairs lie, left to right as walked in.
+      const side = (h: (typeof heads)[number]) => (h.head.x - gt.x) * -fz + (h.head.z - gt.z) * fx;
+      [...heads]
+        .sort((a, b) => side(a) - side(b))
+        .forEach((h, i) => {
+          const across = (i - (heads.length - 1) / 2) * 3.1;
+          const bx = gt.x + fx * 3 - fz * across,
+            bz = gt.z + fz * 3 + fx * across;
+          const vx = h.head.x - bx,
+            vz = h.head.z - bz;
+          const rel = Math.atan2(vx * -fz + vz * fx, vx * fx + vz * fz),
+            a = Math.abs(rel);
+          const arrow =
+            a < P / 8
+              ? '↑'
+              : a < (3 * P) / 8
+                ? rel > 0
+                  ? '↗'
+                  : '↖'
+                : a < (3 * P) / 4
+                  ? rel > 0
+                    ? '→'
+                    : '←'
+                  : rel > 0
+                    ? '↘'
+                    : '↙';
+          const line = serving(plan.station).find((l) => l.id === h.d.line)!;
+          board(
+            g,
+            arrow + '  ' + platformName(plan, h.d, h.nth),
+            line.color,
+            bx,
+            HALL_Y + 2.75,
+            bz,
+            heading(gt.nx, gt.nz),
+            3,
+          );
+          p.turned(black, bx, HALL_Y + 3.35, bz, 0.06, 0.7, 0.06, 0);
+        });
+    }
   // The paid boundary: railings, and a line of gates in the middle of each.
   for (const f of plan.fences) {
     const L = Math.hypot(f.bx - f.ax, f.bz - f.az),
@@ -230,15 +390,22 @@ export function planHall(plan: Plan) {
     ]) {
       if (b - a < 0.05) continue;
       const m = (a + b) / 2;
-      p.turned(metal, f.ax + ux * m, HALL_Y + 1.05, f.az + uz * m, b - a, 0.05, 0.05, yaw);
-      p.turned(metal, f.ax + ux * m, HALL_Y + 0.55, f.az + uz * m, b - a, 0.03, 0.03, yaw);
-      for (let t = a; t <= b; t += 1.5) p.turned(metal, f.ax + ux * t, HALL_Y + 0.53, f.az + uz * t, 0.05, 1.06, 0.05, yaw);
+      // Stainless top rail and posts holding tempered glass, as in Suzhou's halls (B256).
+      p.turned(metal, f.ax + ux * m, HALL_Y + 1.1, f.az + uz * m, b - a, 0.05, 0.05, yaw);
+      p.turned(pane, f.ax + ux * m, HALL_Y + 0.6, f.az + uz * m, b - a, 0.92, 0.02, yaw);
+      p.turned(metal, f.ax + ux * m, HALL_Y + 0.07, f.az + uz * m, b - a, 0.04, 0.04, yaw);
+      for (let t = a; t <= b + 0.01; t += Math.max(0.5, (b - a) / Math.ceil((b - a) / 1.5)))
+        p.turned(metal, f.ax + ux * t, HALL_Y + 0.55, f.az + uz * t, 0.05, 1.1, 0.05, yaw);
     }
     for (const t of f.posts) {
       const x = f.ax + ux * t,
         z = f.az + uz * t;
       p.turned(metal, x, HALL_Y + 0.475, z, 0.34, 0.94, 1.56, yaw);
       p.turned(black, x, HALL_Y + 0.97, z, 0.35, 0.066, 1.58, yaw);
+      // Flap leaves shut across both neighbouring lanes, none on the row's outer faces (B256).
+      for (const k of [-1, 1])
+        if (f.posts.some((q) => Math.abs(q - t - k * 2) < 0.01))
+          flap(g, x + ux * k * 0.17, HALL_Y + 0.85, z + uz * k * 0.17, yaw + (k > 0 ? 0 : P), 0.81);
       for (const k of [-1, 1]) {
         p.turned(green, x - uz * k * 0.785, HALL_Y + 0.75, z + ux * k * 0.785, 0.135, 0.055, 0.016, yaw);
         p.turned(black, x - uz * k * 0.53, HALL_Y + 1.05, z + ux * k * 0.53, 0.26, 0.11, 0.32, yaw);

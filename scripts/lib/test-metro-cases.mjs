@@ -212,6 +212,38 @@ for (const b of benches) assert(Math.abs(((((b - 2.5) % 5) + 5) % 5) - 2.5) < 0.
     }
   assert(PLATFORM_END < 59.5 && PLATFORM_END > 58, 'island end inside the end wall');
 }
+// Concourse halls (hall.ts): the gate line is closed to the wall at both
+// ends (B256). With every lane between the gates shut, nothing on the free
+// side reaches the hall mouth; with them open, it does.
+{
+  const branches = layouts.南门;
+  const reach = (shut) => {
+    const seen = new Set(['0,180']),
+      todo = [[0, 180]];
+    while (todo.length) {
+      const [i, j] = todo.pop();
+      for (const [a, b] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const ni = i + a,
+          nj = j + b,
+          x = ni * 0.2,
+          z = nj * 0.2;
+        if (seen.has(ni + ',' + nj) || Math.abs(x) > 13.4 || z < 16 || z > 41) continue;
+        if (shut && Math.abs(z - 26) < 1.08 && x > -3.2 && x < 7.2) continue;
+        if (!walkable(x, z, branches, false, false, false, false, true)) continue;
+        seen.add(ni + ',' + nj);
+        todo.push([ni, nj]);
+      }
+    }
+    return seen.has('10,95');
+  };
+  assert(reach(false), 'the hall mouth is reached through the gates');
+  assert(!reach(true), 'round the end of the gate row into the paid side');
+}
 // Flood-fill walkable space at quarter metre resolution. A sign or a station
 // record alone does not prove that its staircase actually reaches the train.
 let checked = 0;

@@ -266,6 +266,8 @@ export class Passengers {
   private lastDirection = false;
   private lastFace = false;
   private lastStation = '';
+  /** Where this frame drew each passenger (x, z, heading, pace, place, hold; the occupied frame): for the smoke test's overlap check. */
+  readonly drawn: number[] = [];
   private seated: Pose = { ...DRIVING_CAB, armL: -0.15, elbowL: -0.82 };
   constructor(
     private model: MetroModel,
@@ -278,6 +280,8 @@ export class Passengers {
       heading: 0,
       sideX: 0,
       sideZ: 0,
+      hold: 0,
+      stall: false,
       active: false,
     }));
     this.shadows = new FootShadows(model.scene);
@@ -300,6 +304,7 @@ export class Passengers {
     const dt = Math.max(0, t - this.previous);
     this.previous = t;
     if (f.group.parent !== m.scene) m.scene.add(f.group);
+    this.drawn.length = 0;
     this.suit(true);
     f.begin(m.camera.position, t);
     this.shadows.begin();
@@ -360,18 +365,55 @@ export class Passengers {
             dz = ((z - hero.z) / (dist || 1)) * push * 0.78;
           }
         }
-        const ease = reset ? 1 : 1 - Math.exp(-dt * 10);
-        actor.sideX += (dx - actor.sideX) * ease;
-        actor.sideZ += (dz - actor.sideZ) * ease;
-        if (
+        const free = (ox: number, oz: number) =>
           place === 'car' ||
           place === 'door' ||
           (ground
-            ? ground.walkable(localX + actor.sideX, z + actor.sideZ, level ?? 0)
-            : walkable(localX + actor.sideX, z + actor.sideZ, branches, reverse, false, false, false, upstairs, faceB))
-        ) {
+            ? ground.walkable(localX + ox, z + oz, level ?? 0)
+            : walkable(localX + ox, z + oz, branches, reverse, false, false, false, upstairs, faceB));
+        // A wall or gate on the chosen side: step round the other way, or half as far on a
+        // narrow flight (B256).
+        if (dx || dz)
+          for (const [kx, kz] of [
+            [dx, dz],
+            [-dx, -dz],
+            [dx / 2, dz / 2],
+            [-dx / 2, -dz / 2],
+          ] as const)
+            if (free(kx, kz)) {
+              [dx, dz] = [kx, kz];
+              break;
+            }
+        const ease = reset ? 1 : 1 - Math.exp(-dt * 10);
+        actor.sideX += (dx - actor.sideX) * ease;
+        actor.sideZ += (dz - actor.sideZ) * ease;
+        if (free(actor.sideX, actor.sideZ)) {
           x += actor.sideX;
           z += actor.sideZ;
+        }
+        // Still walking into the player with no room either side: wait behind them, then catch up
+        // at a brisk walk rather than jumping back onto the schedule.
+        const fx = Math.sin(a),
+          fz = Math.cos(a);
+        // `hold` sets them back along their own way: the way they came, so a car door on the platform too.
+        const ahead = (hero.x - x) * fx + (hero.z - z) * fz;
+        const across = Math.abs((hero.x - x) * fz - (hero.z - z) * fx);
+        const walking = pace > 0.02 && place !== 'car' && across < 0.5;
+        if (reset)
+          // Appearing at a car door or stair head right in front of the player: start out held back there.
+          actor.hold = walking && ahead > 0 && ahead < 0.62 ? 0.62 - ahead : 0;
+        else if (walking && ahead + actor.hold > 0 && ahead + actor.hold < 0.62) {
+          // Held back 3 m, they wait: the trip's own clock stops until the player
+          // moves (B256), however long they stand. 3 m keeps one following the
+          // player behind the camera (2.6 m back), not standing in its view.
+          actor.stall = actor.hold >= 3;
+          actor.hold = Math.min(3, actor.hold + pace * dt);
+        } else actor.hold = Math.max(0, actor.hold - 0.45 * dt);
+        // Back along their own way, where they have just walked: no wall check, which on a
+        // flight failed and let them walk into the player (B256).
+        if (actor.hold > 0) {
+          x -= fx * actor.hold;
+          z -= fz * actor.hold;
         }
       }
       const y =
@@ -389,6 +431,7 @@ export class Passengers {
           : undefined;
       const pose = (actor?.gait ?? this.hero).sample(dt, t + (i + 1) * 1.77, pace, a, scale, y, flight);
       if (actor) pose.head += 0.08 * Math.sin(t * 0.77 + i * 1.13);
+      if (i >= 0) this.drawn.push(x, z, a, pace, ['hall', 'platform', 'car', 'door'].indexOf(place), actor?.hold ?? 0);
       f.add(this.feet.makeRotationY(a).setPosition(x, y, z), look, pose, y, 1, this.shadows.at(x, y, z, flight));
     };
     if (!hero.outside) {
@@ -437,6 +480,9 @@ export class Passengers {
           a += P;
         }
         person(trip.slot, travel + x, z, a, pace, inHall ? 'hall' : 'platform', level);
+        const held = this.occupants[trip.slot];
+        if (held.stall) trip.start += dt;
+        held.stall = false;
       }
       // Gallery walkers come down one street stair and leave up another
       // (B254): never turning back at a wall. Along-distance and actor

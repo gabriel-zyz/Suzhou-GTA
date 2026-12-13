@@ -14,6 +14,7 @@ import type { FigureBatch } from '../people/figures';
 import { Passengers, type Ground } from './passengers';
 import { PlanRoutes, inboundOn as planIn, outboundOn as planOut } from './planFlows';
 import { flightAt } from './footing';
+import { transferDoor } from './island';
 import type { Minimap } from '../minimap';
 import linkExits from './passage-exits.json';
 import exits from './exits.json';
@@ -86,6 +87,8 @@ function approachRange(e: Entrance, facing: number) {
   if (headstart(e)) return T.MathUtils.lerp(3.42, 2.72, up);
   return T.MathUtils.lerp(2.78, 3.42, up);
 }
+const flapAt = new T.Vector3(),
+  flapDir = new T.Vector3();
 export class Metro {
   readonly guide: MetroGuide;
   readonly floors = new EntranceFloors();
@@ -131,6 +134,9 @@ export class Metro {
   private hall?: T.Group;
   private lift = new LiftRide();
   private car?: T.Object3D;
+  /** The hall's gate flap leaves (B256) and when they last moved. */
+  private flaps: T.Object3D[] = [];
+  private flapClock = 0;
   private get yaw() {
     return this.view.yaw;
   }
@@ -620,7 +626,12 @@ export class Metro {
     this.crowd.hero.resume(this.player.walkPhase, this.pace);
   }
   private scout(name: string) {
-    if (this.preview?.station !== name) [this.preview, this.previewFar] = faces(name, serving(name)[0]);
+    if (this.preview?.station === name) return;
+    // 乐桥's line 1 reaches the hall only through line 4's platforms (B256):
+    // a walker coming in from the street belongs to a line that has a stair.
+    const decks = this.plans.get(name)?.plan.decks ?? [];
+    const line = serving(name).find((l) => !decks.find((d) => d.line === l.id)?.twin) ?? serving(name)[0];
+    [this.preview, this.previewFar] = faces(name, line);
   }
   private board(station: string, line = serving(station)[0]) {
     [this.service, this.far] = faces(station, line);
@@ -662,10 +673,23 @@ export class Metro {
       this.hall = hall;
       this.model.platform.add(hall);
       this.car = hall.getObjectByName('lift-car');
+      this.flaps = [];
+      hall.traverse((o) => o.name === 'flap' && this.flaps.push(o));
     }
     this.hall.rotation.y = turn;
     this.hall.position.set(shift.x, shift.y, shift.z);
-    this.model.layout(!!sf?.deck.side);
+    const twin = !!sf?.deck.twin;
+    // 乐桥: each side of the transfer door shows the other as a stand-in (B256).
+    this.hall.traverse((o) => {
+      if (o.name === 'standin-platform') o.visible = twin;
+      if (o.name === 'standin-island') o.visible = !twin;
+    });
+    this.model.layout(
+      !!sf?.deck.side,
+      sf ? sf.mirrored : faceB,
+      twin,
+      sf?.plan.transfer && sf.deck.side ? transferDoor(sf.faceB) : undefined,
+    );
   }
   /** Threshold of an entrance in the occupied frame. */
   private portalOf(owner: string, number: string, station: string) {
@@ -1085,6 +1109,35 @@ export class Metro {
       carReach(s.line.id),
     );
   }
+  /** Gate flaps stay shut across their lanes and fold away as the walker or
+   * a passenger in the hall comes within reach (B256). */
+  private swingFlaps() {
+    const now = performance.now(),
+      dt = Math.min(0.1, (now - this.flapClock) / 1000);
+    this.flapClock = now;
+    if (!this.hall || !this.flaps.length) return;
+    // In the platform frame, where the walker and the passengers are drawn.
+    const people: number[] = [];
+    if (this.service && this.upper) people.push(this.x, this.z);
+    const a = this.crowd.drawn;
+    for (let i = 0; i < a.length; i += 6) if (a[i + 4] === 0) people.push(a[i], a[i + 1]);
+    const hinge = flapAt,
+      dir = flapDir;
+    for (const leaf of this.flaps) {
+      const w = leaf.userData.width as number;
+      leaf.getWorldPosition(hinge);
+      leaf.getWorldDirection(dir);
+      // getWorldDirection is the leaf's +z; across its lane is +x: (z, -x) turned a quarter.
+      const mx = hinge.x + dir.z * (w + 0.02),
+        mz = hinge.z - dir.x * (w + 0.02);
+      let near = false;
+      for (let i = 0; i < people.length && !near; i += 2) near = Math.hypot(people[i] - mx, people[i + 1] - mz) < 1.25;
+      const was = leaf.userData.open ?? 0,
+        open = was + ((near ? 1 : 0) - was) * Math.min(1, dt * 7);
+      leaf.userData.open = open;
+      leaf.scale.x = w * Math.max(0.03, 1 - open);
+    }
+  }
   render(renderer: T.WebGLRenderer, streetCamera: T.PerspectiveCamera, grade: ColourGrade | null) {
     const m = this.model,
       s = this.service ?? this.preview!;
@@ -1093,6 +1146,7 @@ export class Metro {
     const far = this.service ? (s.phase === 'travel' && s.time > 11 ? this.farNext : this.far) : this.previewFar;
     m.update(s, far);
     if (this.car) moveLift(this.car, this.lift);
+    this.swingFlaps();
     escalatorTime(this.clock);
     const { x, y, z } = this.feet;
     const gate = this.service && this.gate();
@@ -1247,7 +1301,9 @@ export class Metro {
       // one. The stair core is only modelled from face A.
       const c = this.faceB ? otherFace(this.x, this.z) : { x: this.x, z: this.z };
       const core = c.x >= RAMP - 0.12 && c.x < 0.92 && Math.abs(c.z - MID) < 1.5;
-      if (core ? this.faceB : this.z > MID + 0.3) this.cross();
+      // 乐桥 line 1's second core is answered from either face (B256).
+      const twin = this.sf?.twin(this.x, this.z);
+      if (!twin && (core ? this.faceB : this.z > MID + 0.3)) this.cross();
     }
     const distance = Math.hypot(this.x - ox, this.z - oz);
     this.pace = distance / Math.max(0.001, dt);
@@ -1270,6 +1326,21 @@ export class Metro {
         );
       if (change.faceB !== this.faceB) [this.service, this.far] = [this.far, this.service];
       this.faceB = change.faceB;
+      this.station();
+    }
+    const hand = this.sf?.handoff(this.x, this.z, this.y, this.upper);
+    if (hand) {
+      // 乐桥: line 1's transfer passage meets a side platform at its back
+      // door. Take on the other deck, and the other level (B256).
+      const r = this.sf!.rebase(this.x, this.z, hand.deck, this.sf, hand.faceB);
+      this.turnFrame(r.x, r.z, r.turn, r.dy);
+      this.upper = hand.upper;
+      this.board(
+        s.station,
+        serving(s.station).find((l) => l.id === hand.deck.line)!,
+      );
+      if (hand.faceB) [this.service, this.far] = [this.far, this.service];
+      this.faceB = hand.faceB;
       this.station();
     }
     const across = this.sf?.galleryEnd(this.x, this.z, this.upper);
@@ -1410,6 +1481,15 @@ export class Metro {
           'Exit 4 South Square / Ferry · 1a, 2a North Hall · 3 Entry only',
         );
       }
+    } else if (this.upper && this.sf?.deck.twin) {
+      // 乐桥: line 1's escalators rise to line 4's side platforms (B256).
+      const to = this.sf.plan.transfer!;
+      const four = lines.find((l) => l.id === to.side.line)!;
+      detail = L('换乘通道 · ' + four.id + ' 号线站台', 'Transfer · Line ' + four.id + ' platform');
+      action = L(
+        '往前过门上 ' + four.id + ' 号线 · 下扶梯回 ' + s.line.id + ' 号线',
+        'Ahead to Line ' + four.id + ' · Escalator down to Line ' + s.line.id,
+      );
     } else if (this.upper) {
       detail = gate
         ? L(gate.e.number + ' 号口' + (gate.e.estimated ? '（估位）' : ''), 'Exit ' + gate.e.number)

@@ -79,14 +79,33 @@ for (const station of wanted) {
   check(p.doors.filter((d) => d.owner === station).length === expected, `站口数 ${p.doors.length} ≠ ${expected}`);
   // Where each platform's walkers arrive in the hall, and the foot of a deep
   // platform's second flight.
-  const arrivals = p.decks.map((d) => ({ ...P.toS(d.pose, P.arrival(d) + 0.8, 6.1), y: P.HALL_Y, deck: d }));
+  // 乐桥 line 1 reaches the hall only through line 4's platforms (B256).
+  const halled = p.decks.filter((d) => !d.twin);
+  const arrivals = halled.map((d) => ({ ...P.toS(d.pose, P.arrival(d) + 0.8, 6.1), y: P.HALL_Y, deck: d }));
   const reach = flood(p, arrivals, false);
   console.log('  可走格', flood.size);
   for (const d of p.doors)
     check(reach(d.x - d.dx * 0.6, d.z - d.dz * 0.6, d.lift ? P.HALL_Y : P.STREET_Y), `${d.owner}${d.number} 从站台走不到`);
-  for (const d of p.decks.filter(P.deep)) {
+  for (const d of halled.filter(P.deep)) {
     const foot = { ...P.toS(d.pose, P.CORE_TOP + 0.4, 6.1), y: d.pose.y + 6 };
     check(flood(p, [foot], false)(arrivals[0].x, arrivals[0].z, P.HALL_Y), `${d.line}号线二段楼梯走不上站厅`);
+  }
+  // Each of line 1's escalators at 乐桥 leads along its passage to the door
+  // of a different side platform, the platform floor just past it.
+  const t = p.transfer;
+  check(!!t === p.decks.some((d) => d.twin), '换乘扶梯和侧台对不上');
+  if (t) {
+    // The platform boards (markings.ts) and the escalator signs assume the
+    // first core reaches face A (往龙道浜) and the second face B (twinIslands).
+    check(t.faces[0] === false && t.faces[1] === true, `换乘扶梯两组该依次上 A、B 两侧站台：${t.faces}`);
+    P.stairCores(t.deck).forEach((c, i) => {
+      const head = { ...P.toS(c, P.CORE_TOP + 0.4, 6.1), y: c.y + 6 };
+      const side = P.cores(t.side)[t.faces[i] ? 1 : 0];
+      const door = P.toS(side, t.faces[i] ? 18 : -18, 7.66 - 0.35);
+      check(P.walkablePlan(p, head.x, head.z, head.y), `换乘扶梯${i}梯顶走不上`);
+      check(flood(p, [head], false)(door.x, door.z, 0, 0.5), `换乘扶梯${i}走不到侧台门口`);
+      check(!flood(p, [head], false)(arrivals[0].x, arrivals[0].z, P.HALL_Y), `换乘扶梯${i}不该直通站厅`);
+    });
   }
   const outside = flood(
     p,
@@ -98,7 +117,7 @@ for (const station of wanted) {
   // street door, along walkable floor.
   const routes = new PlanRoutes(p);
   let count = 0;
-  for (const deck of p.decks)
+  for (const deck of halled)
     for (const j of [0, 1, 2])
       for (const door of p.doors.filter((d) => !d.lift)) {
         const path = routes.exitWalk(deck, door, j);
@@ -125,7 +144,7 @@ for (const station of wanted) {
   // against walkablePlan at and above the hall: columns, fences and gate
   // posts included, not just floor.
   let trips = 0;
-  for (const deck of p.decks)
+  for (const deck of halled)
     for (const door of p.doors.filter((d) => !d.lift))
       for (const face of [0, 1])
         for (const j of [0, 2]) {

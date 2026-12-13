@@ -49,6 +49,29 @@ export const black = new T.MeshStandardMaterial({ color: 0x232c34 });
 export const strip = new T.MeshBasicMaterial({ color: new T.Color(2.5, 2.45, 2.25) });
 export const green = new T.MeshBasicMaterial({ color: 0x30ff96 });
 export const amber = new T.MeshStandardMaterial({ color: 0xe5ac38 });
+// Tempered glass of the paid-area barriers and the gates' flap leaves (B256).
+export const pane = new T.MeshStandardMaterial({
+  color: 0xb7cbd0,
+  transparent: true,
+  opacity: 0.24,
+  depthWrite: false,
+  roughness: 0.06,
+  metalness: 0.1,
+});
+// A gate's flap leaf (B256): hinged at the cabinet's face, shut across its
+// half of the lane, folding into the cabinet as someone comes near (metro.ts
+// `swingFlaps` scales it along x). Named so the hall's leaves can be found.
+const flapGlass = new T.MeshStandardMaterial({ color: 0x9db7c0, transparent: true, opacity: 0.55, roughness: 0.1 });
+const flapShape = new T.BoxGeometry(1, 0.5, 0.025).translate(0.5, 0, 0);
+export function flap(g: T.Group, x: number, y: number, z: number, yaw: number, width: number) {
+  const leaf = new T.Mesh(flapShape, flapGlass);
+  leaf.name = 'flap';
+  leaf.position.set(x, y, z);
+  leaf.rotation.y = yaw;
+  leaf.scale.x = width;
+  leaf.userData.width = width;
+  g.add(leaf);
+}
 const tube = new T.CylinderGeometry(0.036, 0.036, 1, 12);
 const slope = -Math.atan(0.5);
 const P = Math.PI;
@@ -293,11 +316,22 @@ export function concourse(station: string) {
         v = z + 4 * sign;
       p.add(metal, u, 6.475, v, 0.34, 0.94, 1.56);
       p.add(black, u, 6.97, v, 0.35, 0.066, 1.58);
+      // Flap leaves shut across both neighbouring lanes, none on the row's outer faces (B256).
+      for (const k of [-1, 1]) if (j + k >= -3 && j + k <= 2) flap(g, u + k * 0.17, 6.85, v, k > 0 ? 0 : P, 0.81);
       for (const k of [-1, 1]) {
         p.add(green, u, 6.75, v + k * 0.785, 0.135, 0.055, 0.016);
         p.add(black, u, 7.05, v + k * 0.53, 0.26, 0.11, 0.32);
         p.add(green, u, 7.112, v + k * 0.53, 0.16, 0.01, 0.1);
       }
+    }
+    // Glass barriers from each end of the gate line back to the hall wall: the paid area is the pen
+    // in front of the platform corridor; tickets, exhibits and exits stay outside (B256).
+    for (const k of [-1, 1]) {
+      const bx = x + k * 5.2,
+        z0 = z + 4 * sign;
+      p.add(metal, bx, 7.1, (z0 + z) / 2, 0.05, 0.05, 4);
+      p.add(pane, bx, 6.6, (z0 + z) / 2, 0.02, 0.92, 4);
+      for (let t = 0; t <= 4; t += 1) p.add(metal, bx, 6.55, z + sign * t, 0.05, 1.1, 0.05);
     }
     // Backlit city exhibits on the wall opposite the ticket machines.
     displays ??= exhibition();

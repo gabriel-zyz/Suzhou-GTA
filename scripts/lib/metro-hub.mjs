@@ -62,9 +62,7 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
     await run('g.input.down.add("KeyW")');
     for (let i = 0; i < 140 && (await evaluate('!!__game.metro.service')); i++) await sleep(100);
     await run('g.input.down.clear();return [g.station.frame.uv(g.player.position.x,-g.player.position.z),g.view.yaw]');
-    await check(
-      '!m.service&&m.near(g.player.position.x,-g.player.position.z,g.player.position.y)?.number==="' + n + '"',
-    );
+    await check('!m.service&&m.near(g.player.position.x,-g.player.position.z,g.player.position.y)?.number==="' + n + '"');
   };
   await check('m.entries.filter(e=>e.hub).length===4');
   await check('m.entries.filter(e=>e.hub).every(e=>g.station.contains(e.x,e.y)&&g.station.floorAt(e.x,e.y)===e.z)');
@@ -81,6 +79,11 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   await walk(P, 'z', 24.5);
   await walk(P / 2, 'x', 26);
   await snap('rail-hubstairs');
+  // Through a gate lane (B256): glass closes the row's ends to the wall.
+  await walk(P / 2, 'x', 12);
+  await walk(P, 'z', 28.5);
+  await walk(P / 2, 'x', 4);
+  await walk(0, 'z', 24.5);
   await walk(P / 2, 'x', 2);
   await snap('rail-concourse');
   // Use M inside the station and select a real marker. The map pauses the
@@ -95,9 +98,7 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   await run(`const b=g.bigMap,s=g.minimap.metro.stops.get("北寺塔");
     b.cx=s.x;b.cy=s.y;b.draw();b.click(...b.toScreen(s.x,s.y));
     return [g.minimap.routeHint,g.minimap.route.length]`);
-  await check(
-    'g.minimap.routeHint.includes("北寺塔")&&g.minimap.routeHint.includes("4 号线")&&g.minimap.route.length>=8',
-  );
+  await check('g.minimap.routeHint.includes("北寺塔")&&g.minimap.routeHint.includes("4 号线")&&g.minimap.route.length>=8');
   await snap('rail-map');
   await run(`const b=g.bigMap,s=g.minimap.metro.stops.get("南园北路");
     b.cx=s.x;b.cy=s.y;b.draw();b.click(...b.toScreen(s.x,s.y));
@@ -109,9 +110,7 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   await snap('rail-transfer-map');
   await check('JSON.stringify([m.service.time,m.x,m.z])===' + JSON.stringify(JSON.stringify(paused)));
   await run('g.bigMap.clear()');
-  await check(
-    '!g.minimap.routeHint && !g.minimap.route.length && !g.bigMap.title.classList.contains("bigmap-itinerary")',
-  );
+  await check('!g.minimap.routeHint && !g.minimap.route.length && !g.bigMap.title.classList.contains("bigmap-itinerary")');
   await mapOpen(false);
   await walk(P, 'z', 32);
   await walk(P / 2, 'x', -2);
@@ -164,6 +163,11 @@ export async function hubTrip({ evaluate, run, check, snap, sleep, walk }) {
   await walk(P, 'z', 23);
   await walk(-P / 2, 'x', 2);
   await walk(P, 'z', 24.5);
+  // Out through a gate lane, not round the end of the row (B256).
+  await walk(-P / 2, 'x', 4);
+  await walk(P, 'z', 28.5);
+  await walk(-P / 2, 'x', 12);
+  await walk(0, 'z', 24.5);
   await walk(-P / 2, 'x', 48);
   await walk(0, 'z', 16);
   await walk(-P / 2, 'x', 79);

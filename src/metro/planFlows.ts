@@ -4,7 +4,7 @@
 // on a grid in S (breadth-first from each gate, then pulled straight), so it
 // goes round the stair openings and railings of every platform. Points are in
 // face A of the occupied deck, with their floor height.
-import { ISLAND, MID, RAMP, acrossTracks } from './island';
+import { HEAD_OUT, ISLAND, MID, RAMP, TWIN_X, acrossTracks } from './island';
 import { beltSpeed } from './path';
 import {
   CORE_TOP,
@@ -250,8 +250,40 @@ const inDeck = (deck: Deck, p: Q, y: number, hall = true, speed = 1): Point => (
   speed,
 });
 
+/** 乐桥 line 1 (B256): its escalators rise to line 4's side platforms, so
+ * its passengers come and go through one of the two transfer doors, 2.5 m
+ * past which they leave or appear. `core` 1 is the island's second core,
+ * the first turned about TWIN_X / 2: its route is the first's, turned. */
+function transfer(face: Face, door: number, core: number, v: number, out: boolean, spot = door) {
+  const turn = (x: number, z: number) => (core ? { x: TWIN_X - x, z: ISLAND - z } : { x, z });
+  // The face's aisle as seen from the chosen core.
+  const f = (core ? 1 - face : face) as Face;
+  const p: Point[] = [];
+  const add = (x: number, z: number, y: number, hall: boolean, speed = v) => p.push({ ...turn(x, z), y, hall, speed });
+  const beyond = CORE_TOP + HEAD_OUT + 2.5;
+  if (out) {
+    p.push({ x: door, z: face ? ISLAND - 0.6 : 0.6, y: 0, hall: false, speed: 0 });
+    p.push({ x: door, z: AISLE[face], y: 0, hall: false, speed: v });
+    add(RAMP - 2.2, AISLE[f], 0, false);
+    add(RAMP - 1.5, MID - 0.8, 0, false);
+    add(RAMP - 0.09, MID - 0.8, 0, false, v * 0.7);
+    add(RIDE, MID - 0.8, 6, true, beltSpeed);
+    add(CORE_TOP + 0.3, MID - 0.8, 6, true);
+    add(beyond, MID - 0.8, 6, true);
+    return p;
+  }
+  add(beyond, MID + 0.6, 6, true, 0);
+  add(0.9, MID + 0.6, 6, true);
+  add(RAMP, MID + 0.6, 0, true, v * 0.75);
+  add(RAMP - 1.5, MID + 0.6, 0, false);
+  add(RAMP - 2.4, SPOT[f], 0, false);
+  p.push({ x: spot, z: SPOT[face], y: 0, hall: false, speed: v });
+  return p;
+}
+
 /** Off a train at `door` on `face`, up the escalator, out through a gate. */
 export function outbound(r: PlanRoutes, deck: Deck, face: Face, door: number, exit: Door, j: number, v: number) {
+  if (deck.twin) return transfer(face, door, j % 2, v, true);
   const hall = r.exitWalk(deck, exit, j);
   if (!hall) return;
   const p: Point[] = [];
@@ -273,6 +305,7 @@ export function outbound(r: PlanRoutes, deck: Deck, face: Face, door: number, ex
 }
 /** In from a street door, through a gate, down the fixed stair to a spot beside a train door. */
 export function inbound(r: PlanRoutes, deck: Deck, exit: Door, j: number, face: Face, spot: number, v: number) {
+  if (deck.twin) return transfer(face, spot, j % 2, v, false, spot);
   const hall = r.exitWalk(deck, exit, j);
   if (!hall) return;
   const p: Point[] = [];

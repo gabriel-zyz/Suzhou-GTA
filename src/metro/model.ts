@@ -10,10 +10,19 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { lineDiagram, stationPanel, theme } from './signage';
 import type { Service } from './network';
 import { ISLAND, MID, RAMP, RUN, SHORT_HALF, benches, hasColumn } from './path';
+import { TRANSFER_W, TRANSFER_X, TWIN_X, byTwin, nearTransfer } from './island';
 import { SIDE_GAP, SIDE_WALL } from './island';
 import { paintBoard } from './wayfinding';
 
 const rounded = new RoundedBoxGeometry(1, 1, 1, 2, 0.13);
+// Fittings a few centimetres across show no rounding: a plain box, or one bevel step, saves the
+// station passes a million triangles over four trains (B256).
+const chamfered = new RoundedBoxGeometry(1, 1, 1, 1, 0.13);
+const lod = (geo: T.BufferGeometry, w: number, h: number, d: number) => {
+  if (geo !== rounded) return geo;
+  const size = Math.max(w, h, d);
+  return size < 0.08 ? cube : size < 0.5 ? chamfered : rounded;
+};
 const cube = new T.BoxGeometry();
 const up = new T.PlaneGeometry().rotateX(-Math.PI / 2);
 const wheel = new T.CylinderGeometry(0.387, 0.387, 0.152, 24).rotateX(Math.PI / 2);
@@ -61,6 +70,7 @@ export function unloadRoom(group: T.Group, exterior = false) {
 export class Parts {
   batches = new Map<T.Material, Map<T.BufferGeometry, T.Matrix4[]>>();
   add(m: T.Material, x: number, y: number, z: number, w: number, h: number, d: number, a = 0, geo: T.BufferGeometry = cube) {
+    geo = lod(geo, w, h, d);
     if (!this.batches.has(m)) this.batches.set(m, new Map());
     const batch = this.batches.get(m)!;
     if (!batch.has(geo)) batch.set(geo, []);
@@ -73,7 +83,18 @@ export class Parts {
     );
   }
   /** A box turned `yaw` about the vertical: its local +x runs along (cos yaw, -sin yaw). */
-  turned(m: T.Material, x: number, y: number, z: number, w: number, h: number, d: number, yaw: number, geo = cube) {
+  turned(
+    m: T.Material,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    yaw: number,
+    geo: T.BufferGeometry = cube,
+  ) {
+    geo = lod(geo, w, h, d);
     if (!this.batches.has(m)) this.batches.set(m, new Map());
     const batch = this.batches.get(m)!;
     if (!batch.has(geo)) batch.set(geo, []);
@@ -85,14 +106,30 @@ export class Parts {
         .clone(),
     );
   }
-  finish(parent: T.Group, swap?: Map<T.Material, T.Material>) {
+  /** `inside`: fittings wholly within a car's shell (seats, poles, straps) go there instead (B256). */
+  finish(parent: T.Group, swap?: Map<T.Material, T.Material>, inside?: T.Group) {
+    const box = new T.Box3();
+    const within = (geometry: T.BufferGeometry, t: T.Matrix4) => {
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      box.copy(geometry.boundingBox!).applyMatrix4(t);
+      return box.min.z > -1.3 && box.max.z < 1.3 && box.min.y > 0.02 && box.max.y < 2.3;
+    };
     for (const [original, geometries] of this.batches)
       for (const [geometry, transforms] of geometries) {
         const material = swap?.get(original) ?? original;
-        const mesh = new T.InstancedMesh(geometry, material, transforms.length);
-        transforms.forEach((t, i) => mesh.setMatrixAt(i, t));
-        mesh.receiveShadow = material instanceof T.MeshStandardMaterial;
-        parent.add(mesh);
+        const groups = inside
+          ? ([
+              [parent, transforms.filter((t) => !within(geometry, t))],
+              [inside, transforms.filter((t) => within(geometry, t))],
+            ] as const)
+          : ([[parent, transforms]] as const);
+        for (const [host, list] of groups) {
+          if (!list.length) continue;
+          const mesh = new T.InstancedMesh(geometry, material, list.length);
+          list.forEach((t, i) => mesh.setMatrixAt(i, t));
+          mesh.receiveShadow = material instanceof T.MeshStandardMaterial;
+          host.add(mesh);
+        }
       }
   }
 }
@@ -164,18 +201,24 @@ const lining = scan('concrete_wall_004', 0.82, 1, 0.35);
 // One set of cars with its sliding leaves and the cab ends of each livery.
 interface Rolling {
   group: T.Group;
+  /** Seats, poles and straps: left out of the mirror passes (B256). */
+  inside: T.Group;
   doors: [T.Group, T.Group];
   cabs: ReturnType<typeof cab>[];
 }
-const rolling = (): Rolling => ({
-  group: new T.Group(),
-  doors: [new T.Group(), new T.Group()],
-  cabs: [],
-});
+const rolling = (): Rolling => {
+  const group = new T.Group(),
+    inside = new T.Group();
+  group.add(inside);
+  return { group, inside, doors: [new T.Group(), new T.Group()], cabs: [] };
+};
 // Stair core on the island's axis, open to the concourse above.
 const coreFrom = RAMP + 1.3,
   coreTo = 3.5;
 const overCore = (x: number) => x > coreFrom && x < coreTo;
+/** 乐桥 line 1's second core, turned about TWIN_X / 2 (B256): over it and
+ * round it the island has no ceiling strip, column or bench. */
+const overTwin = (x: number) => x > TWIN_X - coreTo && x < TWIN_X - coreFrom;
 
 export class MetroModel {
   optics = new Optics();
@@ -219,6 +262,11 @@ export class MetroModel {
   private farPanels = new T.Group();
   // Island or side platforms (B255): what only one of them has.
   private islandOnly = new T.Group();
+  /** Island fittings where 乐桥 line 1's second core stands (B256). */
+  private twinFree = new T.Group();
+  /** Per side platform (occupied, across): wall filling each transfer
+   * doorway at -TRANSFER_X and +TRANSFER_X, and its open doorway (B256). */
+  private doorways: { fill: T.Group; open: T.Group }[][] = [];
   private sideOnly = [new T.Group(), new T.Group()];
   private trackWalls = [new T.Group(), new T.Group()];
   private lamps: T.PointLight[] = [];
@@ -250,9 +298,10 @@ export class MetroModel {
     this.farFace.add(...this.farScreens, ...this.farOuterScreens, this.farSigns, this.farLong.group, this.farShort.group);
     this.platform.add(...this.screens, ...this.outerScreens, this.signs, this.panels, this.farFace);
     this.scene.add(this.headlight, this.headlight.target);
+    // Three lamps a car set, not seven: every point light is paid for at every pixel of every pass (B256).
     for (const stock of [this.long, this.short])
-      for (const x of [-15, -10, -5, 0, 5, 10, 15]) {
-        const lamp = new T.PointLight(0xfffcf7, 2.45, 9);
+      for (const x of [-12, 0, 12]) {
+        const lamp = new T.PointLight(0xfffcf7, 3.9, 13);
         lamp.position.set(x, 2.2, 0);
         stock.group.add(lamp);
       }
@@ -277,6 +326,9 @@ export class MetroModel {
       if (!(child instanceof T.HemisphereLight)) this.trackLevel.add(child);
     }
     this.scene.add(this.trackLevel);
+    this.optics.below = this.trackLevel;
+    this.optics.nearTrains = [this.long.group, this.short.group];
+    this.optics.insides = [this.long, this.short, this.farLong, this.farShort].map((stock) => stock.inside);
     const key = this.keyLight;
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -298,7 +350,20 @@ export class MetroModel {
   }
 
   /** Island, or side platforms facing across both tracks (B255). */
-  layout(side: boolean) {
+  layout(side: boolean, mirrored = false, twin = false, door?: number) {
+    // Face B of an island sees the island turned about its axis (B256).
+    this.islandOnly.rotation.y = mirrored ? Math.PI : 0;
+    this.islandOnly.position.z = mirrored ? ISLAND : 0;
+    this.twinFree.visible = !twin;
+    // Each side platform's own door is at `door` in the occupied frame and
+    // at -door in its own frame across the tracks.
+    this.doorways.forEach((pair, i) =>
+      pair.forEach((d, k) => {
+        const open = door !== undefined && (k ? 1 : -1) * TRANSFER_X === (i ? -door : door);
+        d.open.visible = open;
+        d.fill.visible = !open;
+      }),
+    );
     if (this.side === side && this.rails.length) return;
     this.side = side;
     const far = side ? -SIDE_GAP : ISLAND;
@@ -380,15 +445,52 @@ export class MetroModel {
     w.add(dark, 0, 4.14, 0.725, 120, 0.3, 7.75);
     // Over both tracks, meeting the other side's half between them.
     side.add(dark, 0, 4.14, (4.6 - SIDE_GAP / 2) / 2, 120, 0.3, 4.6 + SIDE_GAP / 2);
-    // The back wall, with a skirting and a ceiling cove.
-    side.add(white, 0, 1.98, SIDE_WALL + 0.08, 120, 3.96, 0.16);
-    side.add(charcoal, 0, 0.09, SIDE_WALL - 0.01, 120, 0.18, 0.03);
-    side.add(charcoal, 0, 3.86, SIDE_WALL - 0.03, 120, 0.12, 0.08);
+    // The back wall, with a skirting and a ceiling cove, and a doorway
+    // either side onto 乐桥 line 1's transfer escalators (B256).
+    const gap = TRANSFER_X - TRANSFER_W / 2,
+      jamb = TRANSFER_X + TRANSFER_W / 2;
+    const backWall = (q: { add: Parts['add'] }, a: number, b: number) => {
+      q.add(white, (a + b) / 2, 1.98, SIDE_WALL + 0.08, b - a, 3.96, 0.16);
+      q.add(charcoal, (a + b) / 2, 0.09, SIDE_WALL - 0.01, b - a, 0.18, 0.03);
+      q.add(charcoal, (a + b) / 2, 3.86, SIDE_WALL - 0.03, b - a, 0.12, 0.08);
+    };
+    for (const [a, b] of [
+      [-60, -jamb],
+      [-gap, gap],
+      [jamb, 60],
+    ])
+      backWall(side, a, b);
+    const doorParts: { fill: Parts; open: Parts }[] = [-1, 1].map((k) => {
+      const fill = new Parts(),
+        open = new Parts(),
+        x = k * TRANSFER_X;
+      backWall(fill, x - TRANSFER_W / 2, x + TRANSFER_W / 2);
+      open.add(white, x, 3.33, SIDE_WALL + 0.08, TRANSFER_W, 1.26, 0.16);
+      open.add(charcoal, x, 3.86, SIDE_WALL - 0.03, TRANSFER_W, 0.12, 0.08);
+      for (const j of [-1, 1]) open.add(steel, x + (j * TRANSFER_W) / 2, 1.35, SIDE_WALL + 0.08, 0.08, 2.7, 0.2);
+      open.add(steel, x, 2.72, SIDE_WALL + 0.08, TRANSFER_W + 0.08, 0.06, 0.2);
+      return { fill, open };
+    });
+    this.doorways = [0, 1].map((i) =>
+      doorParts.map((d) => {
+        const fill = new T.Group(),
+          open = new T.Group();
+        d.fill.finish(fill);
+        d.open.finish(open);
+        this.sideOnly[i].add(fill, open);
+        return { fill, open };
+      }),
+    );
+    const free = new Parts();
+    // The island's own share of `both` near 乐桥 line 1's second core.
+    const island = (x: number, near: (x: number) => boolean) => (near(x) ? free : p);
     for (const [a, b] of [
       [-60, coreFrom],
-      [coreTo, 60],
+      [coreTo, TWIN_X - coreTo],
+      [TWIN_X - coreFrom, 60],
     ])
       both.add(dark, (a + b) / 2, 4.14, MID, b - a, 0.3, 3);
+    free.add(dark, TWIN_X - (coreFrom + coreTo) / 2, 4.14, MID, coreTo - coreFrom, 0.3, 3);
     for (let i = -5; i <= 5; i++) {
       const x = i * 10 + 2;
       // Illuminated display behind the track. A station mural replaces two.
@@ -397,7 +499,7 @@ export class MetroModel {
       if (Math.abs(i) !== 3) w.add(behind, x, 1.57, -2.586, 5.64, 1.41, 1, 0, front);
       for (const y of [0.823, 2.318]) w.add(steel, x, y, -2.575, 5.74, 0.045, 0.036);
       // A side platform's lightboxes hang on its back wall, clear of the stair.
-      if (x > RAMP - 3.5 && x < 6.5) continue;
+      if ((x > RAMP - 3.5 && x < 6.5) || nearTransfer(x, 2.9)) continue;
       side.add(charcoal, x, 1.57, SIDE_WALL - 0.045, 5.8, 1.56, 0.09);
       if (Math.abs(i) !== 3) side.add(behind, x, 1.57, SIDE_WALL - 0.095, 5.64, 1.41, 1, 0, back);
       for (const y of [0.823, 2.318]) side.add(steel, x, y, SIDE_WALL - 0.106, 5.74, 0.045, 0.036);
@@ -405,8 +507,12 @@ export class MetroModel {
     // Benches back to back along the axis, clear of the columns and the stair.
     for (const x of benches)
       for (const k of [-1, 1]) {
-        // Side platforms: one bench facing the track.
-        const q = k < 0 ? both : p;
+        // Side platforms: one bench facing the track, none by a transfer door.
+        const own = island(x, byTwin);
+        const q =
+          k < 0 && !nearTransfer(x, 1.5)
+            ? { add: (...a: Parameters<Parts['add']>) => (own.add(...a), side.add(...a)) }
+            : own;
         for (const dx of [-1.27, 0, 1.27]) {
           q.add(dim, x + dx, 0.222, MID + k * 0.3, 0.124, 0.441, 0.424);
           q.add(steel, x + dx, 0.033, MID + k * 0.3, 0.28, 0.062, 0.496);
@@ -460,8 +566,10 @@ export class MetroModel {
       h.add(yellow, x, 0.002, 1.92, 1, 0.006, 0.105);
       h.add(dark, x, 0.001, 1.725, 1, 0.008, 0.246);
       if (!overCore(x)) {
-        both.add(this.ceiling, x, 3.88, MID, 0.993, 0.12, 3);
-        both.add(steel, x, 3.79, MID, 0.014, 0.13, 3);
+        island(x, overTwin).add(this.ceiling, x, 3.88, MID, 0.993, 0.12, 3);
+        island(x, overTwin).add(steel, x, 3.79, MID, 0.014, 0.13, 3);
+        side.add(this.ceiling, x, 3.88, MID, 0.993, 0.12, 3);
+        side.add(steel, x, 3.79, MID, 0.014, 0.13, 3);
       }
       if ((x - 0.5) % 5 === 0) {
         h.add(dark, x, 3.71, 3.15, 0.09, 0.06, 2.9);
@@ -469,6 +577,8 @@ export class MetroModel {
       }
       // Columns stand between two doors, on the axis of the island.
       if (hasColumn(x)) {
+        const own = island(x, byTwin);
+        const both = nearTransfer(x, 1) ? own : { add: (...a: Parameters<Parts['add']>) => (own.add(...a), side.add(...a)) };
         both.add(white, x, 1.92, MID, 0.89, 3.84, 0.86);
         both.add(charcoal, x, 0.084, MID, 0.902, 0.174, 0.88);
         for (const y of [0.94, 2.32, 3.57]) both.add(dim, x, y, MID, 0.896, 0.009, 0.868);
@@ -526,6 +636,8 @@ export class MetroModel {
       }
     }
     p.finish(this.islandOnly);
+    free.finish(this.twinFree);
+    this.islandOnly.add(this.twinFree);
     w.finish(this.trackWalls[0]);
     w.finish(this.trackWalls[1]);
     side.finish(this.sideOnly[0]);
@@ -700,7 +812,7 @@ export class MetroModel {
       for (let k = -3; k <= 3; k++) p.add(dim, x + k * 0.082, 0.022, 0, 0.027, 0.02, 1.178);
       p.add(rubber, x, 2.25, 0, 0.28, 0.34, 2.8);
     }
-    p.finish(stock.group);
+    p.finish(stock.group, undefined, stock.inside);
     leaves.forEach((p, i) => p.finish(doors[i]));
   }
 

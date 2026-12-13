@@ -27,9 +27,9 @@ function sweep(points: number[][], width: number) {
   return mesh;
 }
 
-function pipe(points: number[][], r: number, steps = 24) {
+function pipe(points: number[][], r: number, steps = 12) {
   const curve = new T.CatmullRomCurve3(points.map(([x, y, z]) => new T.Vector3(x, y, z)));
-  return new T.TubeGeometry(curve, steps, r, 10, false);
+  return new T.TubeGeometry(curve, steps, r, 7, false);
 }
 
 function pair(g: T.BufferGeometry) {
@@ -58,10 +58,11 @@ function frame(width: number, height: number, r: number, thick: number) {
   shape.holes.push(hole);
   return new T.ExtrudeGeometry(shape, {
     depth: 0.027,
-    curveSegments: 5,
+    // A 4 mm bevel and centimetre corners read the same with few segments (B256).
+    curveSegments: 3,
     bevelThickness: 0.004,
     bevelSize: 0.004,
-    bevelSegments: 2,
+    bevelSegments: 1,
   }).translate(0, 0, -0.0135);
 }
 

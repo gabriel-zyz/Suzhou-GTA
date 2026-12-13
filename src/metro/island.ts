@@ -46,6 +46,22 @@ export const otherFace = (x: number, z: number) => ({ x: -x, z: ISLAND - z });
 export const SIDE_GAP = 9.6;
 export const SIDE_WALL = MID + 1.56;
 export const acrossTracks = (x: number, z: number) => ({ x: -x, z: -SIDE_GAP - z });
+/** 乐桥 (B256): the door in each side platform's back wall onto line 1's
+ * transfer escalator, TRANSFER_X towards 龙道浜 from the middle of the
+ * platforms: at -x on face A, +x on face B, whose frame is turned. */
+export const TRANSFER_X = 18;
+export const TRANSFER_W = 3;
+export const transferDoor = (faceB: boolean) => (faceB ? TRANSFER_X : -TRANSFER_X);
+/** Near either door's x: no column, bench or lightbox on a side platform there. */
+/** Line 1's island at 乐桥 has a second stair core, the first turned about
+ * x = TWIN_X / 2 on its axis: the point under the middle of the three tracks.
+ * The first core's head (CORE_TOP 0.92) lies HEAD_OUT behind face A's back
+ * wall, SIDE_WALL + SIDE_GAP / 2 from that point (stationPlan, B256). */
+export const HEAD_OUT = 2.5;
+export const TWIN_X = 2 * (0.92 + HEAD_OUT + SIDE_WALL + SIDE_GAP / 2);
+/** Around the second core no column or bench stands (B256). */
+export const byTwin = (x: number) => x > TWIN_X - CORE_END - 5.5 && x < TWIN_X - RAMP + 5.5;
+export const nearTransfer = (x: number, m = 0) => Math.abs(Math.abs(x) - TRANSFER_X) < TRANSFER_W / 2 + m;
 /** Columns stand on the island's axis every 5 m, between two doors, but
  * none within 5.5 m of either end of the stair core: walkers come off the
  * escalator and round the core there (B254). */

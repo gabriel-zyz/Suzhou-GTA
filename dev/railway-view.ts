@@ -6,6 +6,7 @@ import { loadMocap } from '../src/people/mocap';
 import { FigureBatch, uploadSkinRows } from '../src/people/figures';
 import { setNight } from '../src/world/night';
 import { StationLayout } from '../src/world/stationLayout';
+import { pavingTexture } from '../src/world/station';
 import { RailwayCrowd } from '../src/world/railwayCrowd';
 import { loadRailway, mountRailway, moveRailway, arrivalsHall } from '../src/world/railway';
 import { railReflection, reflectInRail } from '../src/world/railwayLight';
@@ -23,9 +24,16 @@ export async function rail(renderer: T.WebGLRenderer) {
     figures = new FigureBatch(368);
   const sun = new T.DirectionalLight(0xfff0d6, 3.6),
     sky = new T.HemisphereLight(0xc9d6e2, 0x8a826f, 1.5);
+  const paving = () => {
+    const t = pavingTexture(8);
+    t.wrapS = t.wrapT = T.RepeatWrapping;
+    t.repeat.set(450 / 4, 460 / 4);
+    return t;
+  };
   const ground = new T.Mesh(
     new T.PlaneGeometry(450, 460).rotateX(-Math.PI / 2),
-    new T.MeshStandardMaterial({ color: 0xa69f94 }),
+    // The square's own granite slabs (station.ts), not a flat stand-in (B256).
+    new T.MeshStandardMaterial({ map: paving(), roughness: 0.9 }),
   );
   ground.position.set(0, 0.999, -90);
   ground.receiveShadow = true;

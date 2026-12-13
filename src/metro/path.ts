@@ -103,6 +103,8 @@ export function walkable(
   upper = false,
   faceB = false,
   reach = 17.2,
+  /** Face A x where this platform has no column or bench (B256). */
+  clear?: (x: number) => boolean,
 ) {
   // The car and both sets of doors belong to the occupied face.
   if (z < EDGE && !upper) {
@@ -129,13 +131,15 @@ export function walkable(
     // The whole 120 m island is open, up to the end walls at ±59.85.
     if (z < EDGE || z > ISLAND - EDGE || Math.abs(x) > PLATFORM_END) return false;
     // Columns on the axis of the island, outside the stair core.
+    const column = 2.5 + Math.round((x - 2.5) / 5) * 5;
     if (
       Math.abs(z - MID) < 0.76 &&
-      hasColumn(2.5 + Math.round((x - 2.5) / 5) * 5) &&
+      hasColumn(column) &&
+      !clear?.(column) &&
       Math.abs(x - 2.5 - Math.round((x - 2.5) / 5) * 5) < 0.78
     )
       return false;
-    if (Math.abs(z - MID) < 0.84 && benches.some((b) => Math.abs(x - b) < 1.86)) return false;
+    if (Math.abs(z - MID) < 0.84 && benches.some((b) => Math.abs(x - b) < 1.86 && !clear?.(b))) return false;
     return true;
   }
   if (z > 41.68) return transfer && Math.abs(x + 2) < 1.08 && z < 54;
@@ -160,6 +164,8 @@ export function walkable(
     if (Math.abs(z - 32 + 6 * k) < 1.08) {
       for (let j = -3; j <= 2; j++) if (Math.abs(x - 2 * k - 2 * j - 1) < 0.44) return false;
     }
+    // The glass barriers closing the gate line to the hall wall (hall.ts concourse, B256).
+    if ((32 - z) * k > 6 && (32 - z) * k < 10.1 && Math.abs(Math.abs(x - 2 * k) - 5.2) < 0.2) return false;
   }
   return true;
 }
