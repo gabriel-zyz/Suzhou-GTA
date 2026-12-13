@@ -1295,6 +1295,8 @@ async function main(): Promise<void> {
   }
   terrain.setFloors((x,y)=>shops.roomAt(x,y)?.floor ?? station?.floorAt(x,y) ?? metro.floors.at(x,y));
   walls.addSolid(metro.barriers);
+  crowd.pits = (x, y) => metro.floors.opening(x, y, 0.8);
+  crowd.rims = (p) => metro.floors.pushOut(p);
   traffic.addObstacles(metro.obstacles);
   const rescueFoot = (trouble: string) => {
     const x = player.position.x, y = -player.position.z;

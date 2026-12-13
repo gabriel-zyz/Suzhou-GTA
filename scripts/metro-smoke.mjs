@@ -185,7 +185,45 @@ try {
     if (!Array.isArray(ok) || Math.abs(ok[axis === 'x' ? 0 : 1] - end) > 0.095)
       throw Error('Path blocked ' + axis + ' ' + end);
   };
-  if (process.argv.includes('--transitions')) {
+  if (process.argv.includes('--pits')) {
+    // B258: street walkers stepped into entrance mouths and walked on air above
+    // the flights (察院场 2口 under the 观前街 arcade). Stand at every entrance
+    // in turn, let the crowd fill in, and count anyone inside a mouth.
+    // PITS_OFF=1 measures the walkers without the B258 guard, for the record.
+    if (process.env.PITS_OFF) await run('g.crowd.pits=null');
+    const names = await evaluate('__game.metro.entries.filter(e=>!e.hub).map(e=>e.station+e.number)');
+    const bad = [];
+    for (let i = 0; i < names.length; i++) {
+      await run(`const e=m.entries.filter(e=>!e.hub)[${i}];g.player.teleport(e.x+9*Math.sin(e.angle),e.y-9*Math.cos(e.angle),e.angle+Math.PI,e.z);g.view.yaw=e.angle;g.view.cut();`);
+      // The reported mouth gets 30 s for the crowd to fill in and wander; the rest 3 s each.
+      for (let k = 0; k < (names[i] === '察院场2' ? 30 : 3); k++) {
+        await sleep(1000);
+        const n = await evaluate(
+          `(()=>{const g=__game,es=g.metro.entries;return g.crowd.peds.filter(p=>!p.dead&&g.metro.floors.opening(p.x,p.y,0)).map(p=>{
+            const e=es.reduce((a,b)=>Math.hypot(b.x-p.x,b.y-p.y)<Math.hypot(a.x-p.x,a.y-p.y)?b:a);return e.station+e.number})})()`,
+        );
+        for (const mouth of n) bad.push(mouth);
+      }
+      if (names[i] === '察院场2') {
+        await snap('pit-chayuanchang2');
+        // Kept out, they must still get past: nobody stands held up at its rim.
+        const held = await evaluate(
+          `(()=>{const g=__game;return g.crowd.peds.filter(p=>!p.dead&&p.speed<0.15&&g.metro.floors.opening(p.x,p.y,1.2)).length})()`,
+        );
+        console.log('held at 察院场2 rim', held);
+        if (process.env.PROBE)
+          for (let k = 0; k < 6; k++) {
+            console.log('probe', JSON.stringify(await evaluate(`(()=>{const g=__game;return g.crowd.peds.filter(p=>!p.dead&&g.metro.floors.opening(p.x,p.y,1.5)).map(p=>({x:+p.x.toFixed(1),y:+p.y.toFixed(1),h:+p.heading.toFixed(2),v:+p.speed.toFixed(2),st:p.state,r:p.route.length,w:p.route[0]&&[+p.route[0].x.toFixed(1),+p.route[0].y.toFixed(1)],veer:+p.veer.toFixed(2),stuck:+p.stuck.toFixed(1),leg:p.leg&&{e:p.leg.edge?.id,dir:p.leg.dir,s:+(p.leg.s??0).toFixed(1)},off:+p.offset.toFixed(2),q:!!p.queue,hall:!!p.hall,watch:!!p.watch}))})()`)));
+            await sleep(700);
+          }
+        if (held > 4) throw Error('察院场 2 口边上堵住 ' + held + ' 人');
+      }
+    }
+    const by = {};
+    for (const mouth of bad) by[mouth] = (by[mouth] ?? 0) + 1;
+    console.log('pits', names.length, 'entrances, walker-seconds inside a mouth:', bad.length ? JSON.stringify(by) : 'none');
+    if (bad.length) throw Error('地铁口里有行人 ' + bad.length);
+  } else if (process.argv.includes('--transitions')) {
     const { transitions } = await import('./lib/metro-transitions.mjs');
     if (cold) {
       // The loader saw 南门. Start outside the 乐桥 preview radius so that
@@ -383,11 +421,13 @@ try {
     await walkTo([(await evaluate('__game.metro.faceB')) ? { x: 20, z: 8.2 } : { x: -20, z: 4 }], 'aisle');
     await check('g.crowd.tick>' + before[0] + ' && g.clock.minutes!==' + before[1]);
     // B256: passengers step round, or wait behind, a player standing in their way; none walks through them.
+    // Placed on this face only (z < 5.6, short of the island's axis at 6.1): past it the player took on the
+    // other face, whose trains leave the play area, and the map check below failed now and then (B259).
     // Stand 1.2 m ahead of a walking passenger, three times (car doors first, z < 2.2), and watch 3 s of live frames each.
     for (let tries = 0, done = 0; done < 3 && tries < 40; tries++) {
       const placed = await evaluate(`(()=>{const m=__game.metro,a=m.crowd.drawn;
         for(let i=0;i<a.length;i+=6){if(a[i+3]<0.3||(${tries < 20 ? 1 : 0}&&a[i+1]>2.2))continue;const x=a[i]+1.2*Math.sin(a[i+2]),z=a[i+1]+1.2*Math.cos(a[i+2]);
-          if(z<1.2||z>10||!m.allows(x,z))continue;m.x=x;m.z=z;m.yaw=a[i+2]+Math.PI;return [x,z];}return null})()`);
+          if(z<1.2||z>5.6||!m.allows(x,z))continue;m.x=x;m.z=z;m.yaw=a[i+2]+Math.PI;return [x,z];}return null})()`);
       if (!placed) {
         await sleep(500);
         continue;
@@ -413,6 +453,12 @@ try {
     // The map frame follows the line: -x is where this face's trains go,
     // east to 南园北路 on 5 号线 (B254). Before, it followed the exit used.
     await sleep(2500);
+    console.log(
+      'map frame',
+      await evaluate(
+        '(()=>{const m=__game.metro,s=m.service;try{const a=m.frameAngle,c=m.guide.centre(s.station),n=m.guide.centre(s.next);const vx=n.x-c.x,vy=n.y-c.y;return [(-Math.cos(a)*vx-Math.sin(a)*vy)/Math.hypot(vx,vy),m.x,m.z,m.faceB,m.upper,s.station,s.next]}catch(e){return {err:String(e),x:m.x,z:m.z,faceB:m.faceB,upper:m.upper,s:s&&{station:s.station,next:s.next,phase:s.phase,aboard:s.aboard,line:s.line.id,dir:s.direction}}}})()',
+      ),
+    );
     await check(
       '(()=>{const a=m.frameAngle,c=m.guide.centre(m.service.station),n=m.guide.centre(m.service.next);' +
         'const vx=n.x-c.x,vy=n.y-c.y;return (-Math.cos(a)*vx-Math.sin(a)*vy)/Math.hypot(vx,vy)>0.995})()',
@@ -429,8 +475,84 @@ try {
     await snap('platform');
     await walk(0, 'z', 0.12);
     await check('m.service.aboard');
+    // B259: F sits on the nearest free bench place, never on a seated passenger,
+    // and F again stands back into the aisle. Start beside a sitter's knees on
+    // the platform side, the doors open: sitting there must not hold the train.
+    const back = await evaluate('[__game.metro.x,__game.metro.z]');
+    await run(
+      'const tr=m.model.activeTrain.position.x;m.x=tr+1.63;m.z=0.4;m.yaw=Math.PI/2;m.service.phase="dwell";m.service.time=2;g.input.pressed.add("KeyF")',
+    );
+    await sleep(1500);
+    const seat = await evaluate(`(()=>{const m=__game.metro,tr=m.model.activeTrain.position.x;
+      return {k:m.sitting?.k,x:+(m.x-tr).toFixed(2),z:+m.z.toFixed(2),phase:m.service.phase}})()`);
+    console.log('sit', JSON.stringify(seat));
+    if (seat.k !== 1 || Math.abs(seat.z) < 1) throw Error('没坐下 ' + JSON.stringify(seat));
+    for (const [x, side] of [
+      [1.63, 1],
+      [3.34, 1],
+      [1.63, -1],
+      [3.34, -1],
+    ])
+      if (Math.sign(seat.z) === side && Math.abs(seat.x - x) < 0.45) throw Error('坐到别人腿上 ' + JSON.stringify(seat));
+    // Seated, every way of looking keeps the lens off the walker's head.
+    for (const [yaw, tag] of [
+      [0, 'wall'],
+      [P / 2 + 0.5, 'along'],
+      [P, 'aisle'],
+    ]) {
+      await run(`m.yaw=${yaw}`);
+      await sleep(1200);
+      const v = await evaluate(`(()=>{const m=__game.metro,c=m.model.camera.position,f=m.feet;
+        return {back:+Math.hypot(c.x-f.x,c.z-f.z).toFixed(2),up:+(c.y-f.y).toFixed(2),yaw:+m.view.yaw.toFixed(2),lensZ:+c.z.toFixed(2)}})()`);
+      console.log('seated lens', tag, JSON.stringify(v));
+      if (tag === 'along') await snap('car-seated');
+      if (v.back < 0.9) throw Error('坐着时镜头离人太近 ' + tag + ' ' + JSON.stringify(v));
+      // Out over the aisle, clear of the wall that curves in above the bench.
+      if (Math.abs(v.lensZ) > 0.6) throw Error('坐着时镜头贴到车厢壁 ' + tag + ' ' + JSON.stringify(v));
+    }
+    for (let i = 0; i < 160 && (await evaluate('__game.metro.service.phase==="dwell"')); i++) await sleep(100);
+    await check('m.service.phase!=="dwell" && m.service.aboard && !!m.sitting');
+    await run('g.input.pressed.add("KeyF")');
+    await sleep(1500);
+    const up = await evaluate(`(()=>{const m=__game.metro;return {sitting:!!m.sitting,z:+m.z.toFixed(2),aboard:m.service.aboard}})()`);
+    console.log('stand', JSON.stringify(up));
+    if (up.sitting || Math.abs(up.z) > 0.51 || !up.aboard) throw Error('没站起来 ' + JSON.stringify(up));
+    await run(`m.x=${back[0]};m.z=${back[1]};g.view.cut()`);
+    // Standing as the train pulls away, the walker sways a little over the ankles
+    // (B259, user: some reaction, not overdone), and is upright again at speed.
+    let sway = 0;
+    for (let i = 0; i < 30; i++) {
+      sway = Math.max(sway, Math.abs(await evaluate('__game.metro.carPull.lean')));
+      await sleep(100);
+    }
+    console.log('sway', sway.toFixed(3), 'phase', await evaluate('__game.metro.service.phase'));
+    if (!(sway > 0.02 && sway <= 0.16)) throw Error('起步时站着的人没晃或晃太大 ' + sway);
     await run('m.yaw=-Math.PI/2');
     await snap('train');
+    // B259: aboard, the lens hung over the walker's head. Along and across the
+    // car, the lens stands back from the walker and the figure is in view.
+    for (const [yaw, tag] of [
+      [-P / 2, 'aisle'],
+      [P / 2, 'aisle-back'],
+      [0, 'across'],
+      [P, 'across-back'],
+    ]) {
+      await run(`m.yaw=${yaw}`);
+      await sleep(700);
+      const v = await evaluate(`(()=>{const m=__game.metro,c=m.model.camera.position,f=m.feet;
+        return {back:+Math.hypot(c.x-f.x,c.z-f.z).toFixed(2),boom:+Math.hypot(c.x-f.x,c.z-f.z,c.y-f.y-1.57).toFixed(2),up:+(c.y-f.y).toFixed(2),x:+m.x.toFixed(2),z:+m.z.toFixed(2),along:Math.abs(Math.sin(m.view.yaw))>0.7,lensZ:+c.z.toFixed(2)}})()`);
+      console.log('car lens', tag, JSON.stringify(v));
+      await snap('car-' + tag);
+      // Along the aisle the full 2.05 m boom; across, the 2.4 m wide car leaves about one metre.
+      // A lens out through the car wall would stand further back than the car allows.
+      // Judged by where the lens actually looks: left standing, it drifts round behind the walker.
+      // The car's side walls stand 1.41 m from its middle; the lens keeps inside them.
+      if (Math.abs(v.lensZ) > 1.2) throw Error('镜头穿出车厢 ' + tag + ' ' + JSON.stringify(v));
+      // The boom from the head; looking down steeply, the 2.14 m ceiling holds the lens lower and the boom
+      // comes to about 1.75 m, still well behind the walker (the bug left it at 0).
+      if (v.boom < (v.along ? 1.6 : 0.9)) throw Error('车厢里镜头离人太近 ' + tag + ' ' + JSON.stringify(v));
+    }
+    await run('m.yaw=-Math.PI/2');
     await run('m.service.tick(7);m.service.tick(1);m.service.time=10');
     await snap('tunnel');
     await run('m.service.time=21.9999');

@@ -62,7 +62,49 @@ export interface Walker {
   landing?: boolean;
   upper?: boolean;
   faceB?: boolean;
+  /** Lean over the ankles towards +x, standing in a train that speeds up or brakes (rad, B259). */
+  lean?: number;
+  /** Sitting down on a car bench: 0 standing .. 1 seated (B259). */
+  sit?: number;
 }
+// Where the 24 seated passengers sit, from the train's middle: along the car
+// and which bench (B259: the player sits only where nobody does).
+export const SITTERS = Array.from({ length: 24 }, (_, i) => {
+  const j = Math.floor(i / 2);
+  return { x: (Math.floor(j / 2) - 3) * 5 + (j % 2 ? 3.34 : 1.63), side: i % 2 === 0 ? 1 : -1 };
+});
+/** The nearest free bench place within reach of (x, z), x from the train's
+ * middle. Six places to each 3.07 m bench; one within 0.45 m of a sitter is
+ * theirs (B259). */
+export function freeSeat(x: number, z: number) {
+  let best: { x: number; side: number } | undefined,
+    near = 1.15;
+  for (let seg = -4; seg < 4; seg++)
+    for (const p of [-1.25, -0.75, -0.25, 0.25, 0.75, 1.25])
+      for (const side of [-1, 1]) {
+        const at = seg * 5 + 2.5 + p;
+        if (Math.abs(at) > 17.2 || SITTERS.some((o) => o.side === side && Math.abs(o.x - at) < 0.45)) continue;
+        const d = Math.hypot(at - x, side * 0.6 - z);
+        if (d < near) [near, best] = [d, { x: at, side }];
+      }
+  return best;
+}
+// The player sitting down on a bench (B259): from standing to the sitters' pose.
+const SIT: Pose = {
+  ...DRIVING_CAB,
+  armL: -0.15,
+  elbowL: -0.82,
+  armR: -0.17,
+  elbowR: -0.71,
+  head: 0.07,
+  tilt: -0.065,
+  legL: -1.58,
+  legR: -1.59,
+  kneeL: 1.53,
+  kneeR: 1.65,
+};
+const STAND: Pose = { ...SIT, legL: 0, legR: 0, kneeL: 0, kneeR: 0, armL: 0, armR: 0, elbowL: -0.12, elbowR: -0.12, tilt: 0, head: 0 };
+const SIT_KEYS = ['legL', 'legR', 'kneeL', 'kneeR', 'armL', 'armR', 'elbowL', 'elbowR', 'tilt', 'head'] as const;
 function commuter(rng: () => number, i: number): Look {
   let look = randomLook(rng);
   for (let j = 0; j < 40; j++) {
@@ -258,6 +300,7 @@ function routeHeight(route: Trip['route'], times: number[], s: number) {
 export class Passengers {
   private occupants;
   private feet = new T.Matrix4();
+  private tip = new T.Matrix4();
   readonly hero = new StationGait(0);
   readonly daylight = new FigureDaylight();
   private shadows: FootShadows;
@@ -269,6 +312,7 @@ export class Passengers {
   /** Where this frame drew each passenger (x, z, heading, pace, place, hold; the occupied frame): for the smoke test's overlap check. */
   readonly drawn: number[] = [];
   private seated: Pose = { ...DRIVING_CAB, armL: -0.15, elbowL: -0.82 };
+  private heroSit: Pose = { ...STAND };
   constructor(
     private model: MetroModel,
     private figures: FigureBatch,
@@ -432,9 +476,26 @@ export class Passengers {
       const pose = (actor?.gait ?? this.hero).sample(dt, t + (i + 1) * 1.77, pace, a, scale, y, flight);
       if (actor) pose.head += 0.08 * Math.sin(t * 0.77 + i * 1.13);
       if (i >= 0) this.drawn.push(x, z, a, pace, ['hall', 'platform', 'car', 'door'].indexOf(place), actor?.hold ?? 0);
-      f.add(this.feet.makeRotationY(a).setPosition(x, y, z), look, pose, y, 1, this.shadows.at(x, y, z, flight));
+      const feet = this.feet.makeRotationY(a);
+      // Standing aboard, the player sways over the ankles as the train pulls away and brakes (B259).
+      if (i === -1 && hero.lean) feet.premultiply(this.tip.makeRotationZ(-hero.lean));
+      f.add(feet.setPosition(x, y, z), look, pose, y, 1, this.shadows.at(x, y, z, flight));
     };
-    if (!hero.outside) {
+    if (hero.sit !== undefined && s.aboard) {
+      const k = smoothstep(hero.sit, 0.35, 1),
+        look = hero.look,
+        pose = this.heroSit;
+      for (const key of SIT_KEYS) pose[key] = STAND[key] + (SIT[key] - STAND[key]) * k;
+      const y = (0.517 - BODY.hipY * look.scale * CHARACTERS[look.type].scale) * k;
+      f.add(
+        this.feet.makeRotationY(hero.heading).setPosition(hero.x, y, hero.z),
+        look,
+        pose,
+        undefined,
+        1,
+        this.shadows.at(hero.x, 0, hero.z),
+      );
+    } else if (!hero.outside) {
       const c = faceB ? otherFace(hero.x, hero.z) : hero;
       const stair = c.x > RAMP - 0.4 && c.x < 0.92 && Math.abs(c.z - MID) < 1.5;
       person(
@@ -517,9 +578,8 @@ export class Passengers {
     // Sitters keep their seat and clothing as the train passes between stations.
     if (!hero.landing && Math.abs(train) < 108) {
       for (let i = 0; i < 24; i++) {
-        const j = Math.floor(i / 2),
-          k = i % 2 === 0 ? 1 : -1;
-        const x = train + (Math.floor(j / 2) - 3) * 5 + (j % 2 ? 3.34 : 1.63);
+        const k = SITTERS[i].side;
+        const x = train + SITTERS[i].x;
         const look = this.occupants[32 + i].look,
           pose = this.seated;
         const gentle = Math.sin(t * 0.65 + i * 1.18);

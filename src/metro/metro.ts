@@ -11,7 +11,7 @@ import type { Hud } from '../hud';
 import type { Rescue } from '../player/rescue';
 import type { Player } from '../player/player';
 import type { FigureBatch } from '../people/figures';
-import { Passengers, type Ground } from './passengers';
+import { Passengers, freeSeat, type Ground } from './passengers';
 import { PlanRoutes, type PreparedRoutes, inboundOn as planIn, outboundOn as planOut } from './planFlows';
 import { flightAt } from './footing';
 import { transferDoor } from './island';
@@ -104,6 +104,11 @@ export class Metro {
   // The other face of the island, and the one that will be waiting at the
   // next stop while the occupied train is between stations.
   private far?: Service;
+  /** The train's pull on a standing walker (B259): the platform's last x, its
+   * speed and acceleration in the car's frame, and the lean (rad) with its rate. */
+  private carPull = { x: NaN, v: 0, a: 0, lean: 0, rate: 0 };
+  /** On a car bench (B259): the place (x from the train's middle, which side), where from, how far down 0..1, and which way. */
+  private sitting?: { x: number; side: number; fromX: number; fromZ: number; k: number; dir: number };
   private farNext?: Service;
   private previewFar?: Service;
   private faceB = false;
@@ -873,6 +878,13 @@ export class Metro {
     } else if (this.anchor.station !== s.station) this.anchor = this.entries.find((e) => e.station === s.station)!;
     this.frameAngle += wrap(desired - this.frameAngle) * (gate && gate.d <= 4 ? 1 : 1 - Math.exp(-dt * 3));
     const e = this.anchor;
+    if (this.sitting && this.sitting.k > 0.3) {
+      // Seated, the car wall (curving in over the bench) is a hand behind the
+      // shoulders, and the next sitters are at the elbows: the lens stays out
+      // over the aisle, in front of the walker, within 60° of facing them (B259).
+      const side = this.sitting.side;
+      if (Math.cos(this.yaw) * side > -0.5) this.yaw = Math.atan2((Math.sin(this.yaw) < 0 ? -1 : 1) * 0.866, -0.5 * side);
+    }
     const yaw = this.yaw + (this.view.lookBack ? P : 0);
     const lift = gate?.e.architecture === 'lift' && gate.d <= 4;
     const depth = gate ? gate.d - headstart(e) : Infinity;
@@ -883,9 +895,20 @@ export class Metro {
         ? 2.05
         : T.MathUtils.lerp(edgeRange, lift ? 1.83 : this.view.indoorRange, T.MathUtils.smoothstep(depth, 3, 6));
     let reach = range;
+    // Aboard, the lens has the whole car above the seats: walking rules (and
+    // the platform's) turned every point there down, so it sat on the
+    // walker's head (B259).
+    const car = s.aboard && this.trackside < 1.94;
     for (let d = 0.06; d <= range; d += 0.06) {
       const x = this.x + d * Math.sin(yaw),
         z = this.z + d * Math.cos(yaw);
+      if (car) {
+        if (Math.abs(z) > 1.18 || Math.abs(x) > 19.5) {
+          reach = Math.max(0, d - 0.06);
+          break;
+        }
+        continue;
+      }
       if (gate && gate.d < 7) {
         const at = doorLocal(gate.portal, x, z);
         if (at.d < 3.99 && (!lift || this.lift.opening(true) > 0.86)) {
@@ -1293,6 +1316,8 @@ export class Metro {
           landing: upper,
           upper: this.upper,
           faceB: !!this.service && this.faceB,
+          sit: this.sitting?.k,
+          lean: this.carPull.lean,
         },
         this.service ? this.far : this.previewFar,
         this.walkers(),
@@ -1311,7 +1336,8 @@ export class Metro {
     this.lift.tick(dt);
     // Keep both sets of doors open while anyone is standing on the sill.
     const before = s.phase;
-    if (!(s.phase === 'dwell' && this.trackside >= 1.08 && this.trackside < 1.95)) s.tick(dt);
+    // A walker in the doorway holds the doors; one sitting on the bench beside them does not (B259).
+    if (!(s.phase === 'dwell' && this.trackside >= 1.08 && this.trackside < 1.95 && !this.sitting)) s.tick(dt);
     this.far?.tick(dt);
     this.farNext?.tick(dt);
     // A train of the opposite direction is already on its way to the next stop.
@@ -1328,8 +1354,36 @@ export class Metro {
       if (s.next && this.exchange < 3.95) s.time = Math.min(s.time, 6.92);
     }
     this.lastPhase = s.phase;
-    const dx = +input.isDown('KeyD', 'ArrowRight') - +input.isDown('KeyA', 'ArrowLeft'),
-      dz = +input.isDown('KeyS', 'ArrowDown') - +input.isDown('KeyW', 'ArrowUp');
+    // Pulling away and braking push a standing walker back and forth: the
+    // platform's acceleration in the car's frame, felt as a lean over the
+    // ankles on a damped spring, about 0.08 rad for 1 m/s². Seated, none.
+    const pull = this.carPull,
+      px = this.model.platform.position.x;
+    if (s.aboard && dt > 0 && Math.abs(px - pull.x) < 5) {
+      const v = (px - pull.x) / dt;
+      pull.a += (clamp((v - pull.v) / dt, -3, 3) - pull.a) * (1 - Math.exp(-dt * 5));
+      pull.v = v;
+    } else if (!s.aboard) [pull.v, pull.a] = [0, 0];
+    // (Mid-tunnel the platform jumps a whole loop ahead: speed carried over.)
+    pull.x = px;
+    const push = s.aboard && !this.sitting ? pull.a : 0;
+    pull.rate += (2 * push - 25 * pull.lean - 6 * pull.rate) * Math.min(dt, 0.05);
+    pull.lean = clamp(pull.lean + pull.rate * Math.min(dt, 0.05), -0.16, 0.16);
+    // F sits down on the nearest free bench place, and F again stands up (B259).
+    const train = this.model.activeTrain.position.x;
+    if (!s.aboard) this.sitting = undefined;
+    else if (input.consume('KeyF')) {
+      const st = this.sitting;
+      if (st) {
+        if (st.dir > 0) Object.assign(st, { dir: -1, fromX: st.x, fromZ: st.side * 0.42 });
+      } else {
+        const seat = freeSeat(this.x - train, this.z);
+        if (seat) this.sitting = { ...seat, fromX: this.x - train, fromZ: this.z, k: 0, dir: 1 };
+      }
+    }
+    const still = !!this.sitting;
+    const dx = still ? 0 : +input.isDown('KeyD', 'ArrowRight') - +input.isDown('KeyA', 'ArrowLeft'),
+      dz = still ? 0 : +input.isDown('KeyS', 'ArrowDown') - +input.isDown('KeyW', 'ArrowUp');
     const running = input.isDown('ShiftLeft', 'ShiftRight');
     const stairs = this.flightHere(this.x, this.z);
     const entry = this.gate();
@@ -1398,6 +1452,21 @@ export class Metro {
     if (distance > 0.001) {
       const turn = Math.atan2(this.x - ox, this.z - oz) - this.heading;
       this.heading += clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -dt * 10, dt * 10);
+    }
+    if (this.sitting) {
+      // A step over to the place, a turn to face the aisle, then down onto
+      // the bench; standing, up first and a step back into the aisle.
+      const st = this.sitting;
+      st.k = clamp(st.k + (st.dir * dt) / 0.8, 0, 1);
+      const over = st.dir > 0 ? T.MathUtils.smootherstep(st.k, 0, 0.5) : T.MathUtils.smootherstep(st.k, 0, 0.45);
+      this.x = train + st.fromX + (st.x - st.fromX) * over;
+      this.z = st.fromZ + (st.side * 1.09 - st.fromZ) * over;
+      if (st.dir > 0) {
+        const turn = (st.side > 0 ? P : 0) - this.heading;
+        this.heading += clamp(Math.atan2(Math.sin(turn), Math.cos(turn)), -dt * 7, dt * 7);
+      }
+      this.pace = 0;
+      if (st.dir < 0 && st.k === 0) this.sitting = undefined;
     }
     const change = this.sf?.deckChange(this.x, this.z, this.y, this.upper);
     if (change) {
@@ -1609,6 +1678,8 @@ export class Metro {
           );
       detail = L(s.line.id + ' 号线 · 往' + s.destination, 'Line ' + s.line.id + ' → ' + place(s.destination));
       if (s.next) action += L(' · 下一站 ' + s.next, ' · Next ' + place(s.next));
+      if (this.sitting) action += L(' · 按 F 起身', ' · F to stand up');
+      else if (s.aboard && freeSeat(this.x - this.model.activeTrain.position.x, this.z)) action += L(' · 按 F 坐下', ' · F to sit');
       if (!s.aboard && this.far)
         action += L(' · 对面站台往' + this.far.destination, ' · Opposite platform → ' + place(this.far.destination));
     }

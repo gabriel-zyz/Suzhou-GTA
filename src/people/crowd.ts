@@ -546,6 +546,10 @@ export class Crowd {
   }
   /** The trunks, lamp posts and street furniture (world/posts.ts): walked round (main.ts sets it). */
   posts: { resolveCircle(pos: { x: number; y: number }, radius: number, z: number): void } | null = null;
+  /** Metro entrance mouths and their flights, with room to spare (B258): never stood or walked in, and steered round early, before their rim pushes. */
+  pits: ((x: number, y: number) => boolean) | null = null;
+  /** Pushes a point out of any entrance mouth onto its rim (B258). */
+  rims: ((p: { x: number; y: number }) => void) | null = null;
 
   constructor(
     private readonly graph: RoadGraph,
@@ -579,7 +583,7 @@ export class Crowd {
     p.y = y;
     this.walls.resolveCircle(p, 0.35);
     this.posts?.resolveCircle(p, 0.35, this.terrain.heightAt(x, y));
-    if (Math.hypot(p.x - x, p.y - y) > 0.05 || this.terrain.isOpenWater(x, y) || this.indoors(x, y)) return false;
+    if (Math.hypot(p.x - x, p.y - y) > 0.05 || this.terrain.isOpenWater(x, y) || this.indoors(x, y) || this.pits?.(x, y)) return false;
     let road = false;
     this.graph.forEachNear(x, y, 12, (e, _s, d) => {
       if (e !== own && e.k <= RoadClass.Minor && d < e.w / 2 + 0.2) road = true;
@@ -593,7 +597,7 @@ export class Crowd {
     p.x = x;
     p.y = y;
     this.walls.resolveCircle(p, 0.35);
-    return Math.hypot(p.x - x, p.y - y) > 0.05 || this.indoors(x, y);
+    return Math.hypot(p.x - x, p.y - y) > 0.05 || this.indoors(x, y) || !!this.pits?.(x, y);
   }
 
   /**
@@ -608,7 +612,7 @@ export class Crowd {
     this.walls.resolveCircle(p, RADIUS - 0.03, z);
     this.posts?.resolveCircle(p, RADIUS - 0.03, z);
     this.fleet.resolveCircle(p, RADIUS - 0.03, player.vehicle ?? undefined, z, squeeze ? SQUEEZE : RADIUS - 0.03);
-    return Math.hypot(p.x - x, p.y - y) > 0.02 || this.terrain.isOpenWater(x, y);
+    return Math.hypot(p.x - x, p.y - y) > 0.02 || this.terrain.isOpenWater(x, y) || !!this.pits?.(x, y);
   }
 
   /** In a lane motor traffic uses: not a cycle lane, not a planted island (as the bus-riders check has it). */
@@ -3216,6 +3220,9 @@ export class Crowd {
       pos.x = p.x;
       pos.y = p.y;
     }
+    // Nor into a metro entrance's mouth, over its stairs and escalators at street level (B258):
+    // pushed back onto its rim like a wall, they slide along it and round.
+    this.rims?.(pos);
     if (!this.terrain.isOpenWater(pos.x, pos.y)) {
       // (No faster than anyone runs: a push aside over a very short frame would read as a sprint.)
       p.speed = dt > 0 ? Math.min(Math.hypot(pos.x - p.x, pos.y - p.y) / dt, RUN_SPEED * 1.5) : 0;

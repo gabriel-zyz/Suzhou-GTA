@@ -109,6 +109,41 @@ export class EntranceFloors {
       }
     return null;
   }
+  /** Inside an entrance mouth, stairs or escalators included, with a person's
+   * width to spare: no street walker goes there, or they walk on air above the
+   * flights at street level (B258, 察院场 2口). */
+  opening(x: number, y: number, spare = 0.35) {
+    const group = this.bins.get(block(x, y));
+    if (group)
+      for (const e of group) {
+        const { u, d } = local(e, x, y);
+        if ((Math.abs(u) - 1.51) * (e.widthScale ?? 1) < spare && d > -spare && d < 4 + spare) return true;
+      }
+    return false;
+  }
+  /** Out of an entrance mouth onto its nearest edge, as a wall pushes: a walker
+   * stepping into it slides along its rim and round it (B258). True if moved. */
+  pushOut(p: { x: number; y: number }, spare = 0.35) {
+    const group = this.bins.get(block(p.x, p.y));
+    if (!group) return false;
+    for (const e of group) {
+      const { u, d } = local(e, p.x, p.y),
+        w = e.widthScale ?? 1,
+        side = 1.51 * w + spare,
+        across = u * w;
+      if (Math.abs(across) >= side || d <= -spare || d >= 4 + spare) continue;
+      // The nearest of the four rims, in metres.
+      const gaps = [side - across, side + across, d + spare, 4 + spare - d];
+      const k = gaps.indexOf(Math.min(...gaps));
+      const nu = k === 0 ? side + 0.01 : k === 1 ? -side - 0.01 : across,
+        nd = k === 2 ? -spare - 0.01 : k === 3 ? 4 + spare + 0.01 : d;
+      const q = pavement(e, nu / w, nd);
+      p.x = q.x;
+      p.y = q.y;
+      return true;
+    }
+    return false;
+  }
 }
 // How far a walker must see past the top step before any wall or house
 // front. A porch nearer than this stares at a wall (B253, Sanyuanfang 1).

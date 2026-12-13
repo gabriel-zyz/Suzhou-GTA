@@ -39,6 +39,7 @@ export const controls = (mode?: ControlMode): ControlGroup[] => ([
       [['W', 'A', 'S', 'D'], '步行进出站、走过车门上下车'],
       [['Shift'], '按住加快脚步'],
       [['Q'], '在有双向列车的站台换方向'],
+      [['F'], '车厢里在长凳空位坐下，再按起身'],
     ],
   },
   {
@@ -114,6 +115,7 @@ const EN: Record<string, string> = {
   '步行进出站、走过车门上下车': 'Walk through entrances and open train doors',
   '按住加快脚步': 'Hold to move faster',
   '在有双向列车的站台换方向': 'Reverse on platforms with service in both directions',
+  '车厢里在长凳空位坐下，再按起身': 'On a train, sit on a free bench place; again to stand',
   移动: 'Move',
   '按住跑，连按两下冲刺（会累）': 'Hold to run, double-tap to sprint (tiring)',
   '跳；对着矮墙、栏杆、花箱是翻过去': 'Jump; vault low walls, railings and planters',
