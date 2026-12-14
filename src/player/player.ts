@@ -1065,12 +1065,64 @@ export class Player {
       this.bob = this.mocap.hip.y;
       this.pose.bend = this.carriage.apply(this.mocap);
       this.moves(dt);
+      this.stairStep(dt);
       this.pose.mocap = this.mocap;
     } else {
       this.bob = 0;
       this.pose.bend = undefined;
       this.pose.mocap = undefined;
     }
+  }
+
+  private slope = 0;
+  private readonly stairFootQ = new THREE.Quaternion();
+  private readonly stairX = new THREE.Vector3(1, 0, 0);
+
+  /** Terrain-adaptive stair/slope Foot-IK & posture so walking up/down bridges, pagoda & entrance stairs looks natural. */
+  private stairStep(dt: number): void {
+    if (!this.grounded || this.pose.reach || this.air > 0.05) {
+      this.slope = THREE.MathUtils.damp(this.slope, 0, 12, dt);
+      return;
+    }
+    const px = this.position.x, py = -this.position.z, ref = this.position.y;
+    const sn = Math.sin(this.heading), cs = Math.cos(this.heading);
+    const hAhead = this.terrain.heightAt(px + sn * 0.32, py + cs * 0.32, ref);
+    const hBehind = this.terrain.heightAt(px - sn * 0.32, py - cs * 0.32, ref);
+    const rawSlope = THREE.MathUtils.clamp((hAhead - hBehind) / 0.64, -0.95, 0.95);
+    this.slope = dt > 0 && dt < 0.2 ? THREE.MathUtils.damp(this.slope, rawSlope, 10, dt) : rawSlope;
+    const stairW = THREE.MathUtils.smoothstep(Math.abs(this.slope), 0.14, 0.34);
+    if (stairW <= 0.01) return;
+
+    const moving = THREE.MathUtils.smoothstep(this.speed, 0.08, 0.65);
+    const up = this.slope > 0;
+    // Lean forward ascending stairs, keep torso upright/slightly back descending while looking slightly down at treads
+    const lean = up ? this.slope * 0.34 : this.slope * 0.16;
+    this.pose.bend = (this.pose.bend ?? 0) + lean * stairW * (0.35 + 0.65 * moving);
+    this.pose.head = (this.pose.head ?? 0) + (up ? -0.06 : 0.16) * stairW;
+
+    let hipDrop = 0;
+    const strideHalf = 0.24 * moving;
+    for (const left of [true, false]) {
+      const side = left ? 1 : -1;
+      const ik = left ? this.reach.footL : this.reach.footR;
+      const fPhase = this.phase + (left ? 0 : Math.PI);
+      const fz = Math.sin(fPhase) * strideHalf;
+      const lift = Math.max(0, Math.cos(fPhase)) * moving;
+      const hFoot = this.terrain.heightAt(px + sn * fz, py + cs * fz, ref);
+      const dy = THREE.MathUtils.clamp(hFoot - ref, -0.34, 0.34);
+      const arc = (up ? 0.125 : 0.055) * lift;
+      ik.at.set(side * 0.105, BODY.footH + dy + arc, fz);
+      ik.pole.set(side * 0.08, 0.25, 1);
+      ik.w = stairW;
+      const anklePitch = (up ? -0.22 : 0.24) * lift;
+      this.stairFootQ.setFromAxisAngle(this.stairX, anklePitch);
+      this.mocap.q[left ? BONE.footL : BONE.footR].slerp(this.stairFootQ, stairW);
+      hipDrop = Math.min(hipDrop, dy - fz * fz * 0.6);
+    }
+    this.reach.handL.w = this.reach.handR.w = 0;
+    this.mocap.hip.y = THREE.MathUtils.lerp(this.mocap.hip.y, hipDrop - 0.022 + 0.008 * Math.cos(this.phase * 2), stairW);
+    this.bob = this.mocap.hip.y;
+    this.pose.reach = this.reach;
   }
 
   /** Over the walk (ISSUES P43): down on the knees off a hard landing, reeling with the arms out, out of breath. */

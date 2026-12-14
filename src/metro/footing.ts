@@ -93,7 +93,7 @@ function step(f: Flight, left: boolean) {
   const t = smoothstep(move, 0.12, 0.88);
   const d = (index + 0.5 + 2 * t) * pitch + f.offset;
   const y = lerp(tread(f, index), tread(f, index + 2), smoothstep(move, 0, 0.82)) + 0.108 * Math.sin(move * Math.PI);
-  return { d, y };
+  return { d, y, move };
 }
 
 export class StationGait {
@@ -118,7 +118,14 @@ export class StationGait {
     this.resumed = false;
     this.speed = dt > 0 && dt < 0.2 ? T.MathUtils.damp(this.speed, speed, 14, dt) : speed;
     const walk = this.speed / scale;
-    this.phase = stepPhase(this.phase, walk, dt);
+    const stairBlend = flight ? smoothstep(flight.distance, -0.32, 0.19) * (1 - smoothstep(flight.distance, 11.81, 12.32)) : 0;
+    if (flight && stairBlend > 0.05 && this.speed > 0.08) {
+      // Sync arm/hip/chest gait phase to the actual stair tread cadence so upper body & legs move in natural counter-phase!
+      const stairPhase = ((flight.distance - flight.offset) / pitch) * Math.PI;
+      this.phase = lerp(stepPhase(this.phase, walk, dt), stairPhase, stairBlend);
+    } else {
+      this.phase = stepPhase(this.phase, walk, dt);
+    }
     const pose = walkPose(this.pose, this.phase, Math.min(1, walk / 1.4), clamp((walk - 2) / 2, 0, 1));
     pose.reach = undefined;
     pose.bend = undefined;
@@ -152,10 +159,11 @@ export class StationGait {
       cs = Math.cos(heading),
       axis = f.dx * sn + f.dz * cs,
       lateral = f.dx * cs - f.dz * sn;
-    const blend = smoothstep(f.distance, -0.32, 0.19) * (1 - smoothstep(f.distance, 11.81, 12.32));
+    const blend = stairBlend;
     const moving = smoothstep(this.speed, 0.08, 0.58) * smoothstep(Math.abs(axis), 0.55, 0.89);
-    pose.bend = blend * (axis > 0 ? 0.115 : 0.033) * moving;
-    pose.head = 0.1 * blend;
+    // Natural stair posture: lean forward climbing up, stay upright/slightly back descending while glancing down at steps
+    pose.bend = blend * (axis > 0 ? 0.20 : -0.04) * moving;
+    pose.head = blend * (axis > 0 ? -0.05 : 0.16);
     let hip = 0;
     for (const left of [true, false]) {
       const ik = left ? this.reach.footL : this.reach.footR;
@@ -167,17 +175,23 @@ export class StationGait {
       const forward = ((target.d - f.distance) * axis) / scale - 0.045;
       const dy = (height - ground) / scale;
       ik.at.set(x, BODY.footH + dy + 0.007, lerp(-0.03, forward, moving));
+      ik.pole.set(x * 0.85, 0.25, 1);
       ik.w = blend;
-      foot.slerp(identity, blend);
+      // Natural stair ankle articulation: toes lift slightly clearing a riser going up, reach gently down descending
+      const swing = Math.sin(target.move * Math.PI) * moving;
+      const anklePitch = axis > 0 ? -0.22 * swing : 0.24 * swing;
+      stairFootQ.setFromAxisAngle(X_AXIS, anklePitch);
+      foot.slerp(stairFootQ, blend);
       // Do not let the downhill leg reach past its full extension.
       hip = Math.min(hip, dy - Math.pow(ik.at.z, 2) * 0.66);
     }
-    this.motion.hip.y = lerp(this.motion.hip.y, hip - 0.019 + 0.006 * Math.cos(this.phase * 2), blend);
+    this.motion.hip.y = lerp(this.motion.hip.y, hip - 0.022 + 0.010 * Math.cos(this.phase * 2), blend);
     pose.reach = this.reach;
     return pose;
   }
 }
-const identity = new T.Quaternion();
+const X_AXIS = new T.Vector3(1, 0, 0);
+const stairFootQ = new T.Quaternion();
 
 // Soft, short-range occlusion at each shoe, in addition to the longer, dynamic
 // projected shadow. The centre follows the animated ankle including on escalators.

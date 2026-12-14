@@ -634,14 +634,14 @@ export function propGeometry(kind: PropKind, d: Detail): THREE.BufferGeometry {
       paint(new THREE.TorusGeometry(0.12, 0.007, 4, seg + 6).translate(0, -0.21, 0), BROWN),
     ]);
     case 'umbrella': {
-      // Held in the right hand (figures.ts puts it at the grip, upright in the body's frame, not turned with the hand):
-      // the handle just below the fist, the shaft leaning a little back and in so the canopy is over the head (ISSUES
-      // B167: it hung off the chest at a slant and floated beside the figure when the clip's arm was elsewhere).
+      // Held in the hand at the grip (y=0): J-hook handle below grip, slim shaft, curved canopy dome, and short 6 cm ferrule tip.
       const tilt = new THREE.Matrix4().makeRotationFromEuler(UMBRELLA_TILT);
       return merge([
-        paint(new THREE.CylinderGeometry(0.009, 0.009, 1.02, 6).translate(0, 0.41, 0), BROWN),
-        paint(new THREE.ConeGeometry(0.56, 0.22, d.fine ? 20 : 10, 1, true).translate(0, UMBRELLA_CANOPY, 0), W),
-        paint(new THREE.CylinderGeometry(0.004, 0.004, 0.5, 4).translate(0, UMBRELLA_CANOPY, 0), BROWN),
+        paint(new THREE.CylinderGeometry(0.008, 0.008, 0.92, 6).translate(0, 0.44, 0), DARK),
+        paint(new THREE.CylinderGeometry(0.014, 0.014, 0.10, 6).translate(0, -0.01, 0), BROWN),
+        paint(new THREE.TorusGeometry(0.026, 0.010, 5, 10, Math.PI).rotateY(Math.PI / 2).rotateZ(Math.PI).translate(0, -0.06, -0.026), BROWN),
+        paint(new THREE.ConeGeometry(0.56, 0.20, d.fine ? 20 : 10, 1, true).translate(0, UMBRELLA_CANOPY, 0), W),
+        paint(new THREE.CylinderGeometry(0.003, 0.005, 0.08, 5).translate(0, UMBRELLA_CANOPY + 0.12, 0), DARK),
       ]).applyMatrix4(tilt);
     }
     case 'basket': return merge([
@@ -811,27 +811,37 @@ export function propGeometry(kind: PropKind, d: Detail): THREE.BufferGeometry {
       return merge(parts);
     }
     case 'backpack': return merge([
-      paint(box(0.28, 0.36, 0.13).translate(0, T * 0.55, -(chestZ + 0.065)), W),
-      paint(box(0.2, 0.12, 0.03).translate(0, T * 0.42, -(chestZ + 0.14)), '#cfcfcf'),
+      // Flush contoured pack against upper-mid back with rounded top dome, front pocket, and snug shoulder straps
+      paint(box(0.25, 0.33, 0.12).translate(0, T * 0.56, -(chestZ * 0.80 + 0.062)), W),
+      paint(new THREE.CylinderGeometry(0.058, 0.058, 0.24, 8).rotateZ(Math.PI / 2).translate(0, T * 0.56 + 0.165, -(chestZ * 0.80 + 0.062)), W),
+      paint(box(0.19, 0.13, 0.032).translate(0, T * 0.44, -(chestZ * 0.80 + 0.132)), '#cfcfcf'),
       ...[-1, 1].flatMap((s) => [
-        paint(box(0.035, 0.3, 0.012).rotateX(-0.12).translate(s * 0.085, T * 0.62, chestZ * 1.02), W),
-        paint(box(0.035, 0.014, 0.17).translate(s * 0.085, T * 0.985, -0.01), W),
+        paint(box(0.032, 0.30, 0.010).rotateX(-0.08).translate(s * 0.088, T * 0.65, chestZ * 0.84), W),
+        paint(box(0.032, 0.012, chestZ * 1.66).translate(s * 0.088, T * 0.955, 0.0), W),
+        paint(box(0.024, 0.012, chestZ * 1.56).translate(s * 0.112, T * 0.38, -0.01), W),
       ]),
     ]);
     case 'tote': return merge([
-      paint(box(0.06, 0.3, 0.3).translate(0.215, T * 0.22, 0.0), W),
-      paint(box(0.03, 0.42, 0.012).rotateZ(-0.08).translate(0.19, T * 0.62, chestZ * 0.95), W),
-      paint(box(0.03, 0.42, 0.012).rotateZ(-0.08).translate(0.19, T * 0.62, -chestZ * 0.95), W),
+      // Snug shoulder tote resting against the hip with closed front + back + top shoulder-arch straps (zero floating!)
+      paint(box(0.058, 0.28, 0.28).translate(0.168, T * 0.25, 0.0), W),
+      paint(box(0.022, 0.38, 0.010).rotateZ(0.06).translate(0.148, T * 0.62, chestZ * 0.78), W),
+      paint(box(0.022, 0.38, 0.010).rotateZ(0.06).translate(0.148, T * 0.62, -chestZ * 0.78), W),
+      paint(box(0.024, 0.012, chestZ * 1.60).translate(0.138, T * 0.955, 0.0), W),
     ]);
     case 'satchel': return merge([
-      paint(box(0.06, 0.16, 0.2).translate(0.19, T * 0.08, 0.02), W),
-      paint(box(0.03, 0.62, 0.01).rotateZ(-0.62).translate(0.02, T * 0.55, chestZ + 0.008), W),
+      // Crossbody satchel hugging hip with continuous front + back diagonal straps and opposite-shoulder top bridge
+      paint(box(0.060, 0.17, 0.21).translate(0.168, T * 0.12, 0.01), W),
+      paint(box(0.064, 0.07, 0.214).translate(0.168, T * 0.17, 0.01), '#d6d2c8'),
+      paint(box(0.026, 0.56, 0.010).rotateZ(-0.54).translate(0.025, T * 0.56, chestZ * 0.86), W),
+      paint(box(0.026, 0.56, 0.010).rotateZ(-0.54).translate(0.025, T * 0.56, -chestZ * 0.86), W),
+      paint(box(0.028, 0.012, chestZ * 1.76).translate(-0.112, T * 0.955, 0.0), W),
     ]);
     case 'chain': return paint(new THREE.TorusGeometry(R * 0.42 * 1.65, 0.0055, 4, 20).rotateX(Math.PI / 2 + 0.35).translate(0, T + 0.015, 0.02), '#d4ad45');
     case 'camera': return merge([
-      paint(box(0.13, 0.08, 0.06).translate(0, T * 0.6, chestZ + 0.04), '#1b1c1f'),
-      paint(new THREE.CylinderGeometry(0.03, 0.033, 0.07, 10).rotateX(Math.PI / 2).translate(0.015, T * 0.6, chestZ + 0.1), '#2c2d31'),
-      paint(new THREE.TorusGeometry(0.09, 0.004, 3, 12, Math.PI).rotateZ(Math.PI).translate(0, T * 0.6 + 0.1, chestZ - 0.02), '#1b1c1f'),
+      paint(box(0.12, 0.075, 0.055).translate(0, T * 0.62, chestZ * 0.84 + 0.032), '#1b1c1f'),
+      paint(new THREE.CylinderGeometry(0.028, 0.031, 0.06, 10).rotateX(Math.PI / 2).translate(0.014, T * 0.62, chestZ * 0.84 + 0.082), '#2c2d31'),
+      paint(box(0.014, 0.24, 0.006).rotateZ(-0.18).translate(0.055, T * 0.80, chestZ * 0.86), '#1b1c1f'),
+      paint(box(0.014, 0.24, 0.006).rotateZ(0.18).translate(-0.055, T * 0.80, chestZ * 0.86), '#1b1c1f'),
     ]);
     case 'guitar': {
       const tilt = new THREE.Matrix4().makeRotationZ(0.5).setPosition(0, T * 0.4, -(chestZ + 0.08));
