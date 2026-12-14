@@ -1,5 +1,7 @@
 # 地上苏E · 苏州古城开放世界（原型）
 
+**简体中文** | [English](README.en.md)
+
 浏览器里的苏州古城：Three.js + OpenStreetMap。灵感来自 [臺北GTA](https://taipei-gta.vercel.app/)。
 
 名字取自网络梗「天上飞机，地上苏E」（苏州车牌苏E，调侃苏州人开车野）。
