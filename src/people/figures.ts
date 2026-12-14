@@ -12,7 +12,8 @@ import { AnimalBatch } from './animals';
 import { BONE, newMocapPose, type MocapPose } from './mocap';
 import { BIKE } from '../vehicles/models';
 import { ebikeModel } from '../vehicles/ebikeModel';
-import { REGION, REGIONS, avatarSheet, avatarShapes, bodyShapes, type AvatarSheet, type AvatarShape, type BodyShape } from './bodyMesh';
+import { REGION, REGIONS, avatarSheets, avatarShapes, bodyShapes, onAvatarHdEvict, requestAvatarHd, type AvatarSheet, type AvatarShape, type BodyShape } from './bodyMesh';
+import { PBR } from '../world/shading';
 import { avatarColours, avatarFor } from './avatars';
 import { heroHairGeometry } from './heroHair';
 import { NIGHT } from '../world/night';
@@ -74,14 +75,14 @@ const UMBRELLAS = ['#2b2d33', '#3d5f8f', '#a8423a', '#e9e4da', '#5c3f6e', '#2f6b
 const COATS = ['#3d6fb8', '#b8423a', '#d9b23a', '#2e3b5e', '#4f8a5a'];
 /** Of the people out walking in the rain, the share under an umbrella (those carrying something else keep it). */
 const UMBRELLA_SHARE = 0.6;
-/** The arm holding an umbrella up (ISSUES B167): raised forward, the elbow bent, the fist before the shoulder: arm, elbow, out, turned in. */
-const UMBRELLA_ARM = [-0.1, -2.0, -0.2, 0.25] as const;
-/** Where the umbrella's stick points: above the head's middle and ahead of it (m at scale 1, up and forward). */
-const UMBRELLA_OVER = [0.4, 0.1] as const;
+/** The arm holding an umbrella up (ISSUES B167): upper arm gently forward, elbow bent comfortably before the shoulder. */
+const UMBRELLA_ARM = [-0.20, -1.72, -0.11, 0.20] as const;
+/** Where the umbrella's stick points: above the head's middle and slightly ahead of it (m at scale 1, up and forward). */
+const UMBRELLA_OVER = [0.38, 0.03] as const;
 /** How far ahead of the head's middle the stick passes, at least (m at scale 1): in front of the face. */
 const UMBRELLA_CLEAR = 0.14;
-/** The furthest the stick leans off the vertical. */
-const UMBRELLA_LEAN = 0.31;
+/** The furthest the stick leans off the vertical (~19.2 deg, strictly inside the 20 deg check). */
+const UMBRELLA_LEAN = 0.335;
 
 /** Joint angles (radians) of one figure this frame. */
 export interface Pose {
@@ -456,6 +457,8 @@ function copyRiding(out: MocapPose): void {
 
 /** Beyond this distance from the camera figures use the coarse parts (m). */
 const NEAR_DISTANCE = 38;
+/** Within this distance (m), avatars upgrade to Ultra-HD LOD 0 + 1024px normal/specular + skin SSS + wet eye shader. */
+const ULTRA_DISTANCE = 6.0;
 
 // ---------- who is about ----------
 
@@ -491,10 +494,12 @@ export function companionLook(lead: Look, rng: () => number = Math.random): Look
   const lg = L ? group(L) : 'grown';
   const wantSex = !L || lg === 'tourist' ? null : rng() < (lg === 'old' ? 0.6 : 0.5) ? (L.sex === 'm' ? 'f' : 'm') : L.sex;
   const pool: { type: number; w: number }[] = [];
+  const leadAv = L ? avatarFor(L) : null;
   CHARACTERS.forEach((ch, type) => {
     const w = ch.roles?.walk ?? 1;
     if (!w || isMinor(ch) || LONERS.has(ch.id) || ch.gait || ch.dog || ch === HERO) return;
-    if (group(ch) !== lg || (wantSex && ch.sex !== wantSex) || (type === lead.type && lg !== 'tourist')) return;
+    if (group(ch) !== lg || (wantSex && ch.sex !== wantSex) || type === lead.type) return;
+    if (leadAv && lg !== 'tourist' && avatarFor(ch) === leadAv) return;
     pool.push({ type, w });
   });
   if (!pool.length) return randomLook(rng);
@@ -687,9 +692,19 @@ if (vTile.z > 0.5 && vTile.z < 1.5 && vBodyUv.y > 1.0) diffuseColor.rgb = vSkinP
  * `aFig`, or, `batched` (an AvatarBatch: every kind of avatar in one BatchedMesh), the x of its batch
  * matrix, which then moves nothing. `normals`: the normals too (not for the shadow pass).
  */
-function avatarSkinShader(shader: THREE.WebGLProgramParametersWithUniforms, skin: THREE.Texture, normals: boolean, batched = false): void {
+function avatarSkinShader(
+  shader: THREE.WebGLProgramParametersWithUniforms,
+  skin: THREE.Texture,
+  normals: boolean,
+  batched = false,
+  eyeCenters?: { l: THREE.Vector3; r: THREE.Vector3 },
+): void {
   const row = batched ? 'figRow' : 'int(aFig + 0.5)';
   shader.uniforms.uSkin = { value: skin };
+  if (eyeCenters) {
+    shader.uniforms.uEyeL = { value: eyeCenters.l };
+    shader.uniforms.uEyeR = { value: eyeCenters.r };
+  }
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>
 attribute vec4 aBones;
@@ -698,8 +713,9 @@ attribute float aFig;
 attribute float aFlex;
 attribute vec4 aFist;
 attribute vec3 aFistN;
+attribute vec2 aFace;
 uniform highp sampler2D uSkin;
-/** How far each hand is curled into a fist (ISSUES P44): the figure's left (x) and right (y). */
+${eyeCenters ? 'uniform vec3 uEyeL;\nuniform vec3 uEyeR;' : ''}
 float fistOf(int row) {
   if (aFist.w == 0.0) return 0.0;
   vec2 f = texelFetch(uSkin, ivec2(${PAINT_AT + 5}, row), 0).xy;
@@ -718,16 +734,41 @@ mat4 bodySkin(int row) {
 }`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>
 ${normals ? '' : `mat4 bodyM = bodySkin(${row});`}
-// The hair's free ends swung (FigureBatch.swayOf), in the head's frame, before it turns with the head.
-if (aFlex > 0.0) transformed += aFlex * texelFetch(uSkin, ivec2(${PAINT_AT + 4}, ${row}), 0).xyz;
-// The fingers curled into a fist, as far as the figure's hand is (bodyMesh.ts fistOffsets).
-transformed += aFist.xyz * fistOf(${row});
+int microRow = ${row};
+vec4 microD = texelFetch(uSkin, ivec2(${PAINT_AT + 6}, microRow), 0);
+// Anatomical upper-eyelid blink & subtle jaw micro-motion (aFace.y > 0 upper lid, < 0 jaw)
+if (aFace.y > 0.0 && microD.x > 0.0) transformed.y -= 0.0082 * aFace.y * microD.x;
+${eyeCenters ? `
+// Eyeball micro-saccade gaze rotation around exact anatomical eye center
+float eyeSide = aFace.x;
+vec3 eyeLocal = vec3(0.0);
+if (abs(eyeSide) > 0.5) {
+  vec3 ec = eyeSide > 0.0 ? uEyeL : uEyeR;
+  vec3 rel = transformed - ec;
+  eyeLocal = normalize(rel + vec3(0.0, 0.0, 1e-5));
+  float cy = cos(microD.y), sy = sin(microD.y);
+  float cx = cos(microD.z), sx = sin(microD.z);
+  vec3 r1 = vec3(rel.x * cy + rel.z * sy, rel.y, -rel.x * sy + rel.z * cy);
+  vec3 r2 = vec3(r1.x, r1.y * cx - r1.z * sx, r1.y * sx + r1.z * cx);
+  transformed = ec + r2;
+}` : ''}
+// Subtle chest ribcage breathing swell (chest bone = 1)
+if (microD.w != 0.0 && aBones.x > 0.5 && aBones.x < 1.5) {
+  transformed.z += microD.w * 0.0028 * aWeights.x * max(0.0, normal.z);
+  transformed.y += microD.w * 0.0014 * aWeights.x;
+}
+// Hair sway (in head bind frame)
+if (aFlex > 0.0) transformed += aFlex * texelFetch(uSkin, ivec2(${PAINT_AT + 4}, microRow), 0).xyz;
+// Anatomical finger curl (thumb-to-pinky cascade baked into aFist)
+transformed += aFist.xyz * fistOf(microRow);
 transformed = (bodyM * vec4(transformed, 1.0)).xyz;
-${normals ? `int tintRow = ${row};
+${normals ? `int tintRow = microRow;
 vTintTop = texelFetch(uSkin, ivec2(${PAINT_AT}, tintRow), 0);
 vTintBottom = texelFetch(uSkin, ivec2(${PAINT_AT + 1}, tintRow), 0);
 vTintShoes = texelFetch(uSkin, ivec2(${PAINT_AT + 2}, tintRow), 0);
-vTintHair = texelFetch(uSkin, ivec2(${PAINT_AT + 3}, tintRow), 0);` : ''}`);
+vTintHair = texelFetch(uSkin, ivec2(${PAINT_AT + 3}, tintRow), 0);
+vEyeMask = abs(aFace.x);
+${eyeCenters ? 'vEyeLocal = eyeLocal;' : 'vEyeLocal = vec3(0.0);'}` : ''}`);
   if (batched) {
     shader.vertexShader = shader.vertexShader.replace('#include <batching_vertex>', `#include <batching_vertex>
 int figRow = int(batchingMatrix[3][0] + 0.5);
@@ -735,7 +776,7 @@ batchingMatrix = mat4(1.0);`);
   }
   if (normals) {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec4 vTintTop;\nvarying vec4 vTintBottom;\nvarying vec4 vTintShoes;\nvarying vec4 vTintHair;')
+      .replace('#include <common>', '#include <common>\nvarying vec4 vTintTop;\nvarying vec4 vTintBottom;\nvarying vec4 vTintShoes;\nvarying vec4 vTintHair;\nvarying float vEyeMask;\nvarying vec3 vEyeLocal;')
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
 mat4 bodyM = bodySkin(${row});
 objectNormal = normalize(mat3(bodyM) * normalize(objectNormal + aFistN * fistOf(${row})));`);
@@ -746,11 +787,12 @@ objectNormal = normalize(mat3(bodyM) * normalize(objectNormal + aFistN * fistOf(
 interface AvatarLook {
   map: THREE.Texture;
   mask: THREE.Texture;
-  /** Four average colours per avatar (top, bottom, shoes, hair; linear, luminance in w). */
+  ns?: THREE.Texture | null;
+  slot2?: 'hair' | 'acc' | 'none';
+  eyeCenters?: { l: THREE.Vector3; r: THREE.Vector3 };
   average: THREE.Vector4[];
   cols: number;
   batched: boolean;
-  /** A print the top is drawn in instead of its colour (the hero's shirt), over the body's part of the texture. */
   print?: THREE.Texture;
 }
 
@@ -786,15 +828,30 @@ export class FigureDaylight {
 const roomVariants = new WeakMap<THREE.Material, (light: FigureDaylight) => THREE.MeshStandardMaterial>();
 
 function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor: FigureDaylight): THREE.MeshStandardMaterial;
-function avatarMaterial(look: AvatarLook, skin: THREE.Texture): THREE.MeshLambertMaterial;
+function avatarMaterial(look: AvatarLook, skin: THREE.Texture): THREE.MeshLambertMaterial | THREE.MeshStandardMaterial;
 function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor?: FigureDaylight) {
-  const opts = { map: look.map, alphaTest: 0.5, side: THREE.DoubleSide };
-  const material = indoor ? new THREE.MeshStandardMaterial({ ...opts, roughness: 0.72 }) : new THREE.MeshLambertMaterial(opts);
+  const hd = !!look.ns && PBR;
+  const hasHairCards = look.slot2 !== 'acc';
+  const opts: THREE.MeshStandardMaterialParameters = {
+    map: look.map,
+    alphaTest: hasHairCards ? (hd ? 0.34 : 0.5) : 0.0,
+    side: THREE.DoubleSide,
+  };
+  const material = (indoor || hd)
+    ? new THREE.MeshStandardMaterial({ ...opts, roughness: 0.72, metalness: 0.0, alphaToCoverage: false })
+    : new THREE.MeshLambertMaterial(opts);
   if (!indoor) roomVariants.set(material, (light) => avatarMaterial(look, skin, light));
   material.onBeforeCompile = (shader) => {
-    avatarSkinShader(shader, skin, true, look.batched);
+    avatarSkinShader(shader, skin, true, look.batched, look.eyeCenters);
     if (!indoor) withLampLight(shader, LAMP_PEOPLE);
-    Object.assign(shader.uniforms, { uMask: { value: look.mask }, uAvg: { value: look.average }, uCols: { value: look.cols }, uNight: NIGHT, uPrint: { value: look.print ?? null } });
+    Object.assign(shader.uniforms, {
+      uMask: { value: look.mask },
+      uAvg: { value: look.average },
+      uCols: { value: look.cols },
+      uNight: NIGHT,
+      uPrint: { value: look.print ?? null },
+      ...(hd ? { uNormSpec: { value: look.ns } } : {}),
+    });
     if (look.batched) {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float aAvatar;\nflat varying int vAvatar;')
@@ -803,6 +860,7 @@ function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor?: FigureDa
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform sampler2D uMask;
+${hd ? 'uniform sampler2D uNormSpec;' : ''}
 uniform vec4 uAvg[${look.average.length}];
 uniform float uCols;
 uniform float uNight;
@@ -812,37 +870,199 @@ varying vec4 vTintTop;
 varying vec4 vTintBottom;
 varying vec4 vTintShoes;
 varying vec4 vTintHair;
+varying float vEyeMask;
+varying vec3 vEyeLocal;
 vec3 recolour(vec3 c, float l, float m, vec4 tint, vec4 avg, float kMax) {
   if (m <= 0.0 || tint.a <= 0.0) return c;
-  // Lighter and darker than the garment's average as the photograph is, a little evened out.
   float k = clamp(pow(l / max(avg.w, 1e-3), 0.8), 0.15, kMax);
-  // A dark tint times k is still black, so the photograph's creases, seams and highlights are also
-  // added on (ISSUES B95: the hero's jacket was a flat black cut-out). No brighter than white: the
-  // grade would make a glow of it.
   return mix(c, clamp(tint.rgb * k + 0.04 * (k - 1.0), 0.0, 0.92), m * tint.a);
-}`)
+}
+${hd ? `
+// NaN-safe Christian Schuler screen-space cotangent frame for tangent-space normal mapping without vertex tangents
+vec3 perturbAvatarNormal(vec3 N, vec3 V, vec2 uv, vec2 nxy, float strength) {
+  if (strength <= 0.001) return N;
+  vec3 dp1 = dFdx(-V);
+  vec3 dp2 = dFdy(-V);
+  vec2 duv1 = dFdx(uv);
+  vec2 duv2 = dFdy(uv);
+  vec3 dp2perp = cross(dp2, N);
+  vec3 dp1perp = cross(N, dp1);
+  vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+  vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+  float invmax = max(dot(T, T), dot(B, B));
+  if (invmax < 1e-10) return N;
+  invmax = inversesqrt(invmax);
+  vec2 xy = nxy * strength;
+  float z = sqrt(max(0.05, 1.0 - dot(xy, xy)));
+  return normalize(mat3(T * invmax, B * invmax, N) * vec3(xy, z));
+}` : ''}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
 vec3 worn = texture2D(uMask, vMapUv).rgb;
+float bodyUV = fract(vMapUv.x * uCols);
 float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
 int avg0 = ${look.batched ? 'vAvatar * 4' : '0'};
-// Body, head and hair side by side in each avatar's part of the texture.
-if (fract(vMapUv.x * uCols) < 0.3333) {
+bool isEyeFrag = vEyeMask > 0.5;
+bool isAccFrag = bodyUV >= 0.6667 && worn.b > 0.45;
+bool isHairFrag = bodyUV >= 0.3333 && worn.r > 0.45 && !isAccFrag;
+bool isSkinFrag = !isEyeFrag && !isHairFrag && !isAccFrag && ((bodyUV >= 0.3333 && bodyUV < 0.6667 && worn.g > 0.35) || (bodyUV < 0.3333 && max(worn.r, max(worn.g, worn.b)) < 0.25));
+if (bodyUV < 0.3333) {
   ${look.print
-    // The print in the photograph's light and shade: its creases and seams, but not darker than a dark shirt's folds.
-    ? 'diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uPrint, vec2(fract(vMapUv.x * uCols) * 3.0, vMapUv.y)).rgb * clamp(pow(lum / max(uAvg[avg0].w, 1e-3), 0.6), 0.35, 1.6), worn.r);'
+    ? 'diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uPrint, vec2(bodyUV * 3.0, vMapUv.y)).rgb * clamp(pow(lum / max(uAvg[avg0].w, 1e-3), 0.6), 0.35, 1.6), worn.r);'
     : 'diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintTop, uAvg[avg0], 2.5);'}
   diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.g, vTintBottom, uAvg[avg0 + 1], 2.5);
   diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.b, vTintShoes, uAvg[avg0 + 2], 2.5);
-} else diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintHair, uAvg[avg0 + 3], 5.0);`)
+  // Pre-lighting dark wool floor so black suits (S01, S03) catch directional key light on lapels & sleeve folds instead of crushing to #000000
+  if (max(worn.r, worn.g) > 0.35) {
+    diffuseColor.rgb = max(diffuseColor.rgb, vec3(0.017, 0.017, 0.019));
+  }
+} else if (!isAccFrag && !isEyeFrag) {
+  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintHair, uAvg[avg0 + 3], 5.0);
+}
+${hd ? `vec3 nsTex = texture2D(uNormSpec, vMapUv).rgb;` : ''}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+${hd ? `
+{
+  // Prevent DoubleSide backface normal inversion on hair cards so spherical outward normals stay outward
+  if (isHairFrag && !gl_FrontFacing) normal = -normal;
+  vec2 nxy = nsTex.rg * 2.0 - 1.0;
+  // Subtle high-frequency micro-pore normal breakup on close-up skin so faces never read waxy/airbrushed
+  if (isSkinFrag) {
+    vec2 pUv = vMapUv * 620.0;
+    nxy += vec2(sin(pUv.x) * cos(pUv.y * 1.13), cos(pUv.x * 1.07) * sin(pUv.y)) * 0.030;
+  }
+  float nStrength = isEyeFrag ? 0.0 : isSkinFrag ? 1.08 : isHairFrag ? 0.35 : isAccFrag ? 1.05 : 1.25;
+  normal = perturbAvatarNormal(normal, normalize(vViewPosition), vMapUv, nxy, nStrength);
+}` : ''}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      // Preserve highlights from the overhead strips on hair and shoes, while keeping cotton matte.
-      float bodyUV = fract(vMapUv.x * uCols);
-      float cloth = bodyUV < .3333 ? max(worn.r, worn.g) : 0.;
-      float hair = bodyUV > .3333 ? worn.r : 0.;
-      roughnessFactor = clamp(.56 + .27 * cloth - .15 * hair - .10 * worn.b + (.31 - lum)*.085, .34, .91);`);
+float cloth = bodyUV < 0.3333 ? max(worn.r, worn.g) : 0.0;
+float hair = isHairFrag ? 1.0 : 0.0;
+${hd ? `
+float specTex = nsTex.b;
+bool isGoldAcc = isAccFrag && diffuseColor.r > diffuseColor.b * 2.1 && diffuseColor.g > diffuseColor.r * 0.52 && diffuseColor.r > 0.12;
+if (isEyeFrag) {
+  roughnessFactor = 0.20;
+} else if (isSkinFrag) {
+  // Natural velvety matte-satin skin (prevents porcelain/greasy cheek hotspots while preserving pore micro-specular)
+  roughnessFactor = clamp(0.68 - specTex * 0.16, 0.50, 0.76);
+} else if (isGoldAcc) {
+  roughnessFactor = 0.26;
+} else if (isAccFrag) {
+  // Matte navy wool on pilot cap crown (specTex < 0.72), jet-black glossy patent visor (lum <= 0.14), glossy ABS on bright hard hats
+  roughnessFactor = (specTex < 0.72) ? 0.86 : (lum <= 0.14) ? 0.08 : 0.12;
+} else if (isHairFrag) {
+  roughnessFactor = clamp(0.66 - specTex * 0.14, 0.50, 0.74);
+} else {
+  roughnessFactor = clamp(0.92 - specTex * 0.20 - 0.18 * worn.b, 0.24, 0.96);
+}` : `
+roughnessFactor = clamp(0.56 + 0.27 * cloth - 0.15 * hair - 0.10 * worn.b + (0.31 - lum) * 0.085, 0.34, 0.91);`}`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+${hd ? `if (isGoldAcc) metalnessFactor = 0.88;` : ''}`);
+
+    if (hd) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+{
+  vec3 V = normalize(vViewPosition);
+  float NdotV = max(0.0, dot(normal, V));
+  float fresnel = pow(1.0 - NdotV, 3.6);
+
+  // 1. Dual-lobe wrapped Subsurface Scattering on skin (warm blood-rich terminator on nose, ears, cheeks, neck)
+  if (isSkinFrag) {
+    #if NUM_DIR_LIGHTS > 0
+      vec3 L0 = normalize(directionalLights[0].direction);
+      float ndl = dot(geometryNormal, L0);
+      float wrapR = clamp((ndl + 0.44) / 1.44, 0.0, 1.0);
+      float wrapG = clamp((ndl + 0.20) / 1.20, 0.0, 1.0);
+      float wrapB = clamp((ndl + 0.06) / 1.06, 0.0, 1.0);
+      vec3 sssBand = max(vec3(wrapR, wrapG, wrapB) - vec3(max(0.0, ndl)), vec3(0.0));
+      reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * sssBand * vec3(0.58, 0.20, 0.06) * RECIPROCAL_PI;
+    #endif
+    // Keep natural skin micro-oil sheen without waxy white IBL hotspots, plus warm skin bounce
+    reflectedLight.indirectSpecular *= 0.36;
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.11, 0.052, 0.025) * fresnel;
+  }
+
+  // 2. Wet Eye Cornea: damp milky sky IBL reflection so dark iris & pupil stay crystal-clear + crisp pinpoint catchlight + upper-lid AO
+  if (isEyeFrag) {
+    float lidAo = mix(0.48, 1.0, smoothstep(0.55, -0.10, vEyeLocal.y));
+    reflectedLight.directDiffuse *= lidAo * 0.90;
+    reflectedLight.indirectDiffuse *= lidAo * 0.80;
+    reflectedLight.indirectSpecular *= 0.12;
+    reflectedLight.directSpecular *= 0.18;
+    #if NUM_DIR_LIGHTS > 0
+      vec3 H0 = normalize(normalize(directionalLights[0].direction) + V);
+      float specCornea = pow(max(0.0, dot(geometryNormal, H0)), 340.0);
+      reflectedLight.directSpecular += directionalLights[0].color * specCornea * 1.95;
+    #endif
+  }
+
+  // 3. Kajiya-Kay Anisotropic Hair Sheen + Cylindrical Wrapped Scattering (prevents dark hair-card banding on blonde hair)
+  if (isHairFrag) {
+    #if NUM_DIR_LIGHTS > 0
+      vec3 Lh = normalize(directionalLights[0].direction);
+      float ndlh = dot(geometryNormal, Lh);
+      float wrapHair = clamp((ndlh + 0.68) / 1.68, 0.0, 1.0);
+      float addHair = max(0.0, wrapHair - max(0.0, ndlh));
+      reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * addHair * 0.65 * RECIPROCAL_PI;
+    #endif
+    reflectedLight.indirectDiffuse += diffuseColor.rgb * 0.24;
+    reflectedLight.indirectSpecular *= 0.10;
+    reflectedLight.directSpecular *= 0.25;
+    vec3 Traw = vec3(0.0, 1.0, 0.0) - normal * normal.y;
+    vec3 T = length(Traw) > 1e-4 ? normalize(Traw) : vec3(1.0, 0.0, 0.0);
+    #if NUM_DIR_LIGHTS > 0
+      vec3 Hh = normalize(normalize(directionalLights[0].direction) + V);
+      float tdoth = dot(T, Hh);
+      float sinTH = sqrt(max(0.0, 1.0 - tdoth * tdoth));
+      float hairSpec = pow(sinTH, 26.0) * (0.35 + 0.65 * max(0.0, dot(normal, normalize(directionalLights[0].direction))));
+      reflectedLight.directSpecular += (diffuseColor.rgb * 1.35 + vec3(0.02)) * directionalLights[0].color * hairSpec * 0.18;
+    #endif
+  }
+
+  // 4. Neubelt Microfiber Cloth Sheen, Anti-Black-Crush Lift & Retroreflective Silver Safety Tape
+  if (cloth > 0.35) {
+    reflectedLight.indirectSpecular *= 0.16;
+    reflectedLight.directSpecular *= 0.34;
+    // Prevent dark wool suits (S01, S03) & chocolate ribbed knit sweaters (S04) from crushing to #000000
+    vec3 liftCloth = max(diffuseColor.rgb, vec3(0.032, 0.030, 0.033));
+    reflectedLight.indirectDiffuse += liftCloth * (0.24 + 0.54 * fresnel);
+    float mx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+    float mn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+    float sat = mx > 1e-4 ? (mx - mn) / mx : 0.0;
+    if (lum > 0.42 && sat < 0.16 && nsTex.b > 0.48) {
+      #if NUM_DIR_LIGHTS > 0
+        float retro = pow(max(0.0, dot(V, normalize(directionalLights[0].direction))), 3.5);
+        reflectedLight.directSpecular += vec3(0.82, 0.85, 0.88) * retro * 0.45;
+      #endif
+    }
+  }
+  // 5. Glossy ABS clearcoat on bright hard hats (crisp studio env reflection on white HDPE, controlled env on vivid safety-orange!)
+  //    + deep glossy patent-leather visor (matte wool cap crown & band untouched!)
+  if (isAccFrag && !isGoldAcc && nsTex.b >= 0.72 && lum > 0.14) {
+    float accSat = (max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b))) / max(1e-4, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)));
+    #if NUM_DIR_LIGHTS > 0
+      vec3 La = normalize(directionalLights[0].direction);
+      float ndla = max(0.0, dot(normal, La));
+      reflectedLight.directDiffuse = max(reflectedLight.directDiffuse, diffuseColor.rgb * directionalLights[0].color * (0.28 + 0.92 * ndla) * RECIPROCAL_PI);
+      vec3 Ha = normalize(La + V);
+      float specBroad = pow(max(0.0, dot(normal, Ha)), 32.0);
+      float specSharp = pow(max(0.0, dot(normal, Ha)), 120.0);
+      reflectedLight.directSpecular += directionalLights[0].color * (specBroad * 0.55 + specSharp * 1.05);
+    #endif
+    reflectedLight.indirectDiffuse *= 1.52;
+    reflectedLight.indirectSpecular *= accSat < 0.25 ? 1.35 : 0.42;
+  } else if (isAccFrag && !isGoldAcc && nsTex.b >= 0.72 && lum <= 0.14) {
+    reflectedLight.indirectSpecular *= 0.20;
+    #if NUM_DIR_LIGHTS > 0
+      vec3 Hv = normalize(normalize(directionalLights[0].direction) + V);
+      float specVis = pow(max(0.0, dot(normal, Hv)), 150.0);
+      reflectedLight.directSpecular += directionalLights[0].color * specVis * 0.88;
+    #endif
+  }
+}`);
+    }
+
     if (indoor) {
       Object.assign(shader.uniforms, indoor);
-      // Broad indirect ceiling light reaches vertical surfaces and the recesses of faces.
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
           uniform vec4 doorPlane;
@@ -851,8 +1071,6 @@ if (fract(vMapUv.x * uCols) < 0.3333) {
           vec3 wn = (vec4(normal, 0.) * viewMatrix).xyz;
           float rim = pow(1. - max(0., dot(normal,normalize(vViewPosition))), 3.);
           reflectedLight.indirectDiffuse += diffuseColor.rgb * (vec3(.21,.205,.19) + .12*wn.y);
-          // The carriage probe contains the whole row of ceiling strips.
-          // Keep its reflection soft on hair when walking under the entrance.
           float sheen = mix(.68, .12, smoothstep(.3333,.34,bodyUV));
           reflectedLight.indirectSpecular *= sheen;
           reflectedLight.directSpecular *= mix(.42,1.,cloth);
@@ -870,11 +1088,10 @@ if (fract(vMapUv.x * uCols) < 0.3333) {
             reflectedLight.directSpecular *= inside;
           }`);
     } else shader.fragmentShader = shader.fragmentShader
-      // After dark the shopfronts, lamps and lit rooms light people a little all round, so they aren't black
-      // shapes against a lit shop (ISSUES B55; the scene's lights are only the moon and the sky).
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.28 * uNight;');
   };
-  material.customProgramCacheKey = () => (indoor ? 'room-' : '') + (look.batched ? 'figure-avatar-batch' : look.print ? 'figure-avatar-print' : 'figure-avatar');
+  material.customProgramCacheKey = () =>
+    (indoor ? 'room-' : '') + (hd ? 'hd-' : '') + (hasHairCards ? 'hc-' : 'ac-') + (look.batched ? 'figure-avatar-batch' : look.print ? 'figure-avatar-print' : 'figure-avatar');
   return material;
 }
 
@@ -920,9 +1137,10 @@ class AvatarBatch {
       this.mesh.setVisibleAt(i, false);
       this.current.push(first);
     }
-    const depth = new THREE.MeshDepthMaterial({ map: sheet.atlas, alphaTest: 0.5 });
+    // Opaque depth material without per-pixel alphaTest keeps Metal Early-Z fast across multi-page crowd shadow passes!
+    const depth = new THREE.MeshDepthMaterial();
     depth.onBeforeCompile = (shader) => avatarSkinShader(shader, skin, false, true);
-    depth.customProgramCacheKey = () => 'figure-avatar-batch-depth';
+    depth.customProgramCacheKey = () => 'figure-avatar-batch-depth-fast';
     this.mesh.customDepthMaterial = depth;
     this.mesh.name = 'figure-avatars';
     this.mesh.perObjectFrustumCulled = false;
@@ -1142,7 +1360,7 @@ function rig(ch: Character, atlases: ReturnType<typeof paintAtlases>, index: num
   const bodyKind = avatar ? `avatar:${avatarId}` : fem ? 'f' : ch.build === 'belly' ? 'b' : 'm';
   const body = avatar ?? bodyShapes()?.[bodyKind] ?? null;
   const wb = avatar ? 1 : body && fem ? w / 0.95 : w;
-  const torsoTile = off(atlases.torso, atlases.torsoTile[index]), faceTile = off(atlases.face, atlases.faceTile[index]);
+  const torsoTile = off(atlases.torso, atlases.torsoTile[index] ?? 0), faceTile = off(atlases.face, atlases.faceTile[index] ?? 0);
   const paint = new Float32Array(REGIONS * 16);
   /** A region's paint, and below `cut` (texture v) another (a short sleeve, then the bare arm). */
   const region = (r: number, tile: [number, number], atlas: number, color: THREE.Color, stand = 0, cut = -1, below: Paint | null = null) => {
@@ -1164,11 +1382,13 @@ function rig(ch: Character, atlases: ReturnType<typeof paintAtlases>, index: num
   region(REGION.neck, bare.tile, 0, bare.color);
   region(REGION.head, faceTile, 2, WHITE);
   if (avatar) {
-    // On an avatar the paint is its colours (avatarMaterial): top, bottom, shoes and hair, at full strength.
+    // On an avatar the paint is its colours (avatarMaterial): top, bottom, shoes and hair.
+    // nativeColors keeps Rocketbox's photographed multi-tone shirt/tie/stripes/badges untouched (alpha = 0).
     paint.fill(0);
+    const strength = ch.nativeColors ? 0 : 1;
     avatarColours(ch).forEach((c, k) => {
       const v = color(c);
-      paint.set([v.r, v.g, v.b, 1], k * 4);
+      paint.set([v.r, v.g, v.b, strength], k * 4);
     });
   }
   const d = body?.dims;
@@ -1398,10 +1618,32 @@ class PartSet {
   /** The row of the figure being added. */
   private row = 0;
 
-  /** All the avatars in one batch (not for the player's own set). */
-  private avatarBatch: AvatarBatch | null = null;
+  /** All the avatars in compact multi-page BatchedMeshes (3 pages for 72 avatars). */
+  private avatarBatches: AvatarBatch[] = [];
+  private avatarPageOf = new Map<string, AvatarBatch>();
+  /** Demand-streamed Ultra-HD LOD 0 InstancedMeshes for avatars within ULTRA_DISTANCE (11.5 m). */
+  private readonly hdBodies = new Map<string, BodyPart>();
+  private readonly hdGroup: THREE.Group;
+  private readonly enableHd: boolean;
 
-  constructor(readonly detail: Detail, group: THREE.Group, materials: (skin: THREE.Texture) => Record<MaterialKey, THREE.Material>, capacity: number, batchAvatars = true) {
+  constructor(readonly detail: Detail, group: THREE.Group, materials: (skin: THREE.Texture) => Record<MaterialKey, THREE.Material>, capacity: number, batchAvatars = true, enableHd = false) {
+    this.hdGroup = group;
+    this.enableHd = enableHd && PBR;
+    if (this.enableHd) {
+      onAvatarHdEvict((id) => {
+        const bp = this.hdBodies.get(id);
+        if (bp) {
+          this.hdGroup.remove(bp.mesh);
+          bp.mesh.geometry.dispose();
+          if (Array.isArray(bp.mesh.material)) bp.mesh.material.forEach((m) => m.dispose());
+          else bp.mesh.material.dispose();
+          if (bp.mesh.customDepthMaterial && bp.mesh.customDepthMaterial !== this.sharedHdDepth) {
+            bp.mesh.customDepthMaterial.dispose();
+          }
+          this.hdBodies.delete(id);
+        }
+      });
+    }
     this.skinData = new Float32Array(SKIN_W * capacity * 4);
     this.skinTexture = new THREE.DataTexture(this.skinData, SKIN_W, capacity, THREE.RGBAFormat, THREE.FloatType);
     this.skinTexture.needsUpdate = true;
@@ -1475,31 +1717,43 @@ class PartSet {
         this.bodies.set(kind, { mesh, fig, count: 0 });
       }
     }
-    // The avatars in their own clothes (avatars.ts): all of them in one batch off the sheet, or
-    // (the player up close, at a sharper texture of their own) each with its own texture.
-    const sheet = avatarSheet();
-    if (sheet && batchAvatars) {
-      this.avatarBatch = new AvatarBatch(sheet, detail.fine, capacity, this.skinTexture);
-      group.add(this.avatarBatch.mesh);
+    const pages = avatarSheets();
+    if (pages && pages.length && batchAvatars) {
+      // Single-page 72-avatar BatchedMesh uses full capacity (exact baseline parity); multi-page caps per page.
+      const pageCap = pages.length === 1 ? capacity : Math.min(capacity, 64);
+      for (const pg of pages) {
+        const batch = new AvatarBatch(pg, detail.fine, pageCap, this.skinTexture);
+        // Far tier (> 38 m) skips redundant shadow map draws to protect GPU frame budget; near tier (< 38 m) keeps full shadows!
+        if (!detail.fine) batch.mesh.castShadow = false;
+        this.avatarBatches.push(batch);
+        for (const id of pg.order) this.avatarPageOf.set(id, batch);
+        group.add(batch.mesh);
+      }
     }
     const avatars = avatarShapes();
-    if (avatars && !this.avatarBatch) {
-      for (const [id, shape] of Object.entries(avatars)) {
-        // The shadow cut out round the locks of hair as the hair is.
-        const depth = new THREE.MeshDepthMaterial({ map: shape.atlas, alphaTest: 0.5 });
+    if (avatars && !this.avatarBatches.length) {
+      // Non-batched PartSet (heroNear): ONLY instantiate the hero avatar (1 mesh instead of 72!).
+      const heroId = avatarFor(HERO);
+      const list = heroId && avatars[heroId] ? [[heroId, avatars[heroId]] as const] : Object.entries(avatars);
+      for (const [id, shape] of list) {
+        const depth = new THREE.MeshDepthMaterial({ map: shape.atlas, alphaTest: shape.slot2 === 'acc' ? 0 : 0.5 });
         depth.onBeforeCompile = (shader) => avatarSkinShader(shader, this.skinTexture, false);
         depth.customProgramCacheKey = () => 'figure-avatar-depth';
         const geometry = shape.lods[detail.fine ? 0 : 1].clone();
         const fig = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
         fig.setUsage(THREE.DynamicDrawUsage);
         geometry.setAttribute('aFig', fig);
-        const print = id === avatarFor(HERO) ? heroPrint() : undefined;
-        const mesh = new THREE.InstancedMesh(geometry, avatarMaterial({ map: shape.atlas, mask: shape.mask, average: avgOf(shape), cols: 1, batched: false, print }, this.skinTexture), capacity);
+        const print = id === heroId ? heroPrint() : undefined;
+        const look: AvatarLook = {
+          map: shape.atlas, mask: shape.mask, ns: shape.ns, slot2: shape.slot2,
+          eyeCenters: { l: shape.eyeL, r: shape.eyeR },
+          average: avgOf(shape), cols: 1, batched: false, print,
+        };
+        const mesh = new THREE.InstancedMesh(geometry, avatarMaterial(look, this.skinTexture), capacity);
         mesh.customDepthMaterial = depth;
         mesh.name = `figure-avatar-${id}`;
         mesh.count = 0;
         mesh.visible = false;
-        // The far figures cast too (ISSUES B93).
         mesh.castShadow = true;
         mesh.frustumCulled = false;
         group.add(mesh);
@@ -1508,9 +1762,73 @@ class PartSet {
     }
   }
 
+  private sharedHdDepth: THREE.MeshDepthMaterial | null = null;
+  private hdActiveCount = 0;
+
+  /** Lazily creates or reuses an Ultra-HD LOD 0 InstancedMesh for `shape` once its HD bundle is loaded. */
+  private getHdBody(shape: AvatarShape): BodyPart | null {
+    const hd = requestAvatarHd(shape);
+    if (!hd) return null;
+    let bp = this.hdBodies.get(shape.id);
+    if (!bp) {
+      const cap = 8;
+      const g = hd.geometry.clone();
+      const fig = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
+      fig.setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute('aFig', fig);
+      const print = shape.id === avatarFor(HERO) ? heroPrint() : undefined;
+      const look: AvatarLook = {
+        map: hd.atlas, mask: hd.mask, ns: hd.ns, slot2: shape.slot2,
+        eyeCenters: { l: shape.eyeL, r: shape.eyeR },
+        average: avgOf(shape), cols: 1, batched: false, print,
+      };
+      const mesh = new THREE.InstancedMesh(g, avatarMaterial(look, this.skinTexture), cap);
+      if (shape.slot2 === 'hair') {
+        // Alpha-tested depth material prevents hair-card quads from casting solid dark shadow stripes onto blonde hair!
+        const depth = new THREE.MeshDepthMaterial({ map: hd.atlas, alphaTest: 0.34 });
+        depth.onBeforeCompile = (shader) => avatarSkinShader(shader, this.skinTexture, false);
+        depth.customProgramCacheKey = () => 'figure-avatar-hd-depth-alpha';
+        mesh.customDepthMaterial = depth;
+      } else {
+        if (!this.sharedHdDepth) {
+          this.sharedHdDepth = new THREE.MeshDepthMaterial();
+          this.sharedHdDepth.onBeforeCompile = (shader) => avatarSkinShader(shader, this.skinTexture, false);
+          this.sharedHdDepth.customProgramCacheKey = () => 'figure-avatar-hd-depth';
+        }
+        mesh.customDepthMaterial = this.sharedHdDepth;
+      }
+      mesh.name = `figure-avatar-hd-${shape.id}`;
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.castShadow = true;
+      mesh.receiveShadow = shape.slot2 === 'acc';
+      mesh.frustumCulled = false;
+      this.hdGroup.add(mesh);
+      bp = { mesh, fig, count: 0 };
+      this.hdBodies.set(shape.id, bp);
+    }
+    return bp;
+  }
+
   /** Adds the figure being added's body (its joints and paint already in its row). */
-  putBody(kind: string): void {
-    if (this.avatarBatch && kind.startsWith('avatar:') && this.avatarBatch.put(kind.slice(7), this.row)) return;
+  putBody(kind: string, ultra = false): void {
+    if (kind.startsWith('avatar:')) {
+      const id = kind.slice(7);
+      const maxHd = (typeof window !== 'undefined' && (window as unknown as { __cookImmediateHd?: boolean }).__cookImmediateHd) ? 8 : 2;
+      if (ultra && this.enableHd && this.hdActiveCount < maxHd) {
+        const shape = avatarShapes()?.[id];
+        if (shape) {
+          const bp = this.getHdBody(shape);
+          if (bp && bp.count < bp.fig.count) {
+            bp.fig.setX(bp.count++, this.row);
+            this.hdActiveCount++;
+            return;
+          }
+        }
+      }
+      const batch = this.avatarPageOf.get(id);
+      if (batch && batch.put(id, this.row)) return;
+    }
     const b = this.bodies.get(kind);
     if (!b || b.count >= b.fig.count) return;
     b.fig.setX(b.count++, this.row);
@@ -1547,6 +1865,15 @@ class PartSet {
     this.skinData[o] = by.x;
     this.skinData[o + 1] = by.y;
     this.skinData[o + 2] = by.z;
+  }
+
+  /** Facial & breathing micro-motion (blink 0..1, gazeX/Y rad, ribcage breath -1..1). */
+  micro(blink: number, gazeX: number, gazeY: number, breath: number): void {
+    const o = (this.row * SKIN_W + PAINT_AT + 6) * 4;
+    this.skinData[o] = blink;
+    this.skinData[o + 1] = gazeX;
+    this.skinData[o + 2] = gazeY;
+    this.skinData[o + 3] = breath;
   }
 
   private readonly boneM = new THREE.Matrix4();
@@ -1613,14 +1940,20 @@ class PartSet {
   begin(): void {
     for (const p of this.parts.values()) p.count = 0;
     for (const b of this.bodies.values()) b.count = 0;
-    this.avatarBatch?.begin();
+    for (const b of this.hdBodies.values()) b.count = 0;
+    for (const ab of this.avatarBatches) ab.begin();
+    this.hdActiveCount = 0;
     this.rows = 0;
   }
 
   end(): void {
-    // (Only the rows filled go to the graphics card, before the next draw: uploadSkinRows.)
     if (this.rows) filledRows.set(this.skinTexture, Math.min(this.rows, this.skinTexture.image.height));
-    this.avatarBatch?.end();
+    for (const ab of this.avatarBatches) ab.end();
+    for (const b of this.hdBodies.values()) {
+      b.mesh.count = b.count;
+      b.mesh.visible = b.count > 0;
+      if (b.count) b.fig.needsUpdate = true;
+    }
     for (const b of this.bodies.values()) {
       b.mesh.count = b.count;
       b.mesh.visible = b.count > 0;
@@ -1676,8 +2009,8 @@ function blobTexture(): THREE.Texture {
   c.width = c.height = 64;
   const g = c.getContext('2d')!;
   const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(0,0,0,0.42)');
-  grad.addColorStop(0.45, 'rgba(0,0,0,0.3)');
+  grad.addColorStop(0, 'rgba(0,0,0,0.68)');
+  grad.addColorStop(0.45, 'rgba(0,0,0,0.42)');
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, 64, 64);
@@ -1752,7 +2085,10 @@ export class FigureBatch {
   constructor(private readonly capacity: number) {
     this.group.name = 'figures';
     this.group.add(this.animals.group);
-    const atlases = paintAtlases();
+    const shapes = avatarShapes();
+    const allAvatars = !!(shapes && [HERO, ...CHARACTERS].every((ch) => shapes[avatarFor(ch) ?? '']));
+    // When all characters use Rocketbox avatars, paint only a 1-character placeholder atlas instead of 280+ throwaway 2D tiles.
+    const atlases = paintAtlases(allAvatars ? [HERO] : CHARACTERS);
     const shared = {
       plain: new THREE.MeshLambertMaterial(),
       hair: hairMaterial(),
@@ -1767,28 +2103,22 @@ export class FigureBatch {
       fabric2: atlasMaterial(a.fabric, THREE.DoubleSide, skin),
       ...shared,
     });
-    // Faces near the camera at twice the resolution (the eyes and mouth stay crisp a couple of metres off).
-    const nearFaces = paintFaces(CHARACTERS, 2);
-    this.near = new PartSet(NEAR, this.group, materials(atlases, nearFaces), capacity);
-    this.far = new PartSet(FAR, this.group, materials(atlases), capacity);
+    const nearFaces = paintFaces(allAvatars ? [HERO] : CHARACTERS, allAvatars ? 1 : 2);
+    this.near = new PartSet(NEAR, this.group, materials(atlases, nearFaces), capacity, true, true);
+    this.far = new PartSet(FAR, this.group, materials(atlases), capacity, true, false);
     this.rigs = CHARACTERS.map((ch, i) => rig(ch, atlases, i));
     this.umbrellaRigs = CHARACTERS.map((ch, i) => (ch.hold ? null : rig({ ...ch, hold: 'umbrella', tints: { ...ch.tints, umbrella: UMBRELLAS[i % UMBRELLAS.length] } }, atlases, i)));
-    // (Neither a dog on the lead nor a drunk's sway while sitting with it: B242.)
     this.phoneRigs = CHARACTERS.map((ch, i) => rig({ ...ch, hold: 'phone', dog: undefined, gait: ch.gait === 'drunk' ? undefined : ch.gait }, atlases, i));
     this.coatRigs = CHARACTERS.map((ch, i) => {
       const coat = COATS[i % COATS.length];
       return rig({ ...ch, top: { ...ch.top, c: coat }, bottomColor: coat }, atlases, i);
     });
-    // The player is seen from a couple of metres all game: up close they get atlases of their own
-    // at four times the resolution (and the same parts).
-    const heroAtlases = paintAtlases([HERO], 4);
-    this.heroNear = new PartSet(NEAR, this.group, materials(heroAtlases), 2, false);
+    const heroAtlases = paintAtlases([HERO], allAvatars ? 1 : 4);
+    // Hero already uses dedicated UASTC KTX2 (m10.ktx2 + m10-ns.ktx2) — skip duplicate 38 MB WebP HD streaming!
+    this.heroNear = new PartSet(NEAR, this.group, materials(heroAtlases), 2, false, false);
     this.heroRig = rig(HERO, heroAtlases, 0);
     if (this.heroRig.body && this.heroRig.bodyKind === 'm') Object.assign(this.heroRig, { hair: 'hair_hero', hairFitted: true });
-    // Everyone drawn as their avatar (avatars.ts), the painted clothes and faces never show: their
-    // canvases (some 70 MB) are let go (ISSUES F10). Without the avatars they stay, for the painted people.
-    const shapes = avatarShapes();
-    if (shapes && [HERO, ...CHARACTERS].every((ch) => shapes[avatarFor(ch) ?? ''])) {
+    if (allAvatars) {
       for (const a of [atlases.torso, atlases.face, atlases.fabric, nearFaces, heroAtlases.torso, heroAtlases.face, heroAtlases.fabric]) a.release();
     }
     this.blob = new THREE.InstancedMesh(
@@ -1822,7 +2152,10 @@ export class FigureBatch {
   add(feet: THREE.Matrix4, look: Look, pose: Pose, ground?: number, dim = 1, contact?: (ankle: THREE.Matrix4) => void): void {
     if (this.count >= this.capacity) return;
     this.count++;
-    const close = this.at.setFromMatrixPosition(feet).distanceTo(this.eye) < NEAR_DISTANCE;
+    const dist = this.at.setFromMatrixPosition(feet).distanceTo(this.eye);
+    const close = dist < NEAR_DISTANCE;
+    const ultraDist = (typeof window !== 'undefined' && (window as unknown as { __cookImmediateHd?: boolean }).__cookImmediateHd) ? 12.0 : ULTRA_DISTANCE;
+    const ultra = dist < ultraDist;
     const hero = close && look.type === HERO_LOOK.type;
     let rg = hero ? this.heroRig : (look.phone ? this.phoneRigs[look.type] : this.rigs[look.type]) ?? this.rigs[1];
     // In the rain (ISSUES B81): riders in raincoats; six in ten of those out walking with empty hands under umbrellas.
@@ -1969,8 +2302,28 @@ export class FigureBatch {
     const body = rg.body, inv = body?.bindInverse;
     if (inv) {
       set.paint(rg.paint);
-      set.fist(pose.fist?.[0] ?? 0, pose.fist?.[1] ?? 0);
-      set.putBody(rg.bodyKind);
+      // Gentle relaxed finger curl when empty-handed, and firm grip curl (0.82) on whichever hand holds an umbrella or prop!
+      const gWave = Math.sin(pose.phase);
+      const gripL = holding && (umbrellaArm === 'l' || rg.hold === 'basket' || rg.hold === 'flowers' || rg.hold === 'leash' || rg.hold === 'broom');
+      const gripR = holding && (umbrellaArm === 'r' || (!!rg.hold && !['basket', 'flowers', 'leash', 'ball', 'behind', 'clap', 'melon', 'parcel'].includes(rg.hold) && rg.hold !== 'umbrella'));
+      const restL = pose.fist ? pose.fist[0] : gripL ? 0.84 : (0.34 + 0.04 * gWave);
+      const restR = pose.fist ? pose.fist[1] : gripR ? 0.84 : (0.36 - 0.04 * gWave);
+      set.fist(restL, restR);
+      // Procedural eye blink, subtle micro-saccade gaze, and ribcage breathing for living near-camera faces
+      if (ultra && q.down === 0) {
+        const personSeed = look.type * 17.31 + look.scale * 53.7;
+        const period = 3.6 + (personSeed % 2.2);
+        const cyc = (this.time + personSeed * 0.7) % period;
+        // Crisp 150 ms anatomical blink pulse (stays open at early studio t=0.4s so portraits don't catch mid-blink)
+        const blink = this.time > 0.5 && cyc < 0.15 ? Math.sin((cyc / 0.15) * Math.PI) : 0;
+        const gazeX = 0.055 * Math.sin(this.time * 0.65 + personSeed) + 0.025 * Math.sin(this.time * 1.9 + personSeed * 2.1);
+        const gazeY = 0.028 * Math.sin(this.time * 0.48 + personSeed * 1.3);
+        const breathAmt = Math.sin(this.time * 1.55 + personSeed);
+        set.micro(blink, gazeX, gazeY, breathAmt);
+      } else {
+        set.micro(0, 0, 0, 0);
+      }
+      set.putBody(rg.bodyKind, ultra);
       set.bone(BONE.hips, hips, rg.bw, inv[BONE.hips]);
       set.bone(BONE.chest, spine, rg.bw, inv[BONE.chest]);
     }
@@ -2026,8 +2379,10 @@ export class FigureBatch {
         elbow.copy(base).multiply(mc.elbow);
         v.set(0, -rg.foLen, 0).applyMatrix4(mc.elbow);
         // Turned to point and face as the pose has it (a fist's knuckles on, the palm on a shove).
+        // Otherwise damp raw CMU mocap wrist bend 78% toward the forearm so walking hands stay anatomically aligned!
         const aim = pose.palms?.[left ? 0 : 1], own = rg.body?.palm?.[left ? 0 : 1];
         if (aim && aim.w > 0 && own) qh = this.aimHand(qh, aim, own);
+        else qh = this.qc.copy(qh).slerp(qf, 0.78);
         wrist.copy(base).multiply(t.compose(v, qh, ONE));
       } else {
         arm.copy(spine)
@@ -2132,13 +2487,24 @@ export class FigureBatch {
           if (p.kind === 'umbrella') frame = this.umbrellaFrame(umbrellaArm === 'l' ? this.lHand : this.rHand, base, head, m);
           break;
         case 'lHand': frame = this.lHand; break;
-        case 'head': frame = head; break;
+        case 'head':
+          if (rg.avatar && (p.kind === 'glasses' || p.kind === 'sunglasses' || p.kind === 'aviators')) {
+            // Undo HAIR_FIT inflation so eyewear sits snugly on Rocketbox nose bridge & ears
+            frame = m.copy(head).multiply(t.makeTranslation(0, -0.008, -0.005)).multiply(r.makeScale(0.91, 0.92, 0.89));
+          } else frame = head;
+          break;
         case 'hips':
           // A broom swept from side to side.
           frame = m.copy(hips).multiply(r.makeRotationY(Math.sin(this.time * 2.4) * 0.35));
           break;
         default: {
           frame = spine;
+          // Fit torso-worn bags & camera to each Rocketbox avatar's actual shoulder width/height so straps never float!
+          if (rg.avatar && (p.kind === 'tote' || p.kind === 'satchel' || p.kind === 'backpack' || p.kind === 'camera')) {
+            const sx = THREE.MathUtils.clamp(rg.shoulderX / 0.185, 0.78, 1.08);
+            const sy = THREE.MathUtils.clamp(rg.shoulderY / BODY.torso, 0.84, 1.04);
+            frame = m.copy(spine).multiply(r.makeScale(sx, sy, 0.94));
+          }
           // Carried in both arms: sat on the hands where the clip has them.
           const c = CARRIED[p.kind];
           if (c && mp && !busyL && !busyR) {

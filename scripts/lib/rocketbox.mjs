@@ -42,7 +42,8 @@ export function joints(body) {
     upperR: at('R_UpperArm'), foreR: at('R_Forearm'), handR: at('R_Hand'), fingersR: at('R_Finger2'),
     thighL: at('L_Thigh'), shinL: at('L_Calf'), footL: at('L_Foot'), toeL: at('L_Toe0'),
     thighR: at('R_Thigh'), shinR: at('R_Calf'), footR: at('R_Foot'), toeR: at('R_Toe0'),
-    neck: at('Neck'), eyes: mid(at('LEye'), at('REye')), eyeL: at('LEye'), nose: at('MNose'), lip: at('MUpperLip'),
+    neck: at('Neck'), eyes: mid(at('LEye'), at('REye')), eyeL: at('LEye'), eyeR: at('REye'), nose: at('MNose'), lip: at('MUpperLip'),
+    spine: at('Spine1'),
   };
   // The skull: its crown, the chin below the lips, the back of the head, the front of the forehead,
   // and its sides above the ears.
@@ -93,7 +94,9 @@ export function simplify(body, w, tris) {
     for (let k = 0; k < 3; k++) attr[i * stride + k] = body.nor[i * 3 + k];
     if (uv) { attr[i * stride + 3] = uv[i * 2]; attr[i * stride + 4] = uv[i * 2 + 1]; }
   }
-  const [index] = MeshoptSimplifier.simplifyWithAttributes(body.index, body.pos, 3, attr, stride, uv ? [0.25, 0.25, 0.25, 1, 1] : [0.25, 0.25, 0.25], null, tris * 3, 0.05, []);
+  const [index] = tris >= body.index.length / 3
+    ? [body.index]
+    : MeshoptSimplifier.simplifyWithAttributes(body.index, body.pos, 3, attr, stride, uv ? [0.25, 0.25, 0.25, 1, 1] : [0.25, 0.25, 0.25], null, tris * 3, 0.05, []);
   const remap = new Int32Array(n).fill(-1);
   const order = [];
   for (const v of index) if (remap[v] < 0) { remap[v] = order.length; order.push(v); }
@@ -106,6 +109,7 @@ export function simplify(body, w, tris) {
     if (flex) flex[i] = body.flex[v];
     if (tex) for (let k = 0; k < 2; k++) tex[i * 2 + k] = Math.round(Math.min(1, Math.max(0, uv[v * 2 + k])) * 65535);
     for (let k = 0; k < 3; k++) nor[i * 4 + k] = Math.round(body.nor[v * 3 + k] * 127);
+    nor[i * 4 + 3] = body.faceTag ? body.faceTag[v] : 0;
     bi.set(w.idx.subarray(v * 4, v * 4 + 4), i * 4);
     bw.set(w.wt.subarray(v * 4, v * 4 + 4), i * 4);
   });

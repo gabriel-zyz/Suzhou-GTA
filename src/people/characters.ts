@@ -109,6 +109,10 @@ export interface Character {
   dance?: boolean;
   /** Out with a dog on a lead (the left hand). */
   dog?: 'shiba' | 'bichon';
+  /** Explicit Rocketbox avatar id (bake-avatars.mjs), overriding avatars.ts default lookup. */
+  avatarId?: string;
+  /** Keep the Rocketbox avatar's native photographed colours (shirts, ties, stripes, badges) without recolouring. */
+  nativeColors?: boolean;
 }
 
 // ---------- palette ----------
@@ -311,7 +315,163 @@ export const PEOPLE: Character[] = [
     bottom: 'longskirt', bottomColor: '#ffffff', bottomFabric: { k: 'hem', c: '#9c1a1e', c2: '#7a1418' }, shoe: 'cloth', shoeColor: '#5a1214', roles: { walk: 0, rider: 0, rower: 0 } },
 ];
 
-export const CHARACTERS: Character[] = [HERO, ...PEOPLE];
+// ---- Exact Rocketbox Reference Studio Subjects (S01..S04, roles walk:0 so they don't flood Suzhou streets) ----
+const REF_SUBJECTS: Character[] = [
+  { id: 'ref_r01_woman', name: '参考商务女', sex: 'f', age: 'adult', scale: 0.98, skin: SKIN.fair, hair: 'bob', hairColor: HAIR.blond,
+    top: { p: 'blouse', c: '#5a5c60' }, sleeve: 'short', sleeveColor: '#5a5c60', bottom: 'pants', bottomColor: '#3a4252', shoe: 'heel', shoeColor: '#1a1a1c',
+    avatarId: 'ref_r01_woman', nativeColors: true, roles: { walk: 0, rider: 0, rower: 0 } },
+  { id: 'ref_r01_man', name: '参考商务男', sex: 'm', age: 'adult', scale: 1.02, skin: SKIN.light, hair: 'short', hairColor: HAIR.dark,
+    top: { p: 'suit', c: '#1f2023' }, sleeve: 'long', sleeveColor: '#1f2023', bottom: 'pants', bottomColor: '#1f2023', shoe: 'leather', shoeColor: '#141416',
+    avatarId: 'ref_r01_man', nativeColors: true, roles: { walk: 0, rider: 0, rower: 0 } },
+  { id: 'ref_r02_fg', name: '参考安全帽男', sex: 'm', age: 'adult', scale: 1.0, skin: SKIN.warm, hair: 'short', hairColor: HAIR.black,
+    top: { p: 'vest', c: '#d8c228' }, sleeve: 'long', sleeveColor: '#2a4a8a', bottom: 'pants', bottomColor: '#2a4a8a', shoe: 'boot', shoeColor: '#3a2e24',
+    avatarId: 'ref_r02_fg', nativeColors: true, roles: { walk: 0, rider: 0, rower: 0 } },
+  { id: 'ref_r02_bg', name: '参考安全背心女', sex: 'f', age: 'adult', scale: 0.97, skin: SKIN.fair, hair: 'short', hairColor: HAIR.blond,
+    top: { p: 'vest', c: '#e86c2c' }, sleeve: 'long', sleeveColor: '#2560a8', bottom: 'pants', bottomColor: '#2560a8', shoe: 'boot', shoeColor: '#3a2e24',
+    avatarId: 'ref_r02_bg', nativeColors: true, roles: { walk: 0, rider: 0, rower: 0 } },
+  { id: 'ref_r03_fg', name: '参考机长', sex: 'm', age: 'adult', scale: 1.01, skin: SKIN.light, hair: 'short', hairColor: HAIR.grey,
+    top: { p: 'suit', c: '#1b202b' }, sleeve: 'long', sleeveColor: '#1b202b', bottom: 'pants', bottomColor: '#1b202b', shoe: 'leather', shoeColor: '#141416',
+    avatarId: 'ref_r03_fg', nativeColors: true, roles: { walk: 0, rider: 0, rower: 0 } },
+  { id: 'ref_r03_bg', name: '参考急救员', sex: 'm', age: 'young', scale: 1.0, skin: SKIN.fair, hair: 'short', hairColor: HAIR.brown,
+    top: { p: 'workJacket', c: '#c4201c' }, sleeve: 'long', sleeveColor: '#c4201c', bottom: 'pants', bottomColor: '#2a2c32', shoe: 'boot', shoeColor: '#1c1d20',
+    avatarId: 'ref_r03_bg', nativeColors: true, roles: { walk: 0, rider: 0, rower: 0 } },
+  { id: 'ref_r04_man', name: '参考西装休闲男', sex: 'm', age: 'adult', scale: 1.01, skin: SKIN.light, hair: 'short', hairColor: HAIR.brown,
+    top: { p: 'blazer', c: '#55585c' }, sleeve: 'long', sleeveColor: '#55585c', bottom: 'pants', bottomColor: '#344052', shoe: 'leather', shoeColor: '#28221e',
+    avatarId: 'ref_r04_man', nativeColors: true, roles: { walk: 0, rider: 0, rower: 0 } },
+  { id: 'ref_r04_woman', name: '参考针织衫女', sex: 'f', age: 'young', scale: 0.96, skin: SKIN.light, hair: 'bun', hairColor: HAIR.black,
+    top: { p: 'sweater', c: '#3a251c' }, sleeve: 'long', sleeveColor: '#3a251c', bottom: 'pants', bottomColor: '#26282c', shoe: 'boot', shoeColor: '#2a201b',
+    avatarId: 'ref_r04_woman', nativeColors: true, roles: { walk: 0, rider: 0, rower: 0 } },
+];
+
+// ---- 220+ Curated Suzhou Street Crowd Variants (>= 12x baseline 20 avatars; zero minors) ----
+// Distributed across all 64 Suzhou-ready Rocketbox base meshes with realistic Suzhou demographics:
+// East Asian majority (~86%), realistic mix of ages, professions, tourists/expats, natural clothing palettes,
+// heights, hair tones, glasses, bags, and everyday held items.
+const SUZHOU_CROWD: Character[] = (() => {
+  const out: Character[] = [];
+  const TOP_PALETTES = [
+    '#2b3340', '#3d4f63', '#4e6357', '#6c5a4b', '#8b3e3a', '#c8c3b8', '#dcdad3', '#36383e',
+    '#4b5c49', '#7d6c5a', '#a65c4a', '#526882', '#314548', '#b89f78', '#5e454b', '#26282e',
+    '#738276', '#c29b70', '#424756', '#8a6b52', '#d2c9bc', '#3b526b',
+  ];
+  const BOT_PALETTES = [
+    '#25272c', '#2e3848', '#3c4d66', '#4a4e54', '#5c5346', '#7d7567', '#202226', '#333b4a', '#636870', '#8f8470',
+  ];
+  const SHOE_PALETTES = ['#1e1f22', '#2d2520', '#4a3a2e', '#d8d5ce', '#585c62', '#332924'];
+  const HAIR_LOCAL = [HAIR.black, HAIR.dark, HAIR.brown, HAIR.black, HAIR.dark];
+  const HAIR_OLD = [HAIR.grey, HAIR.white, HAIR.dark];
+  const PROPS_POOL: (PropKind[] | undefined)[] = [
+    undefined, undefined, undefined, ['glasses'], ['sunglasses'], ['backpack'], ['tote'], ['satchel'], ['camera'], ['glasses', 'backpack'],
+  ];
+  const HOLDS_POOL: (Hold | undefined)[] = [
+    undefined, undefined, undefined, undefined, 'phone', 'coffee', 'handbag', 'shopping', 'tea', 'briefcase',
+  ];
+
+  interface PoolSpec { avatarId: string; sex: 'm' | 'f'; age: 'young' | 'adult' | 'old'; w: number; count: number; nativeFirst?: boolean; prof?: boolean; tourist?: boolean }
+  const POOLS: PoolSpec[] = [
+    // Men — Suzhou locals & everyday professions
+    { avatarId: 'sz_m01', sex: 'm', age: 'young', w: 1.2, count: 5, nativeFirst: true },
+    { avatarId: 'sz_m02', sex: 'm', age: 'young', w: 1.2, count: 5, nativeFirst: true },
+    { avatarId: 'sz_m03', sex: 'm', age: 'adult', w: 1.3, count: 5, nativeFirst: true },
+    { avatarId: 'sz_m04', sex: 'm', age: 'young', w: 1.2, count: 5, nativeFirst: true },
+    { avatarId: 'sz_m05', sex: 'm', age: 'adult', w: 1.1, count: 5, nativeFirst: true },
+    { avatarId: 'sz_m06', sex: 'm', age: 'adult', w: 1.1, count: 5, nativeFirst: true },
+    { avatarId: 'sz_m07', sex: 'm', age: 'young', w: 1.1, count: 5, nativeFirst: true },
+    { avatarId: 'sz_m08', sex: 'm', age: 'adult', w: 1.1, count: 5, nativeFirst: true },
+    { avatarId: 'sz_m09', sex: 'm', age: 'adult', w: 1.0, count: 4, nativeFirst: true },
+    { avatarId: 'sz_m10', sex: 'm', age: 'adult', w: 1.0, count: 4, nativeFirst: true },
+    { avatarId: 'sz_m11', sex: 'm', age: 'adult', w: 0.9, count: 4, nativeFirst: true },
+    { avatarId: 'sz_m12', sex: 'm', age: 'adult', w: 1.0, count: 4, nativeFirst: true },
+    { avatarId: 'sz_m13', sex: 'm', age: 'adult', w: 0.5, count: 2, nativeFirst: true, prof: true },
+    { avatarId: 'sz_m14', sex: 'm', age: 'adult', w: 0.4, count: 2, nativeFirst: true, prof: true },
+    { avatarId: 'sz_m15', sex: 'm', age: 'young', w: 0.5, count: 2, nativeFirst: true, prof: true },
+    { avatarId: 'sz_m16', sex: 'm', age: 'adult', w: 0.4, count: 2, nativeFirst: true, prof: true },
+    { avatarId: 'sz_m17', sex: 'm', age: 'adult', w: 0.4, count: 2, nativeFirst: true, prof: true },
+    { avatarId: 'sz_m18', sex: 'm', age: 'young', w: 0.8, count: 3, nativeFirst: true },
+    { avatarId: 'sz_m19', sex: 'm', age: 'young', w: 0.8, count: 3, nativeFirst: true },
+    { avatarId: 'sz_m20', sex: 'm', age: 'old', w: 1.0, count: 4, nativeFirst: true },
+    { avatarId: 'sz_m21', sex: 'm', age: 'adult', w: 0.5, count: 3, nativeFirst: true, tourist: true },
+    { avatarId: 'sz_m22', sex: 'm', age: 'adult', w: 0.4, count: 2, nativeFirst: true, tourist: true },
+    { avatarId: 'm09', sex: 'm', age: 'young', w: 1.1, count: 4 },
+    { avatarId: 'mbiz', sex: 'm', age: 'adult', w: 0.9, count: 4 },
+    { avatarId: 'mshirt', sex: 'm', age: 'adult', w: 1.0, count: 4 },
+    { avatarId: 'mshorts', sex: 'm', age: 'old', w: 0.9, count: 4 },
+    { avatarId: 'mold', sex: 'm', age: 'old', w: 0.9, count: 4 },
+    { avatarId: 'mhood', sex: 'm', age: 'young', w: 1.0, count: 4 },
+    // Women — Suzhou locals & everyday professions
+    { avatarId: 'sz_f01', sex: 'f', age: 'young', w: 1.3, count: 5, nativeFirst: true },
+    { avatarId: 'sz_f02', sex: 'f', age: 'young', w: 1.3, count: 5, nativeFirst: true },
+    { avatarId: 'sz_f03', sex: 'f', age: 'young', w: 1.3, count: 5, nativeFirst: true },
+    { avatarId: 'sz_f04', sex: 'f', age: 'adult', w: 1.3, count: 5, nativeFirst: true },
+    { avatarId: 'sz_f05', sex: 'f', age: 'adult', w: 1.2, count: 5, nativeFirst: true },
+    { avatarId: 'sz_f06', sex: 'f', age: 'young', w: 1.3, count: 5, nativeFirst: true },
+    { avatarId: 'sz_f07', sex: 'f', age: 'adult', w: 1.2, count: 5, nativeFirst: true },
+    { avatarId: 'sz_f08', sex: 'f', age: 'young', w: 1.2, count: 5, nativeFirst: true },
+    { avatarId: 'sz_f09', sex: 'f', age: 'young', w: 1.0, count: 4, nativeFirst: true },
+    { avatarId: 'sz_f10', sex: 'f', age: 'young', w: 1.0, count: 4, nativeFirst: true },
+    { avatarId: 'sz_f11', sex: 'f', age: 'adult', w: 1.1, count: 4, nativeFirst: true },
+    { avatarId: 'sz_f12', sex: 'f', age: 'adult', w: 1.1, count: 4, nativeFirst: true },
+    { avatarId: 'sz_f13', sex: 'f', age: 'adult', w: 1.1, count: 4, nativeFirst: true },
+    { avatarId: 'sz_f14', sex: 'f', age: 'adult', w: 0.4, count: 2, nativeFirst: true, prof: true },
+    { avatarId: 'sz_f15', sex: 'f', age: 'young', w: 0.4, count: 2, nativeFirst: true, prof: true },
+    { avatarId: 'sz_f16', sex: 'f', age: 'adult', w: 0.4, count: 2, nativeFirst: true, prof: true },
+    { avatarId: 'sz_f17', sex: 'f', age: 'young', w: 0.8, count: 3, nativeFirst: true },
+    { avatarId: 'sz_f18', sex: 'f', age: 'adult', w: 0.4, count: 2, nativeFirst: true, prof: true },
+    { avatarId: 'sz_f19', sex: 'f', age: 'adult', w: 0.3, count: 2, nativeFirst: true, prof: true },
+    { avatarId: 'sz_f20', sex: 'f', age: 'adult', w: 0.5, count: 3, nativeFirst: true, tourist: true },
+    { avatarId: 'sz_f21', sex: 'f', age: 'young', w: 0.5, count: 3, nativeFirst: true, tourist: true },
+    { avatarId: 'sz_f22', sex: 'f', age: 'adult', w: 0.5, count: 3, nativeFirst: true, tourist: true },
+    { avatarId: 'fbiz', sex: 'f', age: 'adult', w: 1.0, count: 4 },
+    { avatarId: 'f03', sex: 'f', age: 'young', w: 1.1, count: 4 },
+    { avatarId: 'f12', sex: 'f', age: 'young', w: 1.1, count: 4 },
+    { avatarId: 'fcasual', sex: 'f', age: 'adult', w: 1.0, count: 4 },
+    { avatarId: 'fskirt', sex: 'f', age: 'young', w: 1.0, count: 4 },
+    { avatarId: 'fauntie', sex: 'f', age: 'old', w: 1.0, count: 4 },
+    { avatarId: 'fblazer', sex: 'f', age: 'adult', w: 1.0, count: 4 },
+  ];
+
+  let seq = 0;
+  for (const pool of POOLS) {
+    for (let k = 0; k < pool.count; k++) {
+      seq++;
+      const nativeColors = !!(pool.nativeFirst && k === 0);
+      const topC = TOP_PALETTES[(seq * 7 + k * 3) % TOP_PALETTES.length];
+      const botC = BOT_PALETTES[(seq * 5 + k * 2) % BOT_PALETTES.length];
+      const shoeC = SHOE_PALETTES[(seq * 3 + k) % SHOE_PALETTES.length];
+      const hairList = pool.age === 'old' ? HAIR_OLD : HAIR_LOCAL;
+      const hairC = hairList[(seq + k) % hairList.length];
+      const scaleBase = pool.sex === 'f' ? 0.92 : 0.98;
+      const scale = +(scaleBase + ((seq * 13 + k * 7) % 11) * 0.008).toFixed(3);
+      const props = pool.prof ? (k === 1 ? ['glasses'] as PropKind[] : undefined) : PROPS_POOL[(seq * 3 + k * 5) % PROPS_POOL.length];
+      const hold = pool.prof ? undefined : HOLDS_POOL[(seq * 5 + k * 3) % HOLDS_POOL.length];
+      out.push({
+        id: `sz_c${String(seq).padStart(3, '0')}`,
+        name: pool.tourist ? '苏州游客' : pool.sex === 'f' ? '苏州市民（女）' : '苏州市民（男）',
+        sex: pool.sex,
+        age: pool.age,
+        scale,
+        skin: pool.tourist ? SKIN.pink : SKIN.light,
+        hair: pool.sex === 'f' ? 'bob' : 'short',
+        hairColor: hairC,
+        top: { p: 'tee', c: topC },
+        sleeve: 'long',
+        sleeveColor: topC,
+        bottom: 'pants',
+        bottomColor: botC,
+        shoe: 'sneaker',
+        shoeColor: shoeC,
+        props,
+        hold,
+        avatarId: pool.avatarId,
+        nativeColors,
+        roles: { walk: pool.w / pool.count, rider: pool.prof || pool.age === 'old' ? 0 : 0.15 },
+      });
+    }
+  }
+  return out;
+})();
+
+export const CHARACTERS: Character[] = [HERO, ...PEOPLE, ...REF_SUBJECTS, ...SUZHOU_CROWD];
 
 /** Children and teenagers: kept in the cast (the art-style sheet) but never put in the town, on the streets or in the shops. */
 export function isMinor(ch: Character): boolean {

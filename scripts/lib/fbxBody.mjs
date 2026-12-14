@@ -87,7 +87,7 @@ export function readAvatar(file) {
   const n = g.getAttribute('position').count;
   const skinIndex = g.getAttribute('skinIndex'), skinWeight = g.getAttribute('skinWeight'), uvs = g.getAttribute('uv'), nrm = g.getAttribute('normal');
   const materials = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map((m) => m.name);
-  // Anything else (a helmet, a cap and belt, a stethoscope) is 3: on textures of its own, left off.
+  // 0 body, 1 head (_head or _A_head), 2 hair opacity cards, 3 helmet/hat/accessory (kept when requested by bake-avatars).
   const partOfMaterial = materials.map((m) => (/_body$/i.test(m) ? 0 : /_head$/i.test(m) ? 1 : /_opacity$/i.test(m) ? 2 : 3));
   const partOf = new Uint8Array(n);
   for (const gr of g.groups) partOf.fill(partOfMaterial[gr.materialIndex], gr.start, gr.start + gr.count);
@@ -117,5 +117,5 @@ export function readAvatar(file) {
     skin.push({ b: [0, 1, 2, 3].map((k) => mesh.skeleton.bones[skinIndex.getComponent(i, k)].name), w: [0, 1, 2, 3].map((k) => skinWeight.getComponent(i, k)) });
   });
   const bones = mesh.skeleton.bones.map((b) => { b.getWorldPosition(v); return { name: b.name, parent: b.parent?.isBone ? b.parent.name : null, at: [v.x * 0.01, v.y * 0.01, v.z * 0.01] }; });
-  return { pos, nor, uv, part, index, bones, skin };
+  return { pos, nor, uv, part, index, bones, skin, materials };
 }

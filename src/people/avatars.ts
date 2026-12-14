@@ -35,7 +35,7 @@ const AVATAR_OF: Record<string, string> = {
 
 /** The avatar a kind of person is drawn as, or null. */
 export function avatarFor(ch: Character): string | null {
-  return AVATAR_OF[ch.id] ?? null;
+  return ch.avatarId ?? AVATAR_OF[ch.id] ?? null;
 }
 
 /**
