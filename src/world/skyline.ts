@@ -586,15 +586,27 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
 
 /**
  * Searchlights sweeping the sky from the towers' tops after dark: each a long thin beam turned to face the camera,
- * added onto the sky, swinging slowly about the vertical on its own step. `feet`: map x, height, map y.
+ * added onto the sky, swinging slowly about the vertical on its own step; at its foot the lamp itself, a bright point.
+ * `feet`: map x, height, map y.
+ * Looked at against photos (12-15, the user: make them like real ones; Commons「Searchlights at the W at Bonifacio High
+ * Street, Manila」, rooftop sky-beams, and「Tribute in Light (air force 4)」from across the river): a beam is brightest
+ * where it leaves the lamp, with a bright spot there, narrow, soft at the edges with a brighter core, see-through, and
+ * fades away as it climbs; bluish white. Till then: a parabola across (hard grey edges, a rod), no lamp, the foot a flat
+ * cut end hanging in the air.
  */
 function searchlights(feet: [number, number, number][]): THREE.Mesh {
-  const LONG = 1400, FOOT = 6, TIP = 38;
+  const LONG = 1400, FOOT = 9, TIP = 60, LAMP = 16;
   const base: number[] = [], along: number[] = [], side: number[] = [], phase: number[] = [], index: number[] = [];
   feet.forEach(([x, h, y], k) => {
-    const v = base.length / 3;
+    // The beam (aAlong 0 at the lamp, 1 at the far end), then the lamp's glow (aAlong -1, aPhase carrying the corner).
+    let v = base.length / 3;
     for (const [a, s] of [[0, -1], [0, 1], [1, -1], [1, 1]]) {
-      base.push(x, h, -y); along.push(a); side.push(s); phase.push(k * 2.399 + 0.7);
+      base.push(x, h + 1.5, -y); along.push(a); side.push(s); phase.push(k * 2.399 + 0.7);
+    }
+    index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+    v = base.length / 3;
+    for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      base.push(x, h + 3, -y); along.push(-1); side.push(sx); phase.push(sy);
     }
     index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
   });
@@ -610,8 +622,17 @@ function searchlights(feet: [number, number, number][]): THREE.Mesh {
     vertexShader: `
       attribute float aAlong; attribute float aSide; attribute float aPhase;
       uniform float uShowTime;
-      varying vec2 vBeam;
+      varying vec3 vBeam;
       void main() {
+        if (aAlong < -0.5) {
+          // The lamp: a square facing the camera.
+          vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+          vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+          vec3 at = position + (right * aSide + up * aPhase) * ${LAMP.toFixed(1)};
+          vBeam = vec3(aSide, aPhase, 1.0);
+          gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.0);
+          return;
+        }
         // Leaning up to 35° from the vertical, the lean turning slowly round.
         float lean = 0.25 + 0.36 * (0.5 + 0.5 * sin(uShowTime * 0.21 + aPhase * 1.7));
         float turn = uShowTime * 0.13 * (mod(aPhase, 2.0) < 1.0 ? 1.0 : -1.0) + aPhase;
@@ -619,18 +640,32 @@ function searchlights(feet: [number, number, number][]): THREE.Mesh {
         vec3 at = position + dir * (aAlong * ${LONG.toFixed(1)});
         vec3 across = normalize(cross(dir, cameraPosition - at));
         at += across * aSide * mix(${FOOT.toFixed(1)}, ${TIP.toFixed(1)}, aAlong);
-        vBeam = vec2(aSide, aAlong);
+        vBeam = vec3(aSide, aAlong, 0.0);
         gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.0);
       }`,
     fragmentShader: `
       uniform float uNight; uniform float uWindows; uniform float uFogW; uniform float uRainW; uniform float uShowOn;
-      varying vec2 vBeam;
+      varying vec3 vBeam;
       void main() {
-        // (max: at the beam's far edge the interpolated vBeam.y comes out a hair over 1, pow of a negative is NaN, and
-        // NaN × 0 by day is still NaN: a string of black dots across the sky at each beam's tip. ISSUES B175 复发.)
-        float a = max(1.0 - vBeam.x * vBeam.x, 0.0) * pow(max(1.0 - vBeam.y, 0.0), 1.6);
-        a *= uNight * smoothstep(0.15, 0.45, uWindows) * (1.0 - max(uFogW, uRainW * 0.75)) * uShowOn;
-        gl_FragColor = vec4(vec3(0.78, 0.86, 1.0) * a * 0.17, 1.0);
+        float on = uNight * smoothstep(0.15, 0.45, uWindows) * (1.0 - max(uFogW, uRainW * 0.75)) * uShowOn;
+        float x2 = vBeam.x * vBeam.x;
+        float a;
+        vec3 col;
+        if (vBeam.z > 0.5) {
+          // The lamp: a hot white point in a soft blue-white glow.
+          float r2 = x2 + vBeam.y * vBeam.y;
+          a = exp(-r2 * 6.0) * 0.45 + exp(-r2 * 45.0) * 1.4;
+          col = mix(vec3(0.72, 0.82, 1.0), vec3(1.0), exp(-r2 * 70.0));
+        } else {
+          // (max: at the beam's far edge the interpolated vBeam.y comes out a hair over 1; ISSUES B175 复发.)
+          float y = clamp(vBeam.y, 0.0, 1.0);
+          // Soft across, a brighter core; brightest at the lamp, fading as it climbs, gone at the end.
+          a = (exp(-x2 * 3.0) * 0.4 + exp(-x2 * 14.0) * 0.45) * (exp(-y * 3.2) * 0.85 + 0.15) * (1.0 - y) * (1.0 - y);
+          // (Just above the lamp the beam is lost in its glow: no cut end in the air.)
+          a *= mix(0.85, 1.0, smoothstep(0.0, 0.01, y));
+          col = vec3(0.7, 0.8, 1.0);
+        }
+        gl_FragColor = vec4(col * a * on * 0.3, 1.0);
       }`,
   });
   const mesh = new THREE.Mesh(geometry, material);
