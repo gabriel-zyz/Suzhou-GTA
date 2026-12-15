@@ -281,7 +281,7 @@ def szc_all():
 # 顶上三级退台的金字塔形楼冠，再一根细尖顶约占全高的一成三（Commons「Global 188 (6514954853)」2011）。
 # 夜里楼冠金色（2024 夜景右边两栋）。
 G188_GLASS = 'glass-9c8862-'
-G188_CROWN = 'led-8c7a58-e8a64a'
+G188_CROWN = 'flood-8c7a58-f2c860'   # 夜里整面泛光金色（2024 夜景）
 
 def notched(r, n):
     """方形轮廓四角各挖一个 n 米见方的槽（逆时针）。"""
@@ -316,7 +316,7 @@ def global188(key, H):
     tip = (c[0], c[1], H)
     for k in range(4):
         a, b = base[k], base[(k + 1) % 4]
-        p.face([(a[0], a[1], z), (b[0], b[1], z), tip], 'plain-b8b0a0-')
+        p.face([(a[0], a[1], z), (b[0], b[1], z), tip], 'flood-b8b0a0-f0dcb0')
     p.done()
 
 

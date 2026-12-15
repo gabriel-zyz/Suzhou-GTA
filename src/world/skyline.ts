@@ -517,8 +517,27 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
           int slot = int(kind - ${LED_KIND.toFixed(1)} + 0.5);
           float cbd = 0.0;
           for (int i = 0; i < ${LED_SLOTS}; i++) if (i == slot) { led = uLed[i]; cbd = uLedCbd[i]; }
+          // (uLedCbd: 0 a tower's own light, on with the show; 1 the Gate's and 苏州中心's, on with them; 2 floodlit,
+          // as Global 188's crowns: lamps shining up the whole face, not lines on it.)
+          float flood = step(1.5, cbd);
+          cbd = step(0.5, cbd) * (1.0 - flood);
           led *= dusk * mix(uShowOn, uCbdLit, cbd);
-          if (onWall > 0.5) {
+          if (flood > 0.5) {
+            // Global 188's stepped crowns (2024 photo from the west): each tier glowing gold all over, warm and even, a
+            // faint grain of mullions in it; the roofs of the steps as bright; the spire a pale glow. Till 12-15 fine
+            // upright lines on a dark crown: a dull tan pyramid from the old town.
+            // Lamps at the foot of each step shine up its face: brightest at the bottom of each tier (the tiers begin at
+            // 76%, 80.5% and 84.5% of the height, sip_towers.py global188), so the steps read apart; the spire above 87%.
+            float fh = vFacade.y / top;
+            float tierBase = fh < 0.805 ? 0.76 : fh < 0.845 ? 0.805 : 0.845;
+            float up = exp(-max(fh - tierBase, 0.0) * top / 5.0);
+            float face = fh > 0.87 ? 0.35 : (0.15 + 1.25 * up) * (onWall > 0.5 ? 0.85 + 0.3 * pulse(vFacade.x, 1.5, 0.3, fw.x) : 1.1);
+            // A row of lamps along the foot of each step, the bright points the photo shows; the stone itself dark
+            // behind the light (else the tan of it washes the gold out to beige).
+            float lamps = pulse(vFacade.x, 3.0, 0.25, fw.x) * pulse(fh * top - tierBase * top - 1.5, 1000.0, 0.003, fw.y);
+            diffuseColor.rgb *= 1.0 - 0.8 * dusk * uShowOn;
+            led *= face * 0.62 + lamps * 1.6 * step(fh, 0.87);
+          } else if (onWall > 0.5) {
             // Not a flat glow: the Gate's arch lit in horizontal ribs (金鸡湖西 photo), the crowns in fine upright lines
             // brightest at the top as floodlit (Global 188 in the 2024 photo).
             float rib = pulse(vFacade.y, 3.0, 0.3, fw.y);
@@ -1271,14 +1290,14 @@ const LED_SLOTS = 8;
 const LED_COLORS: THREE.Color[] = Array.from({ length: LED_SLOTS }, () => new THREE.Color(0, 0, 0));
 const LED_CBD: number[] = Array.from({ length: LED_SLOTS }, () => 0);
 const ledSlots = new Map<string, number>();
-function ledSlot(c: THREE.Color, cbd: boolean): number {
-  const key = `${c.getHexString()}${cbd ? 'c' : ''}`;
+function ledSlot(c: THREE.Color, mode: number): number {
+  const key = `${c.getHexString()}${mode}`;
   let slot = ledSlots.get(key);
   if (slot === undefined) {
     slot = Math.min(ledSlots.size, LED_SLOTS - 1);
     ledSlots.set(key, slot);
     LED_COLORS[slot].copy(c);
-    LED_CBD[slot] = cbd ? 1 : 0;
+    LED_CBD[slot] = mode;
   }
   return slot;
 }
@@ -1294,7 +1313,7 @@ function addModel(sb: SkyBuilder, m: SkyModel, gate: [number, number], held: (x:
   const s = Math.min(1, held(x, y, m.top) / m.top);
   const nv = new THREE.Vector3();
   for (const part of m.parts) {
-    const kind = part.night && (part.kind === 'led' || part.kind === 'cbd') ? LED_KIND + ledSlot(part.night, part.kind === 'cbd') : (MODEL_KINDS[part.kind] ?? Kind.Plain);
+    const kind = part.night && (part.kind === 'led' || part.kind === 'cbd' || part.kind === 'flood') ? LED_KIND + ledSlot(part.night, part.kind === 'cbd' ? 1 : part.kind === 'flood' ? 2 : 0) : (MODEL_KINDS[part.kind] ?? Kind.Plain);
     for (let k = 0; k < part.u.length; k++) {
       nv.set(part.nor[k * 3], part.nor[k * 3 + 1] / s, part.nor[k * 3 + 2]).normalize();
       sb.index.push(sb.vertex(part.pos[k * 3] + gate[0], part.pos[k * 3 + 1] * s, part.pos[k * 3 + 2] - gate[1], nv, part.day, part.u[k], kind, m.top * s));
