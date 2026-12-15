@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { NIGHT, SKY_HORIZON, SKY_TOP, WINDOWS } from './night';
+import { LAMPS, NIGHT, SKY_HORIZON, SKY_TOP, WINDOWS } from './night';
 import { FOG, MIST, RAIN } from './weather';
 import type { WorldData } from './types';
 import { releaseAfterUpload } from './meshBuilder';
@@ -76,6 +76,11 @@ export interface SkylineData {
   b: number[][];
   /** The Blender towers (loadSkyModels), when read. */
   models?: SkyModel[] | null;
+  /**
+   * The ground under them (scripts/fetch-skyline-ground.mjs, ISSUES B260): main roads (width, then x, y pairs) and
+   * water (金鸡湖, 独墅湖, the rivers and ponds: rings of x, y), in the same metres as `b`; when read.
+   */
+  ground?: { roads: number[][]; water: number[][] } | null;
 }
 
 /**
@@ -93,10 +98,15 @@ export interface SkyModel {
 /** The Park's buildings, or null when the file is missing (the generated estates stand in); with the Blender towers. */
 export async function loadSkylineData(): Promise<SkylineData | null> {
   try {
-    const [res, models] = await Promise.all([fetch(`${import.meta.env.BASE_URL}data/skyline.json`), loadSkyModels()]);
+    const [res, models, ground] = await Promise.all([
+      fetch(`${import.meta.env.BASE_URL}data/skyline.json`),
+      loadSkyModels(),
+      fetch(`${import.meta.env.BASE_URL}data/skyline-ground.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]);
     if (!res.ok) return null;
     const data = (await res.json()) as SkylineData;
     data.models = models;
+    data.ground = ground;
     return data;
   } catch {
     return null;
@@ -320,6 +330,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
     shader.uniforms.uFogW = FOG;
     shader.uniforms.uRainW = RAIN;
     shader.uniforms.uMistW = MIST;
+    shader.uniforms.uLamps = LAMPS;
     shader.uniforms.uLed = { value: LED_COLORS };
     shader.uniforms.uLedCbd = { value: LED_CBD };
     shader.uniforms.uCbdLit = CBD_LIT;
@@ -362,6 +373,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         uniform float uFogW;
         uniform float uRainW;
         uniform float uMistW;
+        uniform float uLamps;
         uniform vec3 uLed[${LED_SLOTS}];
         uniform float uLedCbd[${LED_SLOTS}];
         uniform float uCbdLit;
@@ -467,7 +479,15 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         // After dark, which window (bay and floor) is lit (art-style「昼夜」: the towers' windows lit as the town's).
         vec2 cell = vec2(0.0);
         float pane = 0.0;
-        if (onWall < 0.5) {
+        // The Park's ground (ISSUES B260; top -1 a road, -2 water): water mirrors the sky.
+        bool parkRoad = kind > 4.5 && kind < 5.5 && top < -0.5 && top > -1.5;
+        bool parkWater = kind > 4.5 && kind < 5.5 && top < -1.5;
+        if (parkWater) {
+          mirror = 0.6;
+          diffuseColor.rgb *= 1.0 - 0.6 * uNight;
+        } else if (parkRoad) {
+          diffuseColor.rgb *= 1.0 - 0.6 * uNight;
+        } else if (onWall < 0.5) {
           diffuseColor.rgb *= kind < 4.5 ? 0.72 : 1.0;
         } else if (kind < 0.5 || (kind > 3.5 && kind < 4.5) || (kind > 5.5 && kind < 6.5)) {
           // Curtain walls: mullions (lighter) and spandrels at every floor (darker); the Gate's finer and brighter.
@@ -659,6 +679,9 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         skyHaze = max(skyHaze, max(max(uFogW, uRainW * 0.75), min(1.0, uMistW * 1.4)));
         // (Far out the real look's air takes them on to the sky's own colour: grade.ts hazeAt.)
         outgoingLight = mix(outgoingLight, uHaze, skyHaze);
+        // The Park's roads after dark: the warm light of their street lamps on the asphalt (the lamps' heads are points,
+        // parkLamps); after the haze, which takes only part of a light; not through fog or rain.
+        if (parkRoad) outgoingLight += vec3(1.0, 0.7, 0.42) * 0.028 * uLamps * (1.0 - 0.5 * skyHaze) * (1.0 - max(max(uFogW, uRainW), uMistW));
         #include <opaque_fragment>`,
       )
       .replace(
@@ -925,7 +948,8 @@ function outskirts(
   standing: [number, number, number, number][],
   reserved: (x: number, y: number) => boolean,
   project: (lat: number, lon: number) => [number, number],
-): void {
+  heads: number[] = [],
+): (x: number, y: number) => boolean {
   const { minX, minY, maxX, maxY } = world.bounds;
   // CELL: the grid of what the map has; BLOCK: the main roads' (one block of asphalt wide).
   const CELL = 5, BLOCK = 20;
@@ -1251,8 +1275,29 @@ function outskirts(
       let e = i;
       while (e + 1 < cols && isStreet(e + 1, j) && groundCells[j * cols + e + 1]) e++;
       const ax = x0 + i * CELL, bx = x0 + (e + 1) * CELL, ay = y0 + j * CELL, by = y0 + (j + 1) * CELL;
-      gb.quad([ax, 0.05, -ay], [bx, 0.05, -ay], [bx, 0.05, -by], [ax, 0.05, -by], up, GROUND.asphalt, [0, 0, 0, 0], Kind.Plain, 0);
+      // (top -1: a road, lit by its lamps after dark, as the Park's; ISSUES B260.)
+      gb.quad([ax, 0.05, -ay], [bx, 0.05, -ay], [bx, 0.05, -by], [ax, 0.05, -by], up, GROUND.asphalt, [0, 0, 0, 0], Kind.Plain, -1);
       i = e + 1;
+    }
+  }
+  // Their street lamps (12-16, the blind review: the outskirts' streets were an unlit grey-brown board at night): along
+  // both kerbs, staggered, every 36 m, the heads 10 m up, where the street is drawn.
+  const street = (x: number, y: number) => {
+    const i = ci(x), j = cj(y);
+    return i >= 0 && j >= 0 && i < cols && j < rows && groundCells[j * cols + i] && isStreet(i, j);
+  };
+  for (const b of xc) {
+    const xa = x0 + b * 4 * CELL, xb = xa + 4 * CELL;
+    for (let y = y0, n = 0; y < y0 + rows * CELL; y += 18, n++) {
+      const x = n % 2 ? xa + 1.5 : xb - 1.5;
+      if (street(x, y) && !ys.has(cj(y) >> 2)) heads.push(x, 10, -y);
+    }
+  }
+  for (const b of yc) {
+    const ya = y0 + b * 4 * CELL, yb = ya + 4 * CELL;
+    for (let x = x0, n = 0; x < x0 + cols * CELL; x += 18, n++) {
+      const y = n % 2 ? ya + 1.5 : yb - 1.5;
+      if (street(x, y) && !xs.has(ci(x) >> 2)) heads.push(x, 10, -y);
     }
   }
   const lineTrees = (fixed: number, from: number, to: number, alongX: boolean) => {
@@ -1270,6 +1315,11 @@ function outskirts(
   for (const c of xc) lineTrees(x0 + c * BLOCK, y0, y0 + rows * CELL, false);
   for (const c of yc) lineTrees(y0 + c * BLOCK, x0, x0 + cols * CELL, true);
   console.info(`[skyline] outskirts: ${slabs} walk-ups, ${others} other buildings, ${trees} trees; lots ${JSON.stringify(lots)}`);
+  // Where they have built (or the map has): for the Park's roads, which run on into them (parkGround).
+  return (x, y) => {
+    const i = ci(x), j = cj(y);
+    return i >= 0 && j >= 0 && i < cols && j < rows && ((taken[j * cols + i] & 3) !== 0 || !groundCells[j * cols + i]);
+  };
 }
 
 /**
@@ -1384,6 +1434,117 @@ function addModel(sb: SkyBuilder, m: SkyModel, gate: [number, number], held: (x:
   }
 }
 
+/**
+ * The Park's ground (ISSUES B260, 12-16): its water (金鸡湖, 独墅湖, the rivers and ponds) and its main roads from
+ * OpenStreetMap (scripts/fetch-skyline-ground.mjs), moved in with its towers. Till then the towers stood on the bare
+ * grey plain: no lake by the Gate, and at night nothing lit between the towers. The water clear of the map (60 m),
+ * whose own is drawn; the roads past the generated outskirts (OUTSKIRTS). The roads' lamps (both sides, every 36 m, the heads 10 m up) go into `heads`.
+ */
+function parkGround(
+  gb: SkyBuilder,
+  ground: { roads: number[][]; water: number[][] },
+  [dx, dy]: [number, number],
+  outside: (x: number, y: number, margin: number) => boolean,
+  heads: number[],
+  built: (x: number, y: number) => boolean,
+): void {
+  const up = new THREE.Vector3(0, 1, 0);
+  const water = new THREE.Color('#5d6f78'), asphalt = new THREE.Color('#4f5154');
+  for (const w of ground.water) {
+    const ring: [number, number][] = [];
+    for (let i = 0; i + 1 < w.length; i += 2) ring.push([w[i] + dx, w[i + 1] + dy]);
+    if (ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]) ring.pop();
+    if (ring.length < 3 || !ring.every(([x, y]) => outside(x, y, 60))) continue;
+    // Each triangle wound to face up (roof() came out facing down for these rings: 金鸡湖 unseen from above, 12-16).
+    const tris = THREE.ShapeUtils.triangulateShape(ring.map(([x, y]) => new THREE.Vector2(x, y)), []);
+    const base = gb.count;
+    for (const [x, y] of ring) gb.vertex(x, 0.03, -y, up, water, 0, Kind.Plain, -2);
+    for (const [i, j, k] of tris) {
+      // Facing up (+y in the scene) when counter-clockwise in map x, y.
+      const ccw = (ring[j][0] - ring[i][0]) * (ring[k][1] - ring[i][1]) - (ring[j][1] - ring[i][1]) * (ring[k][0] - ring[i][0]) > 0;
+      gb.index.push(base + i, ...(ccw ? [base + j, base + k] : [base + k, base + j]));
+    }
+  }
+  const LAMP_EVERY = 36;
+  for (const r of ground.roads) {
+    const half = r[0] / 2, oneway = r[0] < 13;
+    let carry = LAMP_EVERY / 2;
+    for (let i = 1; i + 3 < r.length; i += 2) {
+      const ax = r[i] + dx, ay = r[i + 1] + dy, bx = r[i + 2] + dx, by = r[i + 3] + dy;
+      const len = Math.hypot(bx - ax, by - ay);
+      if (len < 0.1) continue;
+      const ux = (bx - ax) / len, uy = (by - ay) / len, nx = -uy * half, ny = ux * half;
+      // In 10 m pieces: past the generated outskirts the whole road; among them (they have streets of their own) only
+      // where they have not built, so a road runs on into them and stops at an estate, not at a ruled line where they
+      // begin (blind review, 12-16); none on the map.
+      const pieces: [number, number][] = [];
+      const STEP = 10;
+      for (let d = 0; d < len; d += STEP) {
+        const e = Math.min(len, d + STEP), m = (d + e) / 2, mx = ax + ux * m, my = ay + uy * m;
+        const ok = outside(mx, my, OUTSKIRTS) || (outside(mx, my, 60) && !built(mx, my) && !built(mx + nx, my + ny) && !built(mx - nx, my - ny));
+        if (!ok) continue;
+        if (pieces.length && Math.abs(pieces[pieces.length - 1][1] - d) < 1e-6) pieces[pieces.length - 1][1] = e;
+        else pieces.push([d, e]);
+      }
+      for (const [d0, d1] of pieces) {
+        // (Each piece a little longer at both ends, so the joints at bends are not gaps.)
+        const ext = Math.min(half, 4);
+        const p0x = ax + ux * (d0 - ext), p0y = ay + uy * (d0 - ext), p1x = ax + ux * (d1 + ext), p1y = ay + uy * (d1 + ext);
+        gb.quad(
+          [p0x + nx, 0.06, -(p0y + ny)], [p0x - nx, 0.06, -(p0y - ny)],
+          [p1x - nx, 0.06, -(p1y - ny)], [p1x + nx, 0.06, -(p1y + ny)],
+          up, asphalt, [0, 0, 0, 0], Kind.Plain, -1,
+        );
+        // Lamps: a one-way half of a divided road along its outer (right-hand) kerb only, else both kerbs: two rows
+        // to a road, not four (blind review, 12-16).
+        for (let d = Math.max(d0, carry + Math.ceil((d0 - carry) / LAMP_EVERY) * LAMP_EVERY); d < d1; d += LAMP_EVERY) {
+          const px = ax + ux * d, py = ay + uy * d, k = (half + 1.5) / half;
+          heads.push(px - nx * k, 10, -(py - ny * k));
+          if (!oneway) heads.push(px + nx * k, 10, -(py + ny * k));
+        }
+      }
+      carry = ((carry - len) % LAMP_EVERY + LAMP_EVERY) % LAMP_EVERY;
+    }
+  }
+}
+
+/**
+ * The heads of the Park's street lamps after dark (ISSUES B260, 12-16): small warm points, as rows of sodium lamps
+ * show along the roads in every night photo of the Park. With the town's lamps (night.ts LAMPS), dimmed with the
+ * distance and put out by fog and rain. Held to just over white: brighter, the bloom prints copies beside a point.
+ */
+function parkLamps(heads: number[]): THREE.Points {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(heads), 3));
+  const material = new THREE.ShaderMaterial({
+    uniforms: { uOn: LAMPS, uFogW: FOG, uRainW: RAIN, uMistW: MIST },
+    vertexShader: `
+      uniform float uOn; uniform float uFogW; uniform float uRainW; uniform float uMistW;
+      varying float vA;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        float d = -mv.z;
+        vA = uOn * exp(-d / 7000.0) * (1.0 - max(max(uFogW, uRainW), uMistW));
+        gl_PointSize = clamp(1600.0 / d, 1.5, 4.0);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      varying float vA;
+      void main() {
+        float r = length(gl_PointCoord - 0.5) * 2.0;
+        float a = vA * (1.0 - smoothstep(0.35, 1.0, r));
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(vec3(1.0, 0.74, 0.45) * a * 1.05, 1.0);
+      }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  const points = new THREE.Points(geometry, material);
+  points.name = 'park-lamps';
+  points.frustumCulled = false;
+  points.matrixAutoUpdate = false;
+  return points;
+}
+
 export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineData | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'skyline';
@@ -1410,6 +1571,8 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
   let underGate = (_x: number, _y: number, h: number) => h;
   const parkFeet: [number, number, number, number][] = [];
   let modelled = false;
+  /** How far the Park is moved in, as one piece (below). */
+  let parkShift: [number, number] | null = null;
   if (park) {
     const [gx, gy] = park.gate, r = Math.hypot(gx, gy);
     // Where the line out to the Gate leaves the real old town (the map's bounds, full size).
@@ -1417,6 +1580,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
     const s = (r - (1 - k) * edge) / r;
     const dx = gx * s - gx, dy = gy * s - gy;
     gate = [gx + dx, gy + dy];
+    parkShift = [dx, dy];
     // Clear of the map's own houses and roads east of the moat: a 40 m grid of what is taken.
     const CELL = 40, taken = new Set<string>();
     const mark = (p: number[]) => {
@@ -1565,6 +1729,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
 
   // ----- the town round the map, out to the estates -----
   const gb = new SkyBuilder();
+  const lampHeads: number[] = [];
   // (The Gate and IFS with room round them.)
   const [ifx, ify] = park ? [park.ifsRing[0] + (gate[0] - park.gate[0]), park.ifsRing[1] + (gate[1] - park.gate[1])] : project(31.3241, 120.7128);
   parkFeet.push([gate[0] - 110, gate[1] - 110, gate[0] + 110, gate[1] + 110], [ifx - 90, ify - 90, ifx + 90, ify + 90]);
@@ -1572,7 +1737,8 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
     const r = Math.max(t.w, t.d) / 2;
     return [t.x - r, t.y - r, t.x + r, t.y + r] as [number, number, number, number];
   })];
-  outskirts(sb, gb, world, standing, (x, y) => inLake(x, y, 40), project);
+  const built = outskirts(sb, gb, world, standing, (x, y) => inLake(x, y, 40), project, lampHeads);
+  if (park?.ground && parkShift) parkGround(gb, park.ground, parkShift, outside, lampHeads, built);
 
   // The searchlights from the tallest lakeside towers' tops (ISSUES B175): the Gate's two, IFS, the three tallest others.
   const beamFeet: [number, number, number][] = [[gate[0] - 28, modelled ? 278 : 296, gate[1] - 10], [gate[0] + 28, modelled ? 278 : 296, gate[1] + 10], [ifx, 440, ify]];
@@ -1602,6 +1768,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
   ground.name = 'skyline-ground';
   ground.matrixAutoUpdate = false;
   group.add(ground);
+  if (lampHeads.length) group.add(parkLamps(lampHeads));
   // The Gate's own name, for the checks and the regression shots (ISSUES B6).
   const marker = new THREE.Object3D();
   marker.name = '东方之门';
