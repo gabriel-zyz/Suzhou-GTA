@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { REAL } from './world/realLook';
+import { SKY_HORIZON, SKY_TOP } from './world/night';
 
 // How many points the ambient occlusion reads round each pixel (?aotaps= to try others). There is no blur after it, so
 // the pixel-to-pixel turn of the spiral shows as a weave of dots wherever something is really shaded (a white car's
@@ -39,7 +40,7 @@ const fragmentShader = `
     uniform float blurK; uniform mat4 camWorld; uniform mat4 prevViewProj; uniform mat4 boxInv; uniform vec3 boxHalf;
   #endif
   #ifdef AIR
-    uniform float airK; uniform float airH; uniform float airMax; uniform vec3 airColor; uniform vec3 airSun;
+    uniform float airK; uniform float airH; uniform float airMax; uniform vec3 airColor; uniform vec3 airSun; uniform vec3 airHorizon; uniform vec3 airTop; uniform float airFar;
     uniform float camY; uniform vec3 camRowY; uniform vec3 sunView; uniform float realSat;
   #endif
   varying vec2 vUv;
@@ -96,10 +97,11 @@ const fragmentShader = `
   #ifdef AIR
     // The air between the eye and the point seen at \`uv\` (world/realLook.ts, ?real=1): its thickness from the
     // distance and the heights at both ends (thick near the ground, thinning upwards), 0 for the sky.
-    float hazeAt(vec2 uv, out vec3 V) {
+    float hazeAt(vec2 uv, out vec3 V, out float far) {
       V = vec3(0.0, 0.0, -1.0);
+      far = 0.0;
       float d = depthAt(uv);
-      if (airK <= 0.0 || d > cameraFar * 0.9) return 0.0;
+      if (airK <= 0.0 || d > cameraFar * 0.995) return 0.0;  // (0.9 till 12-16: the far rim of the ground plane, unhazed, a grey line along the horizon.)
       vec3 P = posAt(uv, d);
       float dist = length(P);
       V = P / dist;
@@ -107,10 +109,11 @@ const fragmentShader = `
       float a = exp(-y0 / airH), b = exp(-y1 / airH);
       float mean = abs(y1 - y0) > 0.5 ? airH * (a - b) / (y1 - y0) : 0.5 * (a + b);
       // (Thin close by, as clear air is: a wall 40 m off keeps its contrast, the blocks 300 m off go pale.)
-      // (Gone again from 1.5 to 2.4 km, 12-15: the sky takes none, so the far plain and towers, in it to the full, ended
-      // at the horizon in a flat grey band under the paler sky. Out there their own haze turns to the sky's colour at the
-      // horizon instead: world/skyline.ts, world/ground.ts; ISSUES B260 待办 ⑤.)
-      return min(1.0 - exp(-airK * dist * (dist / (dist + 120.0)) * mean), airMax) * (1.0 - smoothstep(1500.0, 2400.0, dist));
+      // Far out (by day) thicker, and of the sky's own colour behind the point (main.ts createSky: horizon to overhead), so
+      // the far plain and towers end in the sky, not as a flat grey band under it with ghost towers in it, as when all
+      // of it was the fog's colour up to airMax (12-15, ISSUES B260 待办 ⑤). The sky itself takes none.
+      far = smoothstep(1500.0, 5000.0, dist) * airFar;
+      return mix(min(1.0 - exp(-airK * dist * (dist / (dist + 120.0)) * mean), airMax), 0.85, far);
     }
   #endif
 
@@ -147,7 +150,8 @@ const fragmentShader = `
     #endif
     #ifdef AIR
       vec3 airV;
-      float haze = hazeAt(uv, airV);
+      float airFarW;
+      float haze = hazeAt(uv, airV, airFarW);
     #endif
     #ifdef FXAA
       c = fxaa(uv, c);
@@ -241,7 +245,8 @@ const fragmentShader = `
     #ifdef AIR
       // The air's own light: the haze's colour, warmer and brighter looking towards the sun.
       float toSun = max(dot(airV, sunView), 0.0);
-      c = mix(c, airColor + airSun * (0.25 * pow(toSun, 4.0) + 0.75 * pow(toSun, 24.0)), haze);
+      vec3 skyBehind = mix(airHorizon, airTop, pow(clamp(dot(camRowY, airV), 0.0, 1.0), 0.45));
+      c = mix(c, mix(airColor + airSun * (0.25 * pow(toSun, 4.0) + 0.75 * pow(toSun, 24.0)), skyBehind, airFarW), haze);
     #endif
 
     // Bloom: what is brighter than white spills a little round itself.
@@ -310,7 +315,7 @@ export class ColourGrade {
         amount: { value: amount }, exposure: { value: 1 },
         ao: { value: post.ao }, aoRadius: { value: post.aoRadius }, bloom: { value: post.bloom }, vignette: { value: post.vignette }, clarity: { value: post.clarity ?? 0 }, contrast: { value: post.contrast ?? 1 },
         cameraNear: { value: 0.3 }, cameraFar: { value: 16000 }, tanHalf: { value: new THREE.Vector2(1, 1) },
-        airK: { value: 0 }, airH: { value: 60 }, airMax: { value: 0.6 }, airColor: { value: new THREE.Color() }, airSun: { value: new THREE.Color() },
+        airK: { value: 0 }, airH: { value: 60 }, airMax: { value: 0.6 }, airColor: { value: new THREE.Color() }, airSun: { value: new THREE.Color() }, airHorizon: SKY_HORIZON, airTop: SKY_TOP, airFar: { value: 0 },
         camY: { value: 0 }, camRowY: { value: new THREE.Vector3() }, sunView: { value: new THREE.Vector3() }, realSat: { value: 0.8 },
         bounceK: { value: BOUNCE_K }, bounceR: { value: BOUNCE_R },
         blurK: { value: 0 }, camWorld: { value: new THREE.Matrix4() }, prevViewProj: { value: new THREE.Matrix4() }, boxInv: { value: new THREE.Matrix4() }, boxHalf: { value: new THREE.Vector3() },
@@ -341,8 +346,9 @@ export class ColourGrade {
    * it thins upwards (m), `colour` its own colour (linear), `sun` the glow towards the sun, `sunDir` towards the sun
    * (world); `sat` the picture's saturation. Set once a frame.
    */
-  setAir(k: number, height: number, max: number, colour: THREE.Color, sun: THREE.Color, sunDir: THREE.Vector3, camera: THREE.Camera, sat: number): void {
+  setAir(k: number, height: number, max: number, colour: THREE.Color, sun: THREE.Color, sunDir: THREE.Vector3, camera: THREE.Camera, sat: number, far = 1): void {
     const u = this.material.uniforms;
+    u.airFar.value = k > 0 ? far : 0;
     u.airK.value = k; u.airH.value = height; u.airMax.value = max; u.realSat.value = sat;
     (u.airColor.value as THREE.Color).copy(colour);
     (u.airSun.value as THREE.Color).copy(sun);

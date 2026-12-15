@@ -21,6 +21,8 @@ export const LAMPS = { value: 0 };
  * world/skyline.ts, world/ground.ts).
  */
 export const SKY_HORIZON = { value: new THREE.Color('#b8c4cf') };
+/** And its colour overhead, so a far thing can take the sky's colour just where it stands against it (skyline.ts). */
+export const SKY_TOP = { value: new THREE.Color('#8fb0d0') };
 
 /** Vehicles' headlamps on (0-1): after dark, and by day in rain or fog (world/weather.ts). */
 export const HEADLAMPS = { value: 0 };

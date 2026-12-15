@@ -19,7 +19,7 @@ import { RuiguangLegend } from './world/ruiguangLegend';
 import { buildGround } from './world/ground';
 import { PJ_BENCH_TOP, WaterReflection, addBankWorks, buildCanals, pjBenchSpots, type BankLadder, type RiverStep } from './world/canals';
 import { addViaducts } from './world/viaducts';
-import { buildSkyline, CBD_LIT, CBD_SHOW, cbdAt, loadSkylineData, SHOW_ON, SHOW_TIME, showOnAt, SKY_HORIZON } from './world/skyline';
+import { buildSkyline, CBD_LIT, CBD_SHOW, cbdAt, loadSkylineData, SHOW_ON, SHOW_TIME, showOnAt, SKY_HORIZON, SKY_TOP } from './world/skyline';
 const SHOW_T0 = Number(new URLSearchParams(location.search).get('showt') ?? -1);
 import { buildMarkings } from './world/markings';
 import { Pavements } from './world/pavements';
@@ -972,6 +972,7 @@ async function main(): Promise<void> {
     realLight(sun, skyLight, skyUniforms.top.value, skyUniforms.horizon.value, fog.color, L.night, c);
     realSun.copy(L.sunDir);
     SKY_HORIZON.value.copy(skyUniforms.horizon.value);
+    SKY_TOP.value.copy(skyUniforms.top.value);
     // Puddles mirror the sky (world/surfaceDetail.ts), a shade darker.
     PUDDLE.value.copy(skyUniforms.horizon.value).lerp(skyUniforms.top.value, 0.35).multiplyScalar(0.85);
     const murk = Math.max(r, f);
@@ -3141,7 +3142,11 @@ async function main(): Promise<void> {
       sun.shadow.radius = softRadius(sun); sunNear.shadow.radius = softRadius(sunNear);
       const night = NIGHT.value, cloud = CLOUD.value;
       realGlow.copy(sun.color).multiplyScalar((sun.intensity / 4.2) * 0.3 * (1 - cloud) * (1 - night));
-      grade.setAir(REAL_KNOB.airK * (1 + 0.6 * cloud + 1.3 * RAIN.value) * (1 - 0.6 * night) * (1 - FOG.value), REAL_KNOB.airH, REAL_KNOB.airMax, (scene.fog as THREE.Fog).color, realGlow, realSun, camera, REAL_KNOB.sat);
+      grade.setAir(REAL_KNOB.airK * (1 + 0.6 * cloud + 1.3 * RAIN.value) * (1 - 0.6 * night) * (1 - FOG.value), REAL_KNOB.airH, REAL_KNOB.airMax, (scene.fog as THREE.Fog).color, realGlow, realSun, camera, REAL_KNOB.sat,
+        // (Far out the air goes to the sky's colour by day only: at night, even at half, the far towers' bodies went the
+        // sky's colour and left their windows hanging as ghosts; the dark land under the glowing sky is as at night;
+        // grade.ts hazeAt, blind review 12-16.)
+        1 - night);
       // (By day hardly any bloom: the pale sky is brighter than white and spilt a navy rim onto every dark edge against it, ISSUES B192.)
       grade.setPost({ ...quality.settings.post, clarity: 0, contrast: 1, vignette: 0.1, ao: REAL_KNOB.ao, aoRadius: REAL_KNOB.aoRadius, bloom: quality.settings.post.bloom * (0.08 + 0.92 * night) });
     }

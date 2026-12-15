@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { NIGHT, SKY_HORIZON, WINDOWS } from './night';
+import { NIGHT, SKY_HORIZON, SKY_TOP, WINDOWS } from './night';
 import { FOG, MIST, RAIN } from './weather';
 import type { WorldData } from './types';
 import { releaseAfterUpload } from './meshBuilder';
@@ -45,7 +45,7 @@ export const SHOW_TIME = { value: 0 };
  * crowns and their windows stay as they are. Set each frame from the clock (main.ts) by `showOnAt`.
  */
 export const SHOW_ON = { value: 1 };
-export { SKY_HORIZON };
+export { SKY_HORIZON, SKY_TOP };
 /** The show's on-ness at `minutes` past midnight: fading out from 00:00 to 00:05, off until noon. */
 export function showOnAt(minutes: number): number {
   const m = ((minutes % 1440) + 1440) % 1440;
@@ -312,7 +312,6 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, fog: false });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uHaze = { value: haze };
-    shader.uniforms.uHorizon = SKY_HORIZON;
     shader.uniforms.uSkyRef = { value: new THREE.Color('#c4d2dd') };
     shader.uniforms.uNight = NIGHT;
     shader.uniforms.uWindows = WINDOWS;
@@ -355,8 +354,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         '#include <common>',
         `#include <common>
         uniform vec3 uHaze;
-        uniform vec3 uHorizon;
-        uniform vec3 uSkyRef;
+                uniform vec3 uSkyRef;
         uniform float uNight;
         uniform float uWindows;
         uniform float uShowTime;
@@ -561,6 +559,9 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
             float stripes = pulse(vFacade.x, 1.5, 0.3, fw.x);
             float grad = 0.35 + 0.65 * smoothstep(top - 45.0, top, vFacade.y);
             led *= cbd > 0.5 ? rib * 2.4 : stripes * grad * 1.8;
+            // (Thin bright lines held to just over white, 12-15: brighter, the bloom printed copies of them beside the
+            // crowns, threads into the sky; see 苏州中心's lines below.)
+            led = min(led, vec3(1.15));
           } else if (cbd > 0.5 && vSkyN.y > 0.6) {
             // 未来之翼's roof (Suzhoucenteratnight photo): a lattice of white-lavender points over the waves.
             led *= pulse(vSkyWorld.x, 3.0, 0.22, fwidth(vSkyWorld.x) + 1e-4) * pulse(vSkyWorld.z, 3.0, 0.22, fwidth(vSkyWorld.z) + 1e-4) * 9.0;
@@ -583,7 +584,10 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
           float ring = pulse(vFacade.y - (top - 1.5), 1000.0, 0.0018, fw.y);
           vec3 toEye = normalize(cameraPosition - vSkyWorld);
           float graze = 1.0 - abs(dot(normalize(vSkyN), toEye));
-          float lines = slab * (0.55 + 1.6 * graze * graze) * 2.6 + ring * 3.0;
+          // (Held to just over white since 12-15: up to five times white, the thin lines came through the bloom, whose eight
+          // taps 7 and 15 px out print a bright thin line again as copies beside it, as threads of light out past
+          // the towers into the sky and blue noise on their faces; blind review. Checked by shooting with the bloom off.)
+          float lines = min(slab * (0.55 + 1.6 * graze * graze) * 2.6 + ring * 3.0, 1.15);
           led = mix(vec3(0.5, 0.7, 1.0), waterPic(vFacade), uCbdShow) * lines * dusk * uCbdLit;
         } else if (uNight > 0.01 && onWall > 0.5 && top > 110.0 && (kind < 0.5 || (kind > 3.5 && kind < 4.5))) {
           float seed = fract(sin(top * 12.9898) * 43758.5453);
@@ -645,30 +649,21 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         float skyDist = length(vSkyWorld - cameraPosition);
         // Distance haze, thickened near the ground so the bases melt into the fogged plain.
         // (Two tenths of the towers' own colour kept at 5–8 km, so they stand off the sky; ISSUES B95.)
-        // (The low haze all the way at the far bases since 12-15: their ground now fades into the sky, and 75% left the
-        // far low blocks as slabs standing on nothing.)
-        float skyHaze = max(1.0 - exp(-skyDist / 5500.0), (0.75 + 0.25 * smoothstep(2400.0, 4000.0, skyDist)) * (1.0 - smoothstep(0.0, 90.0, vSkyWorld.y)) * smoothstep(1500.0, 3500.0, skyDist));
+        float skyHaze = max(1.0 - exp(-skyDist / 5500.0), 0.75 * (1.0 - smoothstep(0.0, 90.0, vSkyWorld.y)) * smoothstep(1500.0, 3500.0, skyDist));
         // Rain and fog hide the far towers (world/weather.ts).
         // The morning mist hides the towers as it does the far streets (ISSUES B86).
         // (The Gate keeps more of its own colour through the distance haze, so the landmark stands out of its cluster; B178.)
-        if (kind > 3.5 && kind < 4.5) skyHaze *= 0.5;
+        // (Halved till 12-15, then the Gate stood out darker and flatter than the nearer towers, a cut-out; a little less
+        // now, enough to stand out of the haze, not against it; blind review; the user kept it, 12-16.)
+        if (kind > 3.5 && kind < 4.5) skyHaze *= 0.85;
         skyHaze = max(skyHaze, max(max(uFogW, uRainW * 0.75), min(1.0, uMistW * 1.4)));
-        // (The far haze the sky's horizon colour: with the city fog's colour all the way out, the end of the plain stood as
-        // a flat grey band under a paler sky, the farthest towers ghosts in it; 12-15.)
-        // (Done after the tone mapping, as the sky is drawn untoned: the same colour either side of the horizon.)
-        // By day the haze thicker past 1.5 km (the real look's air, which stops at 2.4 km, used to pale them further: one
-        // tone of haze over the far towers, not each its own colour). Only their feet go to the sky's colour at the
-        // horizon, where their ground meets the sky; the towers above stand in the haze, not as warm ghosts of the sky;
-        // by night less, so the far towers stay dark shapes against the town's glow (blind review, 12-15).
-        skyHaze = mix(skyHaze, 1.0, 0.35 * (1.0 - uNight) * smoothstep(1500.0, 2400.0, skyDist));
-        float toHorizon = skyHaze * smoothstep(1200.0, 2400.0, skyDist) * (1.0 - smoothstep(10.0, 120.0, vSkyWorld.y)) * (1.0 - max(uFogW, uRainW)) * (1.0 - 0.6 * uNight);
+        // (Far out the real look's air takes them on to the sky's own colour: grade.ts hazeAt.)
         outgoingLight = mix(outgoingLight, uHaze, skyHaze);
         #include <opaque_fragment>`,
       )
       .replace(
         '#include <dithering_fragment>',
-        `gl_FragColor.rgb = mix(gl_FragColor.rgb, uHorizon, toHorizon);
-        #include <dithering_fragment>`,
+        `#include <dithering_fragment>`,
       );
   };
   return material;
