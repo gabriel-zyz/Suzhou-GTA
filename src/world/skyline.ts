@@ -3,6 +3,7 @@ import { NIGHT, WINDOWS } from './night';
 import { FOG, MIST, RAIN } from './weather';
 import type { WorldData } from './types';
 import { releaseAfterUpload } from './meshBuilder';
+import { floatAttributes, gltfLoader } from './beisiModel';
 
 // Beyond the old town: the towers of Suzhou Industrial Park round Jinji Lake (金鸡湖) with the Gate
 // to the East (东方之门) and Suzhou IFS (苏州国际金融中心), Tiger Hill (虎丘) and its leaning pagoda
@@ -50,6 +51,21 @@ export function showOnAt(minutes: number): number {
   return m < 5 ? 1 - m / 5 : m < 12 * 60 ? 0 : 1;
 }
 
+/**
+ * 0–1, the lakeside media facade (东方之门 and 苏州中心's seven towers, linked since the 2019 lighting; ISSUES B260):
+ * lit from dusk to 22:00 (金鸡湖景区's notices: 天黑到 22:00), fading out over five game minutes. Set each frame (main.ts).
+ */
+export const CBD_LIT = { value: 1 };
+/** 0–1, the media show playing on it (the 19:30 and 20:30 shows of 2021), else the plain gold lines (2024 photo). */
+export const CBD_SHOW = { value: 0 };
+/** CBD_LIT and CBD_SHOW at `minutes` past midnight. */
+export function cbdAt(minutes: number): [number, number] {
+  const m = ((minutes % 1440) + 1440) % 1440;
+  const lit = m < 12 * 60 ? 0 : m < 22 * 60 ? 1 : Math.max(0, 1 - (m - 22 * 60) / 5);
+  const slot = (a: number) => THREE.MathUtils.clamp(Math.min(m - a, a + 15 - m), 0, 1);
+  return [lit, Math.max(slot(19 * 60 + 30), slot(20 * 60 + 30))];
+}
+
 /** The Park's buildings (scripts/fetch-skyline.mjs): real local metres, x east, y north. */
 export interface SkylineData {
   gate: [number, number];
@@ -57,14 +73,68 @@ export interface SkylineData {
   ifsRing: number[];
   /** Each: kind, height, min height, seed, then the ring's x, y pairs (counter-clockwise). */
   b: number[][];
+  /** The Blender towers (loadSkyModels), when read. */
+  models?: SkyModel[] | null;
 }
 
-/** The Park's buildings, or null when the file is missing (the generated estates stand in). */
+/**
+ * One building of the lakeside CBD modelled in Blender (scripts/blender/sip_towers.py -> public/models/sip-towers.glb;
+ * ISSUES B260): its key (scripts/blender/sip_footprints.json), and its faces by material, in the Park's metres about the
+ * Gate (three's axes: x east, y up, z south). A material is named「kind-day-night」: its facade kind, its day colour and
+ * the colour it lights at night ('' for none).
+ */
+export interface SkyModel {
+  key: string;
+  top: number;
+  parts: { kind: string; day: THREE.Color; night: THREE.Color | null; pos: Float32Array; nor: Float32Array; u: Float32Array }[];
+}
+
+/** The Park's buildings, or null when the file is missing (the generated estates stand in); with the Blender towers. */
 export async function loadSkylineData(): Promise<SkylineData | null> {
   try {
-    const res = await fetch(`${import.meta.env.BASE_URL}data/skyline.json`);
-    return res.ok ? ((await res.json()) as SkylineData) : null;
+    const [res, models] = await Promise.all([fetch(`${import.meta.env.BASE_URL}data/skyline.json`), loadSkyModels()]);
+    if (!res.ok) return null;
+    const data = (await res.json()) as SkylineData;
+    data.models = models;
+    return data;
   } catch {
+    return null;
+  }
+}
+
+/** The lakeside towers' Blender models (?sip=old, or the file missing: none, and the Gate and the boxes are drawn as before). */
+async function loadSkyModels(): Promise<SkyModel[] | null> {
+  if (new URLSearchParams(location.search).get('sip') === 'old') return null;
+  try {
+    const gltf = await gltfLoader().loadAsync(`${import.meta.env.BASE_URL}models/sip-towers.glb`);
+    gltf.scene.updateMatrixWorld(true);
+    const out = new Map<string, SkyModel>();
+    const v = new THREE.Vector3(), nm = new THREE.Matrix3();
+    gltf.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      // (A mesh with several materials comes in as a group of meshes under the object's node.)
+      const key = (m.parent && m.parent !== gltf.scene ? m.parent.name : m.name).replace(/_\d+$/, '');
+      const g = floatAttributes(m.geometry.index ? m.geometry.toNonIndexed() : m.geometry);
+      g.computeVertexNormals();
+      const p = g.getAttribute('position'), n = g.getAttribute('normal'), t = g.getAttribute('uv');
+      nm.getNormalMatrix(m.matrixWorld);
+      const pos = new Float32Array(p.count * 3), nor = new Float32Array(p.count * 3), u = new Float32Array(p.count);
+      for (let k = 0; k < p.count; k++) {
+        v.fromBufferAttribute(p, k).applyMatrix4(m.matrixWorld).toArray(pos, k * 3);
+        v.fromBufferAttribute(n, k).applyNormalMatrix(nm).toArray(nor, k * 3);
+        u[k] = t ? t.getX(k) : 0;
+      }
+      const [kind, day, night] = ((m.material as THREE.Material).name || 'plain-888888-').split('-');
+      let model = out.get(key);
+      if (!model) out.set(key, (model = { key, top: 0, parts: [] }));
+      for (let k = 1; k < pos.length; k += 3) model.top = Math.max(model.top, pos[k]);
+      model.parts.push({ kind, day: new THREE.Color(`#${day}`), night: night ? new THREE.Color(`#${night}`) : null, pos, nor, u });
+      m.geometry.dispose();
+    });
+    return [...out.values()];
+  } catch (e) {
+    console.warn('the lakeside towers\' models not loaded, drawing the old Gate and boxes', e);
     return null;
   }
 }
@@ -107,6 +177,8 @@ const enum Kind {
   Low = 3,
   Gate = 4,
   Plain = 5,
+  /** 苏州中心's glass, lit along its floors at night (B260). */
+  Lines = 6,
 }
 
 /** Base colours per facade, picked by each building's seed: the Park's blue-grey and silver glass, beige stone, pale flats. */
@@ -243,6 +315,13 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
     shader.uniforms.uFogW = FOG;
     shader.uniforms.uRainW = RAIN;
     shader.uniforms.uMistW = MIST;
+    shader.uniforms.uLed = { value: LED_COLORS };
+    shader.uniforms.uLedCbd = { value: LED_CBD };
+    shader.uniforms.uCbdLit = CBD_LIT;
+    shader.uniforms.uCbdShow = CBD_SHOW;
+    shader.uniforms.uGateText = { value: gateTextTexture(1) };
+    shader.uniforms.uGateGlow = { value: gateTextTexture(9) };
+    shader.uniforms.uGateAt = GATE_AT;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -275,12 +354,91 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         uniform float uFogW;
         uniform float uRainW;
         uniform float uMistW;
+        uniform vec3 uLed[${LED_SLOTS}];
+        uniform float uLedCbd[${LED_SLOTS}];
+        uniform float uCbdLit;
+        uniform float uCbdShow;
+        uniform sampler2D uGateText;
+        uniform sampler2D uGateGlow;
+        uniform vec2 uGateAt;
         varying vec3 vSkyWorld;
         varying vec3 vSkyN;
         varying vec2 vFacade;
         varying vec2 vInfo;
         // 1 over the middle 'on' share of each period, antialiased; its average where the period
         // is under a few pixels (fw: metres per pixel).
+        float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+        float pulse(float x, float period, float on, float fw);
+        // The words down the two legs (GATE_WORDS, ISSUES B260): pairs like a couplet, the first down the right leg, the
+        // second down the left; each pair GATE_PAIR_S seconds. Four characters, 38 m each, from 93 m up to 245 m (high
+        // enough that the towers in front do not hide the last one), 44 m wide centred 63 m out.
+        // As the 2016 photo across the lake (Commons「2016年11月12日的东方之门夜景」) shows them: coarse, drawn in short
+        // horizontal dashes of LED, two strips to a floor (about fifteen rows to a character, a dash every 2.2 m), pale
+        // ice-blue, soft, with a faint glow round the strokes; the face about them nearly black (12-15, the user: too sharp).
+        // Each pair: the characters light one by one from the top, a soft brightening runs down them while they stand,
+        // then they break up dash by dash and the face goes dark before the next.
+        vec3 gateWords(vec2 f, vec2 fw) {
+          float side = f.x < 0.0 ? 1.0 : 0.0;
+          float lx = abs(f.x) - 41.0;
+          float ly = 245.0 - f.y;
+          if (lx < -6.0 || lx > 50.0 || ly < -6.0 || ly > 158.0) return vec3(0.0);
+          float pair = mod(floor(uShowTime / ${GATE_PAIR_S.toFixed(1)}), ${(GATE_WORDS.length / 2).toFixed(1)});
+          float t = mod(uShowTime, ${GATE_PAIR_S.toFixed(1)});
+          float ch = clamp(floor(ly / 38.0), 0.0, 3.0);
+          float on = t - 0.2 - ch * 0.55 - side * 0.25;
+          if (on < 0.0) return vec3(0.0);
+          float fade = smoothstep(0.0, 0.5, on);
+          // The canvas: one cell per character, mirrored on the left leg so both read from the west.
+          float u0 = (pair * 2.0 + side) / ${GATE_WORDS.length.toFixed(1)}, du = 1.0 / ${GATE_WORDS.length.toFixed(1)};
+          float gx = clamp(lx / 44.0, 0.0, 1.0), gy = clamp(ly / 152.0, 0.0, 1.0);
+          if (f.x < 0.0) gx = 1.0 - gx;
+          // Glow: the blurred copy, where the eye is (no dashes in it).
+          float halo = texture2D(uGateGlow, vec2(u0 + gx * du, gy)).r
+            * smoothstep(-6.0, 0.0, lx) * smoothstep(50.0, 44.0, lx) * smoothstep(-6.0, 0.0, ly) * smoothstep(158.0, 152.0, ly);
+          // Dashes: the stroke read in each 2.2 m by 2.5 m cell (two strips a floor), a bar 1.25 m deep and 1.8 m long.
+          vec2 cellI = vec2(floor(lx / 2.2), floor(ly / 2.5));
+          vec2 cc = (cellI + 0.5) * vec2(2.2, 2.5);
+          vec3 c = vec3(0.0);
+          if (lx >= 0.0 && lx < 44.0 && ly >= 0.0 && ly < 152.0) {
+            // The brightest of four points across the cell: a thin stroke anywhere in it lights the dash, without the
+            // strokes of a busy character running together.
+            for (int i = 0; i < 4; i++) {
+              vec2 o = vec2(float(i - (i / 2) * 2) - 0.5, float(i / 2) - 0.5) * vec2(0.9, 1.0);
+              float cx = (cc.x + o.x) / 44.0;
+              if (f.x < 0.0) cx = 1.0 - cx;
+              c = max(c, texture2D(uGateText, vec2(u0 + cx * du, (cc.y + o.y) / 152.0)).rgb);
+            }
+          }
+          float bar = pulse(ly + 1.25, 2.5, 0.5, fw.y) * pulse(lx + 1.1, 2.2, 0.82, fw.x);
+          float gone = step(hash1(cellI.x * 13.1 + cellI.y * 71.7 + pair * 3.3), (t - ${(GATE_PAIR_S - 3.2).toFixed(1)}) / 2.2);
+          // (Each dash a little off its neighbours' brightness, as LED strips are.)
+          bar *= 0.55 + 0.45 * hash1(cellI.x * 3.7 + cellI.y * 19.1 + side * 7.0);
+          float run = 1.0 + 0.35 * exp(-pow((ly / 38.0 - (t - 3.0) * 0.9) * 1.6, 2.0)) * step(3.0, t);
+          float lum = smoothstep(0.3, 0.6, max(c.r, max(c.g, c.b)));
+          c = c / max(max(c.r, max(c.g, c.b)), 1e-3) * lum;
+          // Pale ice-blue for the white; the heart stays red.
+          vec3 tint = mix(vec3(0.32, 0.52, 1.0) * lum, c, step(0.25, c.r - c.b));
+          vec3 glowCol = vec3(0.2, 0.36, 1.0);
+          return (tint * bar * 1.3 + glowCol * halo * halo * 1.1) * fade * run * (1.0 - gone * 0.92) * (1.0 - smoothstep(${(GATE_PAIR_S - 1.2).toFixed(1)}, ${(GATE_PAIR_S - 0.8).toFixed(1)}, t));
+        }
+        // 苏州中心's floor lines in show time (Commons「苏州金鸡湖西」): deep blue, slow ripples of cyan and white
+        // running across like water, a warm band drifting through.
+        vec3 waterPic(vec2 f) {
+          float r = sin(f.y * 0.055 + 2.2 * sin(f.x * 0.045 + uShowTime * 0.5) - uShowTime * 1.1);
+          vec3 col = mix(vec3(0.03, 0.13, 0.5), vec3(0.55, 0.88, 1.0), smoothstep(0.7, 1.0, r));
+          float warm = smoothstep(0.85, 1.0, sin(f.y * 0.012 - uShowTime * 0.25 + f.x * 0.01));
+          return mix(col, vec3(1.0, 0.45, 0.35), warm * 0.8);
+        }
+        // 东方之门 after dark (ISSUES B260): an LED line up every mullion (1.2 m; alighting 2021: RGBW line lights
+        // forming a pixel screen). Till 12-15 evening five pictures took turns (gold streams, water, sunset, stars,
+        // words); the user found it too busy: now only the words, moving, on a dark face.
+        vec3 gatePic(vec2 f, vec2 fw) {
+          float ln = pulse(f.x, 1.2, 0.14, fw.x) * step(1.5, f.y);
+          // The face between the words nearly black (2016 photo): a faint trace of the line lights, a few stray dashes.
+          vec2 cell = floor(f / vec2(2.2, 2.5));
+          float stray = step(0.98, hash1(cell.x * 17.3 + cell.y * 5.1)) * pulse(f.y + 1.25, 2.5, 0.5, fw.y) * pulse(f.x + 1.1, 2.2, 0.82, fw.x);
+          return vec3(0.004, 0.007, 0.018) * (ln * 2.0 + 0.3) + vec3(0.08, 0.15, 0.42) * stray * 0.3 + gateWords(f, fw);
+        }
         float pulse(float x, float period, float on, float fw) {
           float d = abs(fract(x / period) - 0.5) * period;
           float half_ = on * period * 0.5;
@@ -302,15 +460,16 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         float pane = 0.0;
         if (onWall < 0.5) {
           diffuseColor.rgb *= kind < 4.5 ? 0.72 : 1.0;
-        } else if (kind < 0.5 || (kind > 3.5 && kind < 4.5)) {
+        } else if (kind < 0.5 || (kind > 3.5 && kind < 4.5) || (kind > 5.5 && kind < 6.5)) {
           // Curtain walls: mullions (lighter) and spandrels at every floor (darker); the Gate's finer and brighter.
-          bool gate = kind > 3.5;
+          bool gate = kind > 3.5 && kind < 4.5;
           float mull = pulse(vFacade.x, gate ? 1.2 : 1.5, gate ? 0.16 : 0.1, fw.x);
           float span = pulse(vFacade.y + 1.0, gate ? 4.0 : 4.2, gate ? 0.12 : 0.24, fw.y);
           diffuseColor.rgb *= 1.0 - 0.22 * span;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.89, 0.91), mull * (gate ? 0.55 : 0.35));
           mirror = gate ? 0.18 : 0.3;
-          cell = floor(vec2(vFacade.x / 4.5, (vFacade.y + 1.0) / 4.2));
+          // (A window a bay between mullions; till B260 4.5 m blocks, a chequerboard from the old town.)
+          cell = floor(vec2(vFacade.x / (gate ? 1.2 : 1.5), (vFacade.y + 1.0) / 4.2));
           pane = (1.0 - mull) * (1.0 - span) * step(4.0, vFacade.y) * step(vFacade.y, top - 3.0);
         } else if (kind < 1.5) {
           // Stone offices: punched windows, 4 m floors.
@@ -338,23 +497,65 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
           pane = win;
         }
         float litHash = fract(sin(dot(vec3(cell, top), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-        float lit = pane * onWall * step(litHash, uWindows) * uNight;
+        // (The glass towers' offices mostly dark of an evening, a window here and there: the night photos of the lakeside,
+        // 2016 and 2024; till B260 half their 4.5 m bays lit and the whole CBD read as a chequerboard.)
+        // (The Gate's own face is its screen: a lit office there would be a hole in the picture.)
+        float glassy = (kind > 3.5 && kind < 4.5) ? 0.0 : (kind < 0.5 || (kind > 5.5 && kind < 6.5)) ? 0.35 : 1.0;
+        // (step(litHash, 0) is not always 0: the hash comes out exactly 0 for some cells at this precision.)
+        float lit = pane * onWall * step(litHash, uWindows * glassy) * step(0.01, glassy) * uNight;
         vec3 lamp = fract(litHash * 7.13) < 0.6 ? vec3(1.0, 0.82, 0.55) : vec3(0.85, 0.92, 1.0);
         // The lakeside towers' light show after dark (金鸡湖: the Gate to the East, IFS and the glass towers over
         // 110 m; ISSUES B175): bands of colour climbing each tower, the colour drifting slowly, each tower on its
         // own step; a pale line along its crown. Through the evening, off with the windows in the small hours.
         float show = 0.0;
         vec3 showColor = vec3(0.0);
-        if (uNight > 0.01 && onWall > 0.5 && top > 110.0 && (kind < 0.5 || kind > 3.5)) {
+        // The Blender towers' own lights (ISSUES B260): lines, crowns and lit faces where the photos show them, in
+        // their own colour, on with the evening and the town's windows; by day the metal or glass they are.
+        vec3 led = vec3(0.0);
+        float dusk = uNight * smoothstep(0.1, 0.35, uWindows);
+        if (kind > ${(LED_KIND - 0.5).toFixed(1)}) {
+          int slot = int(kind - ${LED_KIND.toFixed(1)} + 0.5);
+          float cbd = 0.0;
+          for (int i = 0; i < ${LED_SLOTS}; i++) if (i == slot) { led = uLed[i]; cbd = uLedCbd[i]; }
+          led *= dusk * mix(uShowOn, uCbdLit, cbd);
+          if (onWall > 0.5) {
+            // Not a flat glow: the Gate's arch lit in horizontal ribs (金鸡湖西 photo), the crowns in fine upright lines
+            // brightest at the top as floodlit (Global 188 in the 2024 photo).
+            float rib = pulse(vFacade.y, 3.0, 0.3, fw.y);
+            float stripes = pulse(vFacade.x, 1.5, 0.3, fw.x);
+            float grad = 0.35 + 0.65 * smoothstep(top - 45.0, top, vFacade.y);
+            led *= cbd > 0.5 ? rib * 2.4 : stripes * grad * 1.8;
+          } else {
+            led *= 0.55;
+          }
+        } else if (kind > 3.5 && kind < 4.5 && onWall > 0.5) {
+          // 东方之门 after dark (ISSUES B260): the face a pixel screen showing words (gatePic). The glass itself goes
+          // near black when the screen is on, as in the 2016 photo; the narrow ends of the slab only glow faintly.
+          diffuseColor.rgb *= 1.0 - 0.75 * dusk * uCbdLit;
+          led = gatePic(vFacade, fw) * dusk * uCbdLit * (abs(vSkyN.x) > 0.5 ? 1.0 : 0.4);
+        } else if (kind > 5.5 && kind < 6.5 && onWall > 0.5) {
+          // 苏州中心's towers: a white line along every floor slab, the show's colours in show time (金鸡湖西 photo).
+          float slab = pulse(vFacade.y, 4.0, 0.07, fw.y);
+          led = mix(vec3(0.82, 0.92, 1.0), waterPic(vFacade), uCbdShow) * slab * 1.6 * dusk * uCbdLit;
+        } else if (uNight > 0.01 && onWall > 0.5 && top > 110.0 && (kind < 0.5 || (kind > 3.5 && kind < 4.5))) {
           float seed = fract(sin(top * 12.9898) * 43758.5453);
-          float band = 0.5 + 0.5 * sin(vFacade.y * 0.07 - uShowTime * 0.9 + seed * 6.2832);
-          float hue = fract(uShowTime * 0.02 + seed + vFacade.y / 600.0);
-          showColor = 0.55 + 0.45 * cos(6.2832 * (hue + vec3(0.0, 0.33, 0.67)));
           float evening = uNight * smoothstep(0.15, 0.45, uWindows);
-          show = (0.25 + 0.75 * band * band) * evening * uShowOn;
-          float crown = smoothstep(top - 7.0, top - 3.0, vFacade.y);
-          showColor = mix(showColor, vec3(1.0, 0.96, 0.9), crown);
-          show = max(show, crown * evening);
+          // Round the Gate (湖西, within 1.5 km): the night photos of 2016 and 2024 show the towers dark but for their
+          // windows and a thin pale crown, only the Gate and 苏州中心 playing the show (B260). Elsewhere (湖东 with IFS
+          // and ICC, which join the lakeside show; the New District) the bands of colour as the user asked (B175, B186).
+          if (length(vSkyWorld.xz - uGateAt) < 1500.0) {
+            float crown = pulse(vFacade.y - (top - 2.2), 1000.0, 0.0012, fw.y);
+            showColor = vec3(1.0, 0.96, 0.9);
+            show = crown * evening * 0.8 * step(0.5, seed);
+          } else {
+            float band = 0.5 + 0.5 * sin(vFacade.y * 0.07 - uShowTime * 0.9 + seed * 6.2832);
+            float hue = fract(uShowTime * 0.02 + seed + vFacade.y / 600.0);
+            showColor = 0.55 + 0.45 * cos(6.2832 * (hue + vec3(0.0, 0.33, 0.67)));
+            show = (0.25 + 0.75 * band * band) * evening * uShowOn;
+            float crown = smoothstep(top - 7.0, top - 3.0, vFacade.y);
+            showColor = mix(showColor, vec3(1.0, 0.96, 0.9), crown);
+            show = max(show, crown * evening);
+          }
         }`,
       )
       .replace(
@@ -366,6 +567,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         outgoingLight = mix(outgoingLight, uSkyRef * (1.0 - 0.9 * uNight), mirror * (0.45 + 0.55 * fres));
         outgoingLight += lamp * lit * 0.75;
         outgoingLight += showColor * show * 0.9;
+        outgoingLight += led;
         float skyDist = length(vSkyWorld - cameraPosition);
         // Distance haze, thickened near the ground so the bases melt into the fogged plain.
         // (Two tenths of the towers' own colour kept at 5–8 km, so they stand off the sky; ISSUES B95.)
@@ -941,6 +1143,118 @@ function outskirts(
   console.info(`[skyline] outskirts: ${slabs} walk-ups, ${others} other buildings, ${trees} trees; lots ${JSON.stringify(lots)}`);
 }
 
+/**
+ * Whether a point of the Park (its own metres) stands under one of the Blender towers: inside a face of theirs that
+ * looks up (roofs, the mall's and the podiums' tops). The models are about the Gate's place in the Park's data.
+ */
+function modelCover(models: SkyModel[], at: [number, number]): (x: number, y: number) => boolean {
+  const tris: number[][] = [];
+  for (const m of models) {
+    for (const part of m.parts) {
+      for (let k = 0; k + 8 < part.pos.length; k += 9) {
+        if (part.nor[k + 1] < 0.6) continue;
+        const t = [0, 3, 6].flatMap((o) => [part.pos[k + o] + at[0], -part.pos[k + o + 2] + at[1]]);
+        tris.push([...t, Math.min(t[0], t[2], t[4]), Math.max(t[0], t[2], t[4]), Math.min(t[1], t[3], t[5]), Math.max(t[1], t[3], t[5])]);
+      }
+    }
+  }
+  return (x, y) =>
+    tris.some(([ax, ay, bx, by, cx, cy, x0, x1, y0, y1]) => {
+      if (x < x0 || x > x1 || y < y0 || y > y1) return false;
+      const d1 = (x - bx) * (ay - by) - (ax - bx) * (y - by), d2 = (x - cx) * (by - cy) - (bx - cx) * (y - cy), d3 = (x - ax) * (cy - ay) - (cx - ax) * (y - ay);
+      return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+    });
+}
+
+/**
+ * The words the Gate's screen shows down each leg (the user, 12-15「可以出现一些字，垂直排列，例如：我❤️苏州」; the 2016
+ * night photo has a column of characters down each leg): four characters a column, one message a column of the
+ * canvas, white with the heart red, read by the shader as LED dots.
+ */
+/** The Gate's place in the scene (x, z), set when the skyline is built. */
+const GATE_AT = { value: new THREE.Vector2(1e9, 1e9) };
+// In pairs, like a couplet: the first down the right leg (as seen from the west), the second down the left.
+const GATE_WORDS = [
+  '我♥苏州', '我♥苏州',
+  '上有天堂', '下有苏杭',
+  '小桥流水', '粉墙黛瓦',
+  '姑苏城外', '金鸡湖畔',
+  '吴侬软语', '平江烟雨',
+  '人间天堂', '东方之门',
+  '园林之城', '江南水乡',
+  '欢迎回家', '晚安苏州',
+];
+/** Seconds each pair of words stands on the Gate. */
+const GATE_PAIR_S = 12;
+const gateTexts = new Map<number, THREE.CanvasTexture>();
+/** The words on a canvas, one 64 px cell a character; blurred by `blur` px (1: for the dashes; 9: the glow). */
+function gateTextTexture(blur: number): THREE.Texture {
+  const had = gateTexts.get(blur);
+  if (had) return had;
+  const C = 64, canvas = document.createElement('canvas');
+  canvas.width = C * GATE_WORDS.length;
+  canvas.height = C * 4;
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = `bold ${Math.round(C * 0.9)}px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`;
+  if (blur) g.filter = `blur(${blur}px)`;
+  GATE_WORDS.forEach((word, i) =>
+    [...word].forEach((ch, k) => {
+      g.fillStyle = ch === '♥' ? '#ff2a48' : '#ffffff';
+      g.fillText(ch, C * (i + 0.5), C * (k + 0.5));
+    }),
+  );
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = false;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  // (No mipmaps: the shader jumps between columns of the canvas, and a mip picked across the jump drew a grey box round
+  // every character.)
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  gateTexts.set(blur, tex);
+  return tex;
+}
+
+/** Night colours of the Blender towers' lights, by slot (LED_KIND + slot is the facade kind); filled as they are read. */
+const LED_KIND = 8;
+const LED_SLOTS = 8;
+const LED_COLORS: THREE.Color[] = Array.from({ length: LED_SLOTS }, () => new THREE.Color(0, 0, 0));
+const LED_CBD: number[] = Array.from({ length: LED_SLOTS }, () => 0);
+const ledSlots = new Map<string, number>();
+function ledSlot(c: THREE.Color, cbd: boolean): number {
+  const key = `${c.getHexString()}${cbd ? 'c' : ''}`;
+  let slot = ledSlots.get(key);
+  if (slot === undefined) {
+    slot = Math.min(ledSlots.size, LED_SLOTS - 1);
+    ledSlots.set(key, slot);
+    LED_COLORS[slot].copy(c);
+    LED_CBD[slot] = cbd ? 1 : 0;
+  }
+  return slot;
+}
+
+/** The facade kind a Blender material's kind names. */
+const MODEL_KINDS: Record<string, number> = { lines: Kind.Lines, glass: Kind.Glass, stone: Kind.Stone, flats: Kind.Flats, low: Kind.Low, gate: Kind.Gate, plain: Kind.Plain };
+
+/** Puts one Blender tower into the skyline at the Gate's place `gate`, its heights through `held` (map x, y, height). */
+function addModel(sb: SkyBuilder, m: SkyModel, gate: [number, number], held: (x: number, y: number, h: number) => number): void {
+  let cx = 0, cz = 0, n = 0;
+  for (const part of m.parts) for (let k = 0; k < part.pos.length; k += 3) { cx += part.pos[k]; cz += part.pos[k + 2]; n++; }
+  const x = gate[0] + cx / n, y = gate[1] - cz / n;
+  const s = Math.min(1, held(x, y, m.top) / m.top);
+  const nv = new THREE.Vector3();
+  for (const part of m.parts) {
+    const kind = part.night && (part.kind === 'led' || part.kind === 'cbd') ? LED_KIND + ledSlot(part.night, part.kind === 'cbd') : (MODEL_KINDS[part.kind] ?? Kind.Plain);
+    for (let k = 0; k < part.u.length; k++) {
+      nv.set(part.nor[k * 3], part.nor[k * 3 + 1] / s, part.nor[k * 3 + 2]).normalize();
+      sb.index.push(sb.vertex(part.pos[k * 3] + gate[0], part.pos[k * 3 + 1] * s, part.pos[k * 3 + 2] - gate[1], nv, part.day, part.u[k], kind, m.top * s));
+    }
+  }
+}
+
 export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineData | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'skyline';
@@ -966,6 +1280,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
   /** A Park tower's height as drawn (the towers round the Gate held under it, see below). */
   let underGate = (_x: number, _y: number, h: number) => h;
   const parkFeet: [number, number, number, number][] = [];
+  let modelled = false;
   if (park) {
     const [gx, gy] = park.gate, r = Math.hypot(gx, gy);
     // Where the line out to the Gate leaves the real old town (the map's bounds, full size).
@@ -995,8 +1310,10 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
     // of it are nearer the town, and the whole Park is drawn in closer than it stands, so a lower tower nearer by
     // overtopped it by a third (环球188, 282 m, 870 m nearer: really by a sixth). A tower within GATE_ROUND of the Gate
     // is held to the height that shows GATE_LEAD of the Gate's from the middle of the town; the others as they are.
+    // (The Gate's roof, not its masts: 281.1 m with the Blender model, real since 12-15; the old drawing's 301.8.)
+    const GATE_ROOF = park.models ? 281.1 : 301.8;
     const GATE_ROUND = 1500, GATE_LEAD = 0.92, gateFar = Math.hypot(gate[0], gate[1]);
-    underGate = (x, y, h) => (Math.hypot(x - gate[0], y - gate[1]) > GATE_ROUND ? h : Math.min(h, (GATE_LEAD * 301.8 * Math.hypot(x, y)) / gateFar));
+    underGate = (x, y, h) => (Math.hypot(x - gate[0], y - gate[1]) > GATE_ROUND ? h : Math.min(h, (GATE_LEAD * GATE_ROOF * Math.hypot(x, y)) / gateFar));
     // The east bank's towers by name: the Park's building nearest each, of those 60 m and over, takes its real height.
     const named = new Map<number[], number>();
     const real = projector({ ...world, meta: { ...world.meta, scale: 1 } } as WorldData);
@@ -1013,10 +1330,18 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
       if (best) named.set(best, h);
     }
     console.info(`[skyline] east bank towers named: ${named.size} of ${EAST_BANK.length}`);
+    // The Blender towers (ISSUES B260) stand on their own footprints: the Park's boxes under them go.
+    const models = park.models ?? null;
+    const covered = models ? modelCover(models, park.gate) : () => false;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, kept = 0;
     for (const b of park.b) {
       const ring: [number, number][] = [];
       for (let i = 4; i + 1 < b.length; i += 2) ring.push([b[i] + dx, b[i + 1] + dy]);
+      if (models) {
+        let cx = 0, cy = 0;
+        for (let i = 4; i + 1 < b.length; i += 2) { cx += b[i]; cy += b[i + 1]; }
+        if (covered(cx / ((b.length - 4) / 2), cy / ((b.length - 4) / 2))) continue;
+      }
       for (const [x, y] of ring) {
         x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
       }
@@ -1028,12 +1353,26 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
     }
     parkBox = [x0, y0, x1, y1];
     suzhouIfs(sb, park.ifsRing.reduce<[number, number][]>((a, v, i, all) => (i % 2 ? a : [...a, [v + dx, all[i + 1] + dy]]), []));
-    console.info(`[skyline] the Park: ${kept} of ${park.b.length} buildings, the Gate at (${gate[0].toFixed(1)}, ${gate[1].toFixed(1)})`);
+    if (models) {
+      for (const m of models) {
+        addModel(sb, m, gate, (x, y, h) => (m.key === 'gate' ? h : underGate(x, y, h)));
+        // Its ground taken, so the generated outskirts keep off it as they keep off the Park's boxes.
+        let fx0 = Infinity, fy0 = Infinity, fx1 = -Infinity, fy1 = -Infinity;
+        for (const part of m.parts) for (let k = 0; k < part.pos.length; k += 3) {
+          const x = part.pos[k] + gate[0], y = -part.pos[k + 2] + gate[1];
+          fx0 = Math.min(fx0, x); fy0 = Math.min(fy0, y); fx1 = Math.max(fx1, x); fy1 = Math.max(fy1, y);
+        }
+        parkFeet.push([fx0, fy0, fx1, fy1]);
+      }
+      modelled = true;
+    }
+    console.info(`[skyline] the Park: ${kept} of ${park.b.length} buildings, the Gate at (${gate[0].toFixed(1)}, ${gate[1].toFixed(1)})${models ? `, ${models.length} Blender towers` : ''}`);
   } else {
     const [ix, iy] = project(31.3241, 120.7128);
     sb.prism([[ix - 35, iy - 30], [ix + 35, iy - 30], [ix + 35, iy + 30], [ix - 35, iy + 30]], 0, 450, PALETTES[Kind.Glass][0], Kind.Glass, 450, 0.6);
   }
-  gateToTheEast(sb, gate[0], gate[1]);
+  if (!modelled) gateToTheEast(sb, gate[0], gate[1]);
+  GATE_AT.value.set(gate[0], -gate[1]);
 
   // ----- Tiger Hill at its coordinates -----
   {
@@ -1107,7 +1446,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
   outskirts(sb, gb, world, standing, (x, y) => inLake(x, y, 40), project);
 
   // The searchlights from the tallest lakeside towers' tops (ISSUES B175): the Gate's two, IFS, the three tallest others.
-  const beamFeet: [number, number, number][] = [[gate[0] - 28, 296, gate[1] - 10], [gate[0] + 28, 296, gate[1] + 10], [ifx, 440, ify]];
+  const beamFeet: [number, number, number][] = [[gate[0] - 28, modelled ? 278 : 296, gate[1] - 10], [gate[0] + 28, modelled ? 278 : 296, gate[1] + 10], [ifx, 440, ify]];
   if (park) {
     const dx = gate[0] - park.gate[0], dy = gate[1] - park.gate[1];
     const tall = park.b.filter((b) => b[0] === 0 && b[1] > 150).sort((a, b) => b[1] - a[1]).slice(0, 3);

@@ -19,7 +19,8 @@ import { RuiguangLegend } from './world/ruiguangLegend';
 import { buildGround } from './world/ground';
 import { PJ_BENCH_TOP, WaterReflection, addBankWorks, buildCanals, pjBenchSpots, type BankLadder, type RiverStep } from './world/canals';
 import { addViaducts } from './world/viaducts';
-import { buildSkyline, loadSkylineData, SHOW_ON, SHOW_TIME, showOnAt } from './world/skyline';
+import { buildSkyline, CBD_LIT, CBD_SHOW, cbdAt, loadSkylineData, SHOW_ON, SHOW_TIME, showOnAt } from './world/skyline';
+const SHOW_T0 = Number(new URLSearchParams(location.search).get('showt') ?? -1);
 import { buildMarkings } from './world/markings';
 import { Pavements } from './world/pavements';
 import { PAVEMENT_TOP } from './world/surfaceLevels';
@@ -2562,8 +2563,10 @@ async function main(): Promise<void> {
     // The eye getting used to the dark (ISSUES B125): by night the picture is exposed brighter, so the roads
     // and walls between the lamps read as they do to someone walking the street, not as black.
     if (grade) grade.exposure = gradeExposure * (1 + NIGHT_EXPOSURE * NIGHT.value) * (REAL ? REAL_KNOB.exposure : 1);
-    SHOW_TIME.value = performance.now() / 1000;
+    // (?showt=<seconds>: the lakeside screens' clock set, so a shot can catch one of the Gate's pictures; ISSUES B260.)
+    SHOW_TIME.value = SHOW_T0 >= 0 ? SHOW_T0 : performance.now() / 1000;
     SHOW_ON.value = showOnAt(clock.minutes);
+    [CBD_LIT.value, CBD_SHOW.value] = cbdAt(clock.minutes);
     hud.setClock(`${clock.text}　${weatherName(weather.kind)}`);
 
     // On the ferry (ISSUES B74): sat aboard till it comes alongside, then off by its gate.
