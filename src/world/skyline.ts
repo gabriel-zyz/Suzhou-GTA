@@ -196,6 +196,8 @@ class SkyBuilder {
   readonly nor: number[] = [];
   readonly col: number[] = [];
   readonly wall: number[] = [];
+  /** Per vertex: how far along its own face (m) and that face's width, for lights along a tower's corners. */
+  readonly side: number[] = [];
   readonly info: number[] = [];
   readonly index: number[] = [];
 
@@ -203,8 +205,9 @@ class SkyBuilder {
     return this.pos.length / 3;
   }
 
-  vertex(x: number, y: number, z: number, n: THREE.Vector3, c: THREE.Color, u: number, kind: number, top: number): number {
+  vertex(x: number, y: number, z: number, n: THREE.Vector3, c: THREE.Color, u: number, kind: number, top: number, along = 0, width = 0): number {
     this.pos.push(x, y, z);
+    this.side.push(along, width);
     this.nor.push(n.x, n.y, n.z);
     this.col.push(c.r, c.g, c.b);
     this.wall.push(u);
@@ -215,7 +218,7 @@ class SkyBuilder {
   /** A quad a b c d (scene coordinates), wound to face `n`, with u at each corner. */
   quad(a: number[], b: number[], c: number[], d: number[], n: THREE.Vector3, color: THREE.Color, us: number[], kind: number, top: number): void {
     const ab = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), ac = new THREE.Vector3(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
-    const i = [a, b, c, d].map((p, k) => this.vertex(p[0], p[1], p[2], n, color, us[k], kind, top));
+    const i = [a, b, c, d].map((p, k) => this.vertex(p[0], p[1], p[2], n, color, us[k], kind, top, us[k] - us[0], us[1] - us[0]));
     if (ab.cross(ac).dot(n) >= 0) this.index.push(i[0], i[1], i[2], i[0], i[2], i[3]);
     else this.index.push(i[0], i[2], i[1], i[0], i[3], i[2]);
   }
@@ -289,6 +292,7 @@ class SkyBuilder {
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     g.setAttribute('aWall', new THREE.Float32BufferAttribute(this.wall, 1));
     g.setAttribute('aInfo', new THREE.Float32BufferAttribute(this.info, 2));
+    g.setAttribute('aSide', new THREE.Float32BufferAttribute(this.side, 2));
     g.setIndex(this.count > 65535 ? new THREE.Uint32BufferAttribute(this.index, 1) : new THREE.Uint16BufferAttribute(this.index, 1));
     g.computeBoundingSphere();
     // With the outskirts these are some 900,000 vertices; the GPU keeps them.
@@ -328,6 +332,8 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         `#include <common>
         attribute float aWall;
         attribute vec2 aInfo;
+        attribute vec2 aSide;
+        varying vec2 vSide;
         varying vec3 vSkyWorld;
         varying vec3 vSkyN;
         varying vec2 vFacade;
@@ -339,7 +345,8 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         vSkyWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
         vSkyN = normalize(mat3(modelMatrix) * objectNormal);
         vFacade = vec2(aWall, transformed.y);
-        vInfo = aInfo;`,
+        vInfo = aInfo;
+        vSide = aSide;`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -365,6 +372,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         varying vec3 vSkyN;
         varying vec2 vFacade;
         varying vec2 vInfo;
+        varying vec2 vSide;
         // 1 over the middle 'on' share of each period, antialiased; its average where the period
         // is under a few pixels (fw: metres per pixel).
         float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
@@ -496,14 +504,20 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
           cell = floor(vec2(vFacade.x / 6.0, (vFacade.y - 1.6) / 4.5));
           pane = win;
         }
+        // (12-15) The walls themselves by night as dark as the photos show them (湖东 from the lake, 狮山 from the air, the
+        // 2016 and 2024 lakeside): seen from the old town only their windows and lights; till then the walls kept most of
+        // their day grey and every far estate read as a pale block under the haze.
+        if (kind < 3.5) diffuseColor.rgb *= 1.0 - (kind < 0.5 ? 0.7 : 0.55) * uNight * (onWall > 0.5 ? 1.0 : 0.7);
         float litHash = fract(sin(dot(vec3(cell, top), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
         // (The glass towers' offices mostly dark of an evening, a window here and there: the night photos of the lakeside,
         // 2016 and 2024; till B260 half their 4.5 m bays lit and the whole CBD read as a chequerboard.)
         // (The Gate's own face is its screen: a lit office there would be a hole in the picture.)
-        float glassy = (kind > 3.5 && kind < 4.5) ? 0.0 : (kind > 5.5 && kind < 6.5) ? 0.18 : kind < 0.5 ? 0.35 : 1.0;
+        // (12-15, the same photos: offices one window in eight or so at 21:00, stone offices a few more; homes about a
+        // third, nearly all warm. Till then the flats every window the town's share, 60%, a white carpet from the moat.)
+        float glassy = (kind > 3.5 && kind < 4.5) ? 0.0 : (kind > 5.5 && kind < 6.5) ? 0.18 : kind < 0.5 ? 0.2 : kind < 1.5 ? 0.4 : kind < 2.5 ? 0.6 : 0.5;
         // (step(litHash, 0) is not always 0: the hash comes out exactly 0 for some cells at this precision.)
         float lit = pane * onWall * step(litHash, uWindows * glassy) * step(0.01, glassy) * uNight;
-        vec3 lamp = fract(litHash * 7.13) < 0.6 || (kind > 5.5 && kind < 6.5) ? vec3(1.0, 0.8, 0.52) : vec3(0.85, 0.92, 1.0);
+        vec3 lamp = fract(litHash * 7.13) < (kind > 1.5 ? 0.85 : 0.55) || (kind > 5.5 && kind < 6.5) ? vec3(1.0, 0.8, 0.52) : vec3(0.85, 0.92, 1.0);
         // The lakeside towers' light show after dark (金鸡湖: the Gate to the East, IFS and the glass towers over
         // 110 m; ISSUES B175): bands of colour climbing each tower, the colour drifting slowly, each tower on its
         // own step; a pale line along its crown. Through the evening, off with the windows in the small hours.
@@ -579,13 +593,39 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
             showColor = vec3(1.0, 0.96, 0.9);
             show = crown * evening * 0.8 * step(0.5, seed);
           } else {
-            float band = 0.5 + 0.5 * sin(vFacade.y * 0.07 - uShowTime * 0.9 + seed * 6.2832);
-            float hue = fract(uShowTime * 0.02 + seed + vFacade.y / 600.0);
-            showColor = 0.55 + 0.45 * cos(6.2832 * (hue + vec3(0.0, 0.33, 0.67)));
-            show = (0.25 + 0.75 * band * band) * evening * uShowOn;
-            float crown = smoothstep(top - 7.0, top - 3.0, vFacade.y);
-            showColor = mix(showColor, vec3(1.0, 0.96, 0.9), crown);
-            show = max(show, crown * evening);
+            // Elsewhere (湖东, the New District round 狮山路), as their night photos show them (12-15; the lake from 湖西 in
+            // 2017 and after IFS was finished, 狮山 from the air and from 狮子山): no colours climbing the towers (B175,
+            // B186 drew bands of colour all evening; nothing like them in any photo). Each tower one of what the photos
+            // show, by its seed: white lines up its corners; thin blue-white lines along every other floor over the whole
+            // face; only its crown lit; or dark with a small coloured sign near the top. The tallest (IFS, over 400 m) a
+            // white lattice over its face. Lines off at midnight with the show; crowns and signs dim and stay.
+            float style = fract(seed * 7.31);
+            float fs = fwidth(vSide.x) + 1e-4;
+            float edge = vSide.y > 1.0 ? min(vSide.x, vSide.y - vSide.x) : 1e4;
+            float corner = 1.0 - smoothstep(1.0 - fs, 1.0 + fs, edge);
+            float crown = pulse(vFacade.y - (top - 2.2), 1000.0, 0.0014, fw.y);
+            vec3 white = vec3(0.92, 0.96, 1.0), cool = vec3(0.55, 0.72, 1.0);
+            vec3 lines = vec3(0.0);
+            vec3 stays = crown * (style < 0.85 ? white : vec3(0.0));
+            if (top > 400.0) {
+              float a = pulse(vSide.x + vFacade.y * 0.55, 7.0, 0.1, fs + fw.y * 0.55);
+              float b = pulse(vSide.x - vFacade.y * 0.55, 7.0, 0.1, fs + fw.y * 0.55);
+              lines = white * (max(a, b) * 1.1 + corner * 1.5);
+              stays = white * crown * 2.0;
+            } else if (style < 0.35) {
+              lines = white * corner * 1.6 * step(4.0, vFacade.y);
+            } else if (style < 0.6) {
+              float slab = pulse(vFacade.y + 1.0, 8.4, 0.05, fw.y) * step(4.0, vFacade.y);
+              lines = cool * slab * 1.4;
+            } else if (style < 0.85) {
+              stays = (fract(seed * 3.7) < 0.5 ? white : cool) * smoothstep(top - 7.0, top - 5.5, vFacade.y) * 0.9;
+            } else {
+              float mid = abs(vSide.x / max(vSide.y, 1.0) - 0.5);
+              float logo = step(mid, 0.16) * step(top - 12.0, vFacade.y) * step(vFacade.y, top - 5.0) * step(0.5, fract(vSide.y * 0.37 + seed));
+              stays = (fract(seed * 5.3) < 0.5 ? vec3(1.0, 0.25, 0.35) : vec3(0.3, 0.5, 1.0)) * logo * 1.2;
+            }
+            showColor = lines * uShowOn + stays * (0.55 + 0.45 * uShowOn);
+            show = evening;
           }
         }`,
       )
@@ -626,7 +666,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
  * cut end hanging in the air.
  */
 function searchlights(feet: [number, number, number][]): THREE.Mesh {
-  const LONG = 1400, FOOT = 9, TIP = 60, LAMP = 16;
+  const LONG = 1400, FOOT = 14, TIP = 110, LAMP = 24;
   const base: number[] = [], along: number[] = [], side: number[] = [], phase: number[] = [], index: number[] = [];
   feet.forEach(([x, h, y], k) => {
     // The beam (aAlong 0 at the lamp, 1 at the far end), then the lamp's glow (aAlong -1, aPhase carrying the corner).
@@ -654,7 +694,9 @@ function searchlights(feet: [number, number, number][]): THREE.Mesh {
       attribute float aAlong; attribute float aSide; attribute float aPhase;
       uniform float uShowTime;
       varying vec3 vBeam;
+      varying float vPhase;
       void main() {
+        vPhase = aPhase;
         if (aAlong < -0.5) {
           // The lamp: a square facing the camera.
           vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
@@ -675,8 +717,9 @@ function searchlights(feet: [number, number, number][]): THREE.Mesh {
         gl_Position = projectionMatrix * viewMatrix * vec4(at, 1.0);
       }`,
     fragmentShader: `
-      uniform float uNight; uniform float uWindows; uniform float uFogW; uniform float uRainW; uniform float uShowOn;
+      uniform float uNight; uniform float uWindows; uniform float uFogW; uniform float uRainW; uniform float uShowOn; uniform float uShowTime;
       varying vec3 vBeam;
+      varying float vPhase;
       void main() {
         float on = uNight * smoothstep(0.15, 0.45, uWindows) * (1.0 - max(uFogW, uRainW * 0.75)) * uShowOn;
         float x2 = vBeam.x * vBeam.x;
@@ -685,18 +728,22 @@ function searchlights(feet: [number, number, number][]): THREE.Mesh {
         if (vBeam.z > 0.5) {
           // The lamp: a hot white point in a soft blue-white glow.
           float r2 = x2 + vBeam.y * vBeam.y;
-          a = exp(-r2 * 6.0) * 0.45 + exp(-r2 * 45.0) * 1.4;
-          col = mix(vec3(0.72, 0.82, 1.0), vec3(1.0), exp(-r2 * 70.0));
+          a = exp(-r2 * 3.0) * 0.4 + exp(-r2 * 40.0) * 0.8;
+          col = mix(vec3(0.8, 0.82, 0.88), vec3(1.0), exp(-r2 * 70.0));
         } else {
           // (max: at the beam's far edge the interpolated vBeam.y comes out a hair over 1; ISSUES B175 复发.)
           float y = clamp(vBeam.y, 0.0, 1.0);
           // Soft across, a brighter core; brightest at the lamp, fading as it climbs, gone at the end.
-          a = (exp(-x2 * 3.0) * 0.4 + exp(-x2 * 14.0) * 0.45) * (exp(-y * 3.2) * 0.85 + 0.15) * (1.0 - y) * (1.0 - y);
+          // (12-15, the user: too bright, too clear, no feel of going through the haze. Now wider and mostly the soft
+          // glow, only a faint core; thicker and thinner patches of haze drifting along it; greyed toward the haze;
+          // dimmer, and lost sooner as it climbs.)
+          float patches = 0.6 + 0.4 * sin(y * 21.0 + uShowTime * 0.35 + vPhase * 3.1) * sin(y * 8.3 - uShowTime * 0.22 + vPhase);
+          a = (exp(-x2 * 2.2) * 0.5 + exp(-x2 * 10.0) * 0.18) * (exp(-y * 3.6) * 0.85 + 0.15) * pow(1.0 - y, 2.6) * patches;
           // (Just above the lamp the beam is lost in its glow: no cut end in the air.)
           a *= mix(0.85, 1.0, smoothstep(0.0, 0.01, y));
-          col = vec3(0.7, 0.8, 1.0);
+          col = vec3(0.8, 0.82, 0.88);
         }
-        gl_FragColor = vec4(col * a * on * 0.3, 1.0);
+        gl_FragColor = vec4(col * a * on * 0.2, 1.0);
       }`,
   });
   const mesh = new THREE.Mesh(geometry, material);
