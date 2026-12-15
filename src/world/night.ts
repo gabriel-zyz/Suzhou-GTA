@@ -3,6 +3,8 @@
 // (interiors.ts), the signboards (signs.ts), the bus shelters' lightboxes (busStops.ts).
 // art-style「昼夜、天气、季节」, ISSUES B55. Set from the game's clock (world/clock.ts, main.ts).
 
+import * as THREE from 'three';
+
 /** Shared as a shader uniform: materials read `NIGHT.value` each frame. */
 export const NIGHT = { value: 0 };
 
@@ -12,6 +14,13 @@ export const WINDOWS = { value: 0.6 };
 export const SHOPS_OPEN = { value: 1 };
 /** Street lamps on (0-1); shader uniform. */
 export const LAMPS = { value: 0 };
+
+/**
+ * The sky's colour at the horizon (set each frame from the sky's own, main.ts): the farthest haze turns to it, so the
+ * far plain and towers fade into the sky rather than into a flat grey band under it (ISSUES B260 待办 ⑤, 12-15;
+ * world/skyline.ts, world/ground.ts).
+ */
+export const SKY_HORIZON = { value: new THREE.Color('#b8c4cf') };
 
 /** Vehicles' headlamps on (0-1): after dark, and by day in rain or fog (world/weather.ts). */
 export const HEADLAMPS = { value: 0 };

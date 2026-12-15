@@ -19,7 +19,7 @@ import { RuiguangLegend } from './world/ruiguangLegend';
 import { buildGround } from './world/ground';
 import { PJ_BENCH_TOP, WaterReflection, addBankWorks, buildCanals, pjBenchSpots, type BankLadder, type RiverStep } from './world/canals';
 import { addViaducts } from './world/viaducts';
-import { buildSkyline, CBD_LIT, CBD_SHOW, cbdAt, loadSkylineData, SHOW_ON, SHOW_TIME, showOnAt } from './world/skyline';
+import { buildSkyline, CBD_LIT, CBD_SHOW, cbdAt, loadSkylineData, SHOW_ON, SHOW_TIME, showOnAt, SKY_HORIZON } from './world/skyline';
 const SHOW_T0 = Number(new URLSearchParams(location.search).get('showt') ?? -1);
 import { buildMarkings } from './world/markings';
 import { Pavements } from './world/pavements';
@@ -971,6 +971,7 @@ async function main(): Promise<void> {
     // (?real=1, world/realLook.ts: the sun against the sky, the pale sky and haze.)
     realLight(sun, skyLight, skyUniforms.top.value, skyUniforms.horizon.value, fog.color, L.night, c);
     realSun.copy(L.sunDir);
+    SKY_HORIZON.value.copy(skyUniforms.horizon.value);
     // Puddles mirror the sky (world/surfaceDetail.ts), a shade darker.
     PUDDLE.value.copy(skyUniforms.horizon.value).lerp(skyUniforms.top.value, 0.35).multiplyScalar(0.85);
     const murk = Math.max(r, f);

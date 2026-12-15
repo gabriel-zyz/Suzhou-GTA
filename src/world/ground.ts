@@ -4,6 +4,7 @@ import { MeshBuilder, addFlatPolygon, addRibbon, ribbonEdges, v3 } from './meshB
 import { WATER_STENCIL } from './canals';
 import { moundHeight } from './terrain';
 import { groundDetail } from './surfaceDetail';
+import { SKY_HORIZON } from './night';
 import { surface as shaded } from './shading';
 import { APRON, EDGE_BAND, SURFACE_Y as Y, asphaltHalf, narrowLane, roadLevel } from './surfaceLevels';
 import { junctionFills } from './junctionFills';
@@ -68,6 +69,38 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
     // (Sand and gravel painted in, fading to the plain colour far off: surfaceDetail.ts lotTexture, ISSUES B168.)
     groundDetail(cutByWater(shaded({ color: COLORS.ground }, { roughness: 0.95 })), 'lot', anisotropy),
   );
+  // Far off, the plain's haze turns to the sky's colour at the horizon (ISSUES B260 待办 ⑤, 12-15): with the city fog's
+  // colour all the way out its far edge stood as a flat grey band under a paler sky (by night a dark one), the farthest
+  // towers ghosts in front of it. The skyline's own haze does the same over the same distances (skyline.ts).
+  const planeMaterial = plane.material as THREE.MeshLambertMaterial;
+  const detailCompile = planeMaterial.onBeforeCompile;
+  planeMaterial.onBeforeCompile = (shader, renderer) => {
+    detailCompile.call(planeMaterial, shader, renderer);
+    shader.uniforms.uHorizon = SKY_HORIZON;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <fog_pars_fragment>', '#include <fog_pars_fragment>\nuniform vec3 uHorizon;')
+      .replace(
+        '#include <fog_fragment>',
+        `#ifdef USE_FOG
+        #ifdef FOG_EXP2
+          float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+        #else
+          float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+        #endif
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
+        #endif`,
+      )
+      // (After the tone mapping, as the sky is drawn untoned: the same colour either side of the horizon.)
+      .replace(
+        '#include <dithering_fragment>',
+        `#if defined(USE_FOG) && !defined(FOG_EXP2)
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, uHorizon, smoothstep(fogNear, fogFar, vFogDepth) * smoothstep(1200.0, 2400.0, vFogDepth));
+        #endif
+        #include <dithering_fragment>`,
+      );
+  };
+  const detailKey = planeMaterial.customProgramCacheKey.bind(planeMaterial);
+  planeMaterial.customProgramCacheKey = () => `${detailKey()}|horizon`;
   plane.rotation.x = -Math.PI / 2;
   plane.position.set((minX + maxX) / 2, 0, -(minY + maxY) / 2);
   plane.receiveShadow = true;

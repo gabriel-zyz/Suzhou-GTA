@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { NIGHT, WINDOWS } from './night';
+import { NIGHT, SKY_HORIZON, WINDOWS } from './night';
 import { FOG, MIST, RAIN } from './weather';
 import type { WorldData } from './types';
 import { releaseAfterUpload } from './meshBuilder';
@@ -45,6 +45,7 @@ export const SHOW_TIME = { value: 0 };
  * crowns and their windows stay as they are. Set each frame from the clock (main.ts) by `showOnAt`.
  */
 export const SHOW_ON = { value: 1 };
+export { SKY_HORIZON };
 /** The show's on-ness at `minutes` past midnight: fading out from 00:00 to 00:05, off until noon. */
 export function showOnAt(minutes: number): number {
   const m = ((minutes % 1440) + 1440) % 1440;
@@ -311,6 +312,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, fog: false });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uHaze = { value: haze };
+    shader.uniforms.uHorizon = SKY_HORIZON;
     shader.uniforms.uSkyRef = { value: new THREE.Color('#c4d2dd') };
     shader.uniforms.uNight = NIGHT;
     shader.uniforms.uWindows = WINDOWS;
@@ -353,6 +355,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         '#include <common>',
         `#include <common>
         uniform vec3 uHaze;
+        uniform vec3 uHorizon;
         uniform vec3 uSkyRef;
         uniform float uNight;
         uniform float uWindows;
@@ -507,7 +510,7 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         // (12-15) The walls themselves by night as dark as the photos show them (湖东 from the lake, 狮山 from the air, the
         // 2016 and 2024 lakeside): seen from the old town only their windows and lights; till then the walls kept most of
         // their day grey and every far estate read as a pale block under the haze.
-        if (kind < 3.5) diffuseColor.rgb *= 1.0 - (kind < 0.5 ? 0.7 : 0.55) * uNight * (onWall > 0.5 ? 1.0 : 0.7);
+        if (kind < 3.5 || (kind > 4.5 && kind < 5.5 && onWall > 0.5)) diffuseColor.rgb *= 1.0 - (kind < 0.5 ? 0.7 : 0.55) * uNight * (onWall > 0.5 ? 1.0 : 0.7);
         float litHash = fract(sin(dot(vec3(cell, top), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
         // (The glass towers' offices mostly dark of an evening, a window here and there: the night photos of the lakeside,
         // 2016 and 2024; till B260 half their 4.5 m bays lit and the whole CBD read as a chequerboard.)
@@ -642,14 +645,30 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         float skyDist = length(vSkyWorld - cameraPosition);
         // Distance haze, thickened near the ground so the bases melt into the fogged plain.
         // (Two tenths of the towers' own colour kept at 5–8 km, so they stand off the sky; ISSUES B95.)
-        float skyHaze = max(1.0 - exp(-skyDist / 5500.0), 0.75 * (1.0 - smoothstep(0.0, 90.0, vSkyWorld.y)) * smoothstep(1500.0, 3500.0, skyDist));
+        // (The low haze all the way at the far bases since 12-15: their ground now fades into the sky, and 75% left the
+        // far low blocks as slabs standing on nothing.)
+        float skyHaze = max(1.0 - exp(-skyDist / 5500.0), (0.75 + 0.25 * smoothstep(2400.0, 4000.0, skyDist)) * (1.0 - smoothstep(0.0, 90.0, vSkyWorld.y)) * smoothstep(1500.0, 3500.0, skyDist));
         // Rain and fog hide the far towers (world/weather.ts).
         // The morning mist hides the towers as it does the far streets (ISSUES B86).
         // (The Gate keeps more of its own colour through the distance haze, so the landmark stands out of its cluster; B178.)
         if (kind > 3.5 && kind < 4.5) skyHaze *= 0.5;
         skyHaze = max(skyHaze, max(max(uFogW, uRainW * 0.75), min(1.0, uMistW * 1.4)));
+        // (The far haze the sky's horizon colour: with the city fog's colour all the way out, the end of the plain stood as
+        // a flat grey band under a paler sky, the farthest towers ghosts in it; 12-15.)
+        // (Done after the tone mapping, as the sky is drawn untoned: the same colour either side of the horizon.)
+        // By day the haze thicker past 1.5 km (the real look's air, which stops at 2.4 km, used to pale them further: one
+        // tone of haze over the far towers, not each its own colour). Only their feet go to the sky's colour at the
+        // horizon, where their ground meets the sky; the towers above stand in the haze, not as warm ghosts of the sky;
+        // by night less, so the far towers stay dark shapes against the town's glow (blind review, 12-15).
+        skyHaze = mix(skyHaze, 1.0, 0.35 * (1.0 - uNight) * smoothstep(1500.0, 2400.0, skyDist));
+        float toHorizon = skyHaze * smoothstep(1200.0, 2400.0, skyDist) * (1.0 - smoothstep(10.0, 120.0, vSkyWorld.y)) * (1.0 - max(uFogW, uRainW)) * (1.0 - 0.6 * uNight);
         outgoingLight = mix(outgoingLight, uHaze, skyHaze);
         #include <opaque_fragment>`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `gl_FragColor.rgb = mix(gl_FragColor.rgb, uHorizon, toHorizon);
+        #include <dithering_fragment>`,
       );
   };
   return material;
@@ -885,7 +904,9 @@ function addBuilding(sb: SkyBuilder, ring: [number, number][], kind: number, h: 
   sb.prism(ring, h0, h, color, kind, h);
   if (kind === Kind.Flats && h > 40) {
     const cx = ring.reduce((s, p) => s + p[0], 0) / ring.length, cy = ring.reduce((s, p) => s + p[1], 0) / ring.length;
-    sb.prism(ring.map(([x, y]) => [cx + (x - cx) * 0.3, cy + (y - cy) * 0.3]), h, h + 4, color, Kind.Low, h + 4);
+    // (The stair and lift house on the roof: a plain box. Till 12-15 a Low block, whose ribbon window lit at night made
+    // a glowing light box on every high-rise roof; ISSUES B260 待办 ⑤.)
+    sb.prism(ring.map(([x, y]) => [cx + (x - cx) * 0.3, cy + (y - cy) * 0.3]), h, h + 4, color, Kind.Plain, h + 4);
   }
 }
 
@@ -1570,7 +1591,7 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
       beamFeet.push([x / n + dx, underGate(x / n + dx, y / n + dy, b[1]), y / n + dy]);
     }
   }
-  for (const [x, y, h] of west.slice(0, 3)) if (outside(x, y, 120)) beamFeet.push([x, h, y]);
+  // (The New District's three had searchlights too (B186) till 12-15: none in its night photos, and the user took them off.)
   group.add(searchlights(beamFeet));
 
   const mesh = new THREE.Mesh(sb.build(), skylineMaterial(haze));

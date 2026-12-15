@@ -107,7 +107,10 @@ const fragmentShader = `
       float a = exp(-y0 / airH), b = exp(-y1 / airH);
       float mean = abs(y1 - y0) > 0.5 ? airH * (a - b) / (y1 - y0) : 0.5 * (a + b);
       // (Thin close by, as clear air is: a wall 40 m off keeps its contrast, the blocks 300 m off go pale.)
-      return min(1.0 - exp(-airK * dist * (dist / (dist + 120.0)) * mean), airMax);
+      // (Gone again from 1.5 to 2.4 km, 12-15: the sky takes none, so the far plain and towers, in it to the full, ended
+      // at the horizon in a flat grey band under the paler sky. Out there their own haze turns to the sky's colour at the
+      // horizon instead: world/skyline.ts, world/ground.ts; ISSUES B260 待办 ⑤.)
+      return min(1.0 - exp(-airK * dist * (dist / (dist + 120.0)) * mean), airMax) * (1.0 - smoothstep(1500.0, 2400.0, dist));
     }
   #endif
 
