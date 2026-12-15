@@ -500,10 +500,10 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
         // (The glass towers' offices mostly dark of an evening, a window here and there: the night photos of the lakeside,
         // 2016 and 2024; till B260 half their 4.5 m bays lit and the whole CBD read as a chequerboard.)
         // (The Gate's own face is its screen: a lit office there would be a hole in the picture.)
-        float glassy = (kind > 3.5 && kind < 4.5) ? 0.0 : (kind < 0.5 || (kind > 5.5 && kind < 6.5)) ? 0.35 : 1.0;
+        float glassy = (kind > 3.5 && kind < 4.5) ? 0.0 : (kind > 5.5 && kind < 6.5) ? 0.18 : kind < 0.5 ? 0.35 : 1.0;
         // (step(litHash, 0) is not always 0: the hash comes out exactly 0 for some cells at this precision.)
         float lit = pane * onWall * step(litHash, uWindows * glassy) * step(0.01, glassy) * uNight;
-        vec3 lamp = fract(litHash * 7.13) < 0.6 ? vec3(1.0, 0.82, 0.55) : vec3(0.85, 0.92, 1.0);
+        vec3 lamp = fract(litHash * 7.13) < 0.6 || (kind > 5.5 && kind < 6.5) ? vec3(1.0, 0.8, 0.52) : vec3(0.85, 0.92, 1.0);
         // The lakeside towers' light show after dark (金鸡湖: the Gate to the East, IFS and the glass towers over
         // 110 m; ISSUES B175): bands of colour climbing each tower, the colour drifting slowly, each tower on its
         // own step; a pale line along its crown. Through the evening, off with the windows in the small hours.
@@ -525,6 +525,9 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
             float stripes = pulse(vFacade.x, 1.5, 0.3, fw.x);
             float grad = 0.35 + 0.65 * smoothstep(top - 45.0, top, vFacade.y);
             led *= cbd > 0.5 ? rib * 2.4 : stripes * grad * 1.8;
+          } else if (cbd > 0.5 && vSkyN.y > 0.6) {
+            // 未来之翼's roof (Suzhoucenteratnight photo): a lattice of white-lavender points over the waves.
+            led *= pulse(vSkyWorld.x, 3.0, 0.22, fwidth(vSkyWorld.x) + 1e-4) * pulse(vSkyWorld.z, 3.0, 0.22, fwidth(vSkyWorld.z) + 1e-4) * 9.0;
           } else {
             led *= 0.55;
           }
@@ -534,9 +537,18 @@ function skylineMaterial(haze: THREE.Color): THREE.MeshLambertMaterial {
           diffuseColor.rgb *= 1.0 - 0.75 * dusk * uCbdLit;
           led = gatePic(vFacade, fw) * dusk * uCbdLit * (abs(vSkyN.x) > 0.5 ? 1.0 : 0.4);
         } else if (kind > 5.5 && kind < 6.5 && onWall > 0.5) {
-          // 苏州中心's towers: a white line along every floor slab, the show's colours in show time (金鸡湖西 photo).
-          float slab = pulse(vFacade.y, 4.0, 0.07, fw.y);
-          led = mix(vec3(0.82, 0.92, 1.0), waterPic(vFacade), uCbdShow) * slab * 1.6 * dusk * uCbdLit;
+          // 苏州中心's towers after dark, as the photos show them (12-15; Commons「苏州金鸡湖西」from the lake and
+          // 「Suzhoucenteratnight」from the south square): the glass dark, a thin blue-white line of light along every
+          // other floor slab (8.4 m; the lake photo), brightest where the face turns away round its rounded corners (the lines bunch up there), a
+          // brighter ring along the top, warm office windows here and there between. In show time the show's colours.
+          diffuseColor.rgb *= 1.0 - 0.8 * dusk * uCbdLit;
+          mirror *= 1.0 - 0.85 * dusk * uCbdLit;
+          float slab = pulse(vFacade.y + 1.0, 8.4, 0.045, fw.y) * step(4.0, vFacade.y);
+          float ring = pulse(vFacade.y - (top - 1.5), 1000.0, 0.0018, fw.y);
+          vec3 toEye = normalize(cameraPosition - vSkyWorld);
+          float graze = 1.0 - abs(dot(normalize(vSkyN), toEye));
+          float lines = slab * (0.55 + 1.6 * graze * graze) * 2.6 + ring * 3.0;
+          led = mix(vec3(0.5, 0.7, 1.0), waterPic(vFacade), uCbdShow) * lines * dusk * uCbdLit;
         } else if (uNight > 0.01 && onWall > 0.5 && top > 110.0 && (kind < 0.5 || (kind > 3.5 && kind < 4.5))) {
           float seed = fract(sin(top * 12.9898) * 43758.5453);
           float evening = uNight * smoothstep(0.15, 0.45, uWindows);

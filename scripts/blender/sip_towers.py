@@ -272,7 +272,7 @@ def szc_all():
     # 「未来之翼」：商场上的自由曲面玻璃屋面，长约 600 m、宽约 110 m（sbp），夜里整片全彩（Traxon，lightaz），
     # 远看是一片紫蓝的光（2024 夜景门脚下）。照 OSM 的屋面轮廓，高 36 m，起伏在 3 km 外看不出，做平。
     p = Part('szcWing')
-    prism(p, simplify(ring_of('szcWing'), 2.0), 28, 36, 'cbd-c9d3d8-4a32a0', top='cbd-c9d3d8-4a32a0')
+    prism(p, simplify(ring_of('szcWing'), 2.0), 28, 36, 'cbd-c9d3d8-c8bcf0', top='cbd-c9d3d8-c8bcf0')
     p.done()
 
 
