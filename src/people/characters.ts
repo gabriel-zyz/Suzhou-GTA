@@ -387,7 +387,7 @@ const SUZHOU_CROWD: Character[] = (() => {
     { avatarId: 'sz_m15', sex: 'm', age: 'young', w: 0.5, count: 2, nativeFirst: true, prof: true },
     { avatarId: 'sz_m16', sex: 'm', age: 'adult', w: 0.4, count: 2, nativeFirst: true, prof: true },
     { avatarId: 'sz_m17', sex: 'm', age: 'adult', w: 0.4, count: 2, nativeFirst: true, prof: true },
-    { avatarId: 'sz_m18', sex: 'm', age: 'young', w: 0.8, count: 3, nativeFirst: true },
+    // (sz_m18, bare to the waist in trunks, and sz_f17, in a bikini and barefoot, stay off the streets: ISSUES P68.)
     { avatarId: 'sz_m19', sex: 'm', age: 'young', w: 0.8, count: 3, nativeFirst: true },
     { avatarId: 'sz_m20', sex: 'm', age: 'old', w: 1.0, count: 4, nativeFirst: true },
     { avatarId: 'sz_m21', sex: 'm', age: 'adult', w: 0.5, count: 3, nativeFirst: true, tourist: true },
@@ -415,7 +415,6 @@ const SUZHOU_CROWD: Character[] = (() => {
     { avatarId: 'sz_f14', sex: 'f', age: 'adult', w: 0.4, count: 2, nativeFirst: true, prof: true },
     { avatarId: 'sz_f15', sex: 'f', age: 'young', w: 0.4, count: 2, nativeFirst: true, prof: true },
     { avatarId: 'sz_f16', sex: 'f', age: 'adult', w: 0.4, count: 2, nativeFirst: true, prof: true },
-    { avatarId: 'sz_f17', sex: 'f', age: 'young', w: 0.8, count: 3, nativeFirst: true },
     { avatarId: 'sz_f18', sex: 'f', age: 'adult', w: 0.4, count: 2, nativeFirst: true, prof: true },
     { avatarId: 'sz_f19', sex: 'f', age: 'adult', w: 0.3, count: 2, nativeFirst: true, prof: true },
     { avatarId: 'sz_f20', sex: 'f', age: 'adult', w: 0.5, count: 3, nativeFirst: true, tourist: true },

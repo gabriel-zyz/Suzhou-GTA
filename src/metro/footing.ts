@@ -122,7 +122,11 @@ export class StationGait {
     if (flight && stairBlend > 0.05 && this.speed > 0.08) {
       // Sync arm/hip/chest gait phase to the actual stair tread cadence so upper body & legs move in natural counter-phase!
       const stairPhase = ((flight.distance - flight.offset) / pitch) * Math.PI;
-      this.phase = lerp(stepPhase(this.phase, walk, dt), stairPhase, stairBlend);
+      // (Towards the nearest turn of it: the walk's phase runs on without wrapping, and a plain lerp to the stair's
+      // spun the arms through dozens of cycles over the first and last half metre of a flight, ISSUES P68.)
+      const free = stepPhase(this.phase, walk, dt), turn = Math.PI * 2;
+      const gap = ((((stairPhase - free) % turn) + turn + Math.PI) % turn) - Math.PI;
+      this.phase = free + gap * stairBlend;
     } else {
       this.phase = stepPhase(this.phase, walk, dt);
     }

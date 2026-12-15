@@ -12,7 +12,7 @@ import { AnimalBatch } from './animals';
 import { BONE, newMocapPose, type MocapPose } from './mocap';
 import { BIKE } from '../vehicles/models';
 import { ebikeModel } from '../vehicles/ebikeModel';
-import { REGION, REGIONS, avatarSheets, avatarShapes, bodyShapes, onAvatarHdEvict, requestAvatarHd, type AvatarSheet, type AvatarShape, type BodyShape } from './bodyMesh';
+import { REGION, REGIONS, avatarHdGpu, avatarSheets, avatarShapes, bodyShapes, cookImmediateHd, onAvatarHdEvict, requestAvatarHd, type AvatarSheet, type AvatarShape, type BodyShape } from './bodyMesh';
 import { PBR } from '../world/shading';
 import { avatarColours, avatarFor } from './avatars';
 import { heroHairGeometry } from './heroHair';
@@ -457,7 +457,7 @@ function copyRiding(out: MocapPose): void {
 
 /** Beyond this distance from the camera figures use the coarse parts (m). */
 const NEAR_DISTANCE = 38;
-/** Within this distance (m), avatars upgrade to Ultra-HD LOD 0 + 1024px normal/specular + skin SSS + wet eye shader. */
+/** Within this distance (m), at most two avatars a frame upgrade to the streamed HD mesh and 1024 px textures with the skin, eye and hair shading (not on the low tier). */
 const ULTRA_DISTANCE = 6.0;
 
 // ---------- who is about ----------
@@ -825,6 +825,15 @@ export class FigureDaylight {
   readonly streetGround = { value: new THREE.Color() };
   readonly streetDirection = { value: new THREE.Vector3() };
 }
+/** The avatars' average colours (four an avatar) as a texture, a row an avatar, for the batch's shader. */
+function averageTexture(average: THREE.Vector4[]): THREE.DataTexture {
+  const data = new Float32Array(average.length * 4);
+  average.forEach((v, i) => v.toArray(data, i * 4));
+  const t = new THREE.DataTexture(data, 4, average.length / 4, THREE.RGBAFormat, THREE.FloatType);
+  t.needsUpdate = true;
+  return t;
+}
+
 const roomVariants = new WeakMap<THREE.Material, (light: FigureDaylight) => THREE.MeshStandardMaterial>();
 
 function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor: FigureDaylight): THREE.MeshStandardMaterial;
@@ -846,7 +855,7 @@ function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor?: FigureDa
     if (!indoor) withLampLight(shader, LAMP_PEOPLE);
     Object.assign(shader.uniforms, {
       uMask: { value: look.mask },
-      uAvg: { value: look.average },
+      ...(look.batched ? { uAvgTex: { value: averageTexture(look.average) } } : { uAvg: { value: look.average } }),
       uCols: { value: look.cols },
       uNight: NIGHT,
       uPrint: { value: look.print ?? null },
@@ -861,7 +870,10 @@ function avatarMaterial(look: AvatarLook, skin: THREE.Texture, indoor?: FigureDa
       .replace('#include <common>', `#include <common>
 uniform sampler2D uMask;
 ${hd ? 'uniform sampler2D uNormSpec;' : ''}
-uniform vec4 uAvg[${look.average.length}];
+${look.batched
+  // (A row an avatar: 72 avatars' four colours as uniforms would be 288 vectors, and WebGL2 promises only 224.)
+  ? 'uniform highp sampler2D uAvgTex;\n#define AVG(i) texelFetch(uAvgTex, ivec2((i) & 3, (i) >> 2), 0)'
+  : `uniform vec4 uAvg[${look.average.length}];\n#define AVG(i) uAvg[i]`}
 uniform float uCols;
 uniform float uNight;
 ${look.print ? 'uniform sampler2D uPrint;' : ''}
@@ -907,16 +919,16 @@ bool isHairFrag = bodyUV >= 0.3333 && worn.r > 0.45 && !isAccFrag;
 bool isSkinFrag = !isEyeFrag && !isHairFrag && !isAccFrag && ((bodyUV >= 0.3333 && bodyUV < 0.6667 && worn.g > 0.35) || (bodyUV < 0.3333 && max(worn.r, max(worn.g, worn.b)) < 0.25));
 if (bodyUV < 0.3333) {
   ${look.print
-    ? 'diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uPrint, vec2(bodyUV * 3.0, vMapUv.y)).rgb * clamp(pow(lum / max(uAvg[avg0].w, 1e-3), 0.6), 0.35, 1.6), worn.r);'
-    : 'diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintTop, uAvg[avg0], 2.5);'}
-  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.g, vTintBottom, uAvg[avg0 + 1], 2.5);
-  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.b, vTintShoes, uAvg[avg0 + 2], 2.5);
+    ? 'diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uPrint, vec2(bodyUV * 3.0, vMapUv.y)).rgb * clamp(pow(lum / max(AVG(avg0).w, 1e-3), 0.6), 0.35, 1.6), worn.r);'
+    : 'diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintTop, AVG(avg0), 2.5);'}
+  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.g, vTintBottom, AVG(avg0 + 1), 2.5);
+  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.b, vTintShoes, AVG(avg0 + 2), 2.5);
   // Pre-lighting dark wool floor so black suits (S01, S03) catch directional key light on lapels & sleeve folds instead of crushing to #000000
   if (max(worn.r, worn.g) > 0.35) {
     diffuseColor.rgb = max(diffuseColor.rgb, vec3(0.017, 0.017, 0.019));
   }
 } else if (!isAccFrag && !isEyeFrag) {
-  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintHair, uAvg[avg0 + 3], 5.0);
+  diffuseColor.rgb = recolour(diffuseColor.rgb, lum, worn.r, vTintHair, AVG(avg0 + 3), 5.0);
 }
 ${hd ? `vec3 nsTex = texture2D(uNormSpec, vMapUv).rgb;` : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -1606,7 +1618,13 @@ interface BodyPart {
   mesh: THREE.InstancedMesh;
   fig: THREE.InstancedBufferAttribute;
   count: number;
+  /** An HD body whose programs are still compiling: drawn off the sheet until they're ready (ISSUES F23). */
+  pending?: boolean;
 }
+
+/** Holds gripped in the left hand, and those the right hand doesn't grip. */
+const GRIP_LEFT: readonly Hold[] = ['basket', 'flowers', 'leash', 'broom'];
+const NO_GRIP_RIGHT: readonly Hold[] = ['basket', 'flowers', 'leash', 'ball', 'behind', 'clap', 'melon', 'parcel', 'umbrella'];
 
 class PartSet {
   private readonly parts = new Map<string, Part>();
@@ -1618,10 +1636,10 @@ class PartSet {
   /** The row of the figure being added. */
   private row = 0;
 
-  /** All the avatars in compact multi-page BatchedMeshes (3 pages for 72 avatars). */
+  /** All the avatars, a BatchedMesh a page of the sheet (bodyMesh.ts). */
   private avatarBatches: AvatarBatch[] = [];
   private avatarPageOf = new Map<string, AvatarBatch>();
-  /** Demand-streamed Ultra-HD LOD 0 InstancedMeshes for avatars within ULTRA_DISTANCE (11.5 m). */
+  /** Demand-streamed HD InstancedMeshes for avatars within ULTRA_DISTANCE. */
   private readonly hdBodies = new Map<string, BodyPart>();
   private readonly hdGroup: THREE.Group;
   private readonly enableHd: boolean;
@@ -1719,8 +1737,8 @@ class PartSet {
     }
     const pages = avatarSheets();
     if (pages && pages.length && batchAvatars) {
-      // Single-page 72-avatar BatchedMesh uses full capacity (exact baseline parity); multi-page caps per page.
-      const pageCap = pages.length === 1 ? capacity : Math.min(capacity, 64);
+      // (Every page with room for everyone: a street's crowd may all be of one page.)
+      const pageCap = capacity;
       for (const pg of pages) {
         const batch = new AvatarBatch(pg, detail.fine, pageCap, this.skinTexture);
         // Far tier (> 38 m) skips redundant shadow map draws to protect GPU frame budget; near tier (< 38 m) keeps full shadows!
@@ -1739,7 +1757,8 @@ class PartSet {
         const depth = new THREE.MeshDepthMaterial({ map: shape.atlas, alphaTest: shape.slot2 === 'acc' ? 0 : 0.5 });
         depth.onBeforeCompile = (shader) => avatarSkinShader(shader, this.skinTexture, false);
         depth.customProgramCacheKey = () => 'figure-avatar-depth';
-        const geometry = shape.lods[detail.fine ? 0 : 1].clone();
+        // The player up close: their HD mesh (bodyMesh.ts heroLod).
+        const geometry = ((detail.fine && id === heroId && shape.heroLod) || shape.lods[detail.fine ? 0 : 1]).clone();
         const fig = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
         fig.setUsage(THREE.DynamicDrawUsage);
         geometry.setAttribute('aFig', fig);
@@ -1804,8 +1823,16 @@ class PartSet {
       mesh.receiveShadow = shape.slot2 === 'acc';
       mesh.frustumCulled = false;
       this.hdGroup.add(mesh);
-      bp = { mesh, fig, count: 0 };
+      const body: BodyPart = { mesh, fig, count: 0 };
+      bp = body;
       this.hdBodies.set(shape.id, bp);
+      // Its programs compiled off the frame (the first of each kind takes 100 ms and more otherwise).
+      const gpu = cookImmediateHd() ? null : avatarHdGpu();
+      if (gpu) {
+        body.pending = true;
+        const done = () => { body.pending = false; };
+        gpu.compile(mesh).then(done, done);
+      }
     }
     return bp;
   }
@@ -1814,12 +1841,12 @@ class PartSet {
   putBody(kind: string, ultra = false): void {
     if (kind.startsWith('avatar:')) {
       const id = kind.slice(7);
-      const maxHd = (typeof window !== 'undefined' && (window as unknown as { __cookImmediateHd?: boolean }).__cookImmediateHd) ? 8 : 2;
+      const maxHd = cookImmediateHd() ? 8 : 2;
       if (ultra && this.enableHd && this.hdActiveCount < maxHd) {
         const shape = avatarShapes()?.[id];
         if (shape) {
           const bp = this.getHdBody(shape);
-          if (bp && bp.count < bp.fig.count) {
+          if (bp && !bp.pending && bp.count < bp.fig.count) {
             bp.fig.setX(bp.count++, this.row);
             this.hdActiveCount++;
             return;
@@ -2154,7 +2181,7 @@ export class FigureBatch {
     this.count++;
     const dist = this.at.setFromMatrixPosition(feet).distanceTo(this.eye);
     const close = dist < NEAR_DISTANCE;
-    const ultraDist = (typeof window !== 'undefined' && (window as unknown as { __cookImmediateHd?: boolean }).__cookImmediateHd) ? 12.0 : ULTRA_DISTANCE;
+    const ultraDist = cookImmediateHd() ? 12.0 : ULTRA_DISTANCE;
     const ultra = dist < ultraDist;
     const hero = close && look.type === HERO_LOOK.type;
     let rg = hero ? this.heroRig : (look.phone ? this.phoneRigs[look.type] : this.rigs[look.type]) ?? this.rigs[1];
@@ -2304,8 +2331,8 @@ export class FigureBatch {
       set.paint(rg.paint);
       // Gentle relaxed finger curl when empty-handed, and firm grip curl (0.82) on whichever hand holds an umbrella or prop!
       const gWave = Math.sin(pose.phase);
-      const gripL = holding && (umbrellaArm === 'l' || rg.hold === 'basket' || rg.hold === 'flowers' || rg.hold === 'leash' || rg.hold === 'broom');
-      const gripR = holding && (umbrellaArm === 'r' || (!!rg.hold && !['basket', 'flowers', 'leash', 'ball', 'behind', 'clap', 'melon', 'parcel'].includes(rg.hold) && rg.hold !== 'umbrella'));
+      const gripL = holding && (umbrellaArm === 'l' || (!!rg.hold && GRIP_LEFT.includes(rg.hold)));
+      const gripR = holding && (umbrellaArm === 'r' || (!!rg.hold && !NO_GRIP_RIGHT.includes(rg.hold)));
       const restL = pose.fist ? pose.fist[0] : gripL ? 0.84 : (0.34 + 0.04 * gWave);
       const restR = pose.fist ? pose.fist[1] : gripR ? 0.84 : (0.36 - 0.04 * gWave);
       set.fist(restL, restR);

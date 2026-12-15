@@ -1,6 +1,7 @@
 {
   "cols": 4,
-  "perSheet": 72,
+  "perSheet": 36,
+  "hdKtx2": true,
   "pages": [
     {
       "ids": [
@@ -39,7 +40,14 @@
         "sz_m05",
         "sz_m06",
         "sz_m07",
-        "sz_m08",
+        "sz_m08"
+      ],
+      "atlas": "avatars/sheet-0.ktx2",
+      "mask": "avatars/sheet-0-mask.ktx2",
+      "cols": 4
+    },
+    {
+      "ids": [
         "sz_m09",
         "sz_m10",
         "sz_m11",
@@ -77,8 +85,8 @@
         "sz_f21",
         "sz_f22"
       ],
-      "atlas": "avatars/sheet-0.ktx2",
-      "mask": "avatars/sheet-0-mask.ktx2",
+      "atlas": "avatars/sheet-1.ktx2",
+      "mask": "avatars/sheet-1-mask.ktx2",
       "cols": 4
     }
   ]

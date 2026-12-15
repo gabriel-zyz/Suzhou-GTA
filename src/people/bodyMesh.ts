@@ -3,9 +3,13 @@ import { BODY, SHIN, THIGH } from './body';
 
 // People's bodies and Rocketbox HD avatars:
 // - public/data/avatars.bin holds Mid (LOD 1, ~3400 tri) + Far (LOD 2, ~1150 tri) meshes for all 72 avatars,
-//   batched into compact multi-page ETC1S KTX2 sheets (24 avatars/page -> 3 BatchedMesh draw calls for the whole crowd).
-// - public/data/avatars/hd/<id>.bin + <id>.webp + <id>-ns.webp + <id>-mask.png stream on demand for avatars
-//   within Ultra-HD distance (< 12 m), with an LRU GPU cache capped at 20 active HD avatars.
+//   drawn off ETC1S KTX2 sheets (avatars/sheets.json, scripts/bake-ktx2.mjs: 36 avatars a page, one BatchedMesh
+//   a page for the near crowd and one for the far).
+// - public/data/avatars/hd/<id>.bin + <id>.webp + <id>-ns.webp + <id>-mask.png stream on demand for the people
+//   within figures.ts ULTRA_DISTANCE (at most two a frame), the last MAX_HD_LOADED kept on the graphics card.
+//   Their textures are KTX2 (avatars/hd/<id>*.ktx2, transcoded in a worker; the WebP ones without a KTX2 loader,
+//   decoded off the main thread) and sent to the card one a frame (ISSUES F23).
+// - The player's own avatar has its HD mesh from the start (heroLod), with its KTX2 textures.
 
 export const REGION = { torso: 0, upper: 1, fore: 2, hand: 3, thigh: 4, shin: 5, foot: 6, neck: 7, head: 8 } as const;
 export const REGIONS = 9;
@@ -68,6 +72,8 @@ export interface AvatarShape extends BodyShape {
   _nsUrl?: string;
   _maskUrl?: string;
   _buildHd?: (l: Lod, buf: ArrayBuffer, base: number) => THREE.BufferGeometry;
+  /** The player's avatar only: its HD mesh, loaded with the rest at the start (drawn with its own KTX2 textures). */
+  heroLod?: THREE.BufferGeometry;
 }
 
 let avatars: Record<string, AvatarShape> | null = null;
@@ -95,7 +101,53 @@ let hdClock = 0;
 let lastHdRequestAt = 0;
 const hdPending = new Set<Promise<void>>();
 const hdEvictListeners = new Set<(id: string) => void>();
-const hdLoader = new THREE.TextureLoader();
+/** What the HD streaming needs of the renderer (main.ts): a texture sent to the card now, a mesh's programs compiled without blocking. */
+export interface AvatarHdGpu { initTexture(t: THREE.Texture): void; compile(mesh: THREE.Object3D): Promise<unknown> }
+let hdGpu: AvatarHdGpu | null = null;
+/** The KTX2 loader, when the HD textures are baked as KTX2 (sheets.json hdKtx2, scripts/bake-ktx2.mjs). */
+let hdKtx2: { loadAsync(url: string): Promise<THREE.Texture> } | null = null;
+export function setAvatarHdGpu(g: AvatarHdGpu): void { hdGpu = g; }
+export const avatarHdGpu = (): AvatarHdGpu | null => hdGpu;
+/** Cook renders (dev/cook-shots.html) load every HD avatar at once and from further off. */
+export const cookImmediateHd = (): boolean => !!(globalThis as { __cookImmediateHd?: boolean }).__cookImmediateHd;
+
+const nextFrame = (): Promise<void> => new Promise((r) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 16)));
+
+/**
+ * A picture decoded off the main thread (createImageBitmap on the fetched file), the right way up for WebGL.
+ * (TextureLoader's <img> is decoded on the main thread at the first draw: 3072×1024 three times over was a
+ * frame of 150–300 ms each time someone walked up, ISSUES F23.)
+ */
+async function loadBitmapTexture(url: string, colour: boolean): Promise<THREE.Texture> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
+  const bitmap = await createImageBitmap(await res.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  const t = new THREE.Texture(bitmap);
+  t.flipY = false;
+  t.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  // Once on the card the pixels aren't needed here (some 12 MB a picture).
+  t.onUpdate = () => {
+    (t as { image: unknown }).image = { width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    (t as { onUpdate: unknown }).onUpdate = null;
+  };
+  t.needsUpdate = true;
+  return t;
+}
+
+/** An HD file's mesh (hd/<id>.bin), fitted. */
+function parseHd(shape: AvatarShape, buf: ArrayBuffer): THREE.BufferGeometry {
+  const view = new DataView(buf);
+  if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'AVHD') throw new Error('not AVHD');
+  const len = view.getUint32(4, true);
+  const hdr = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, len))) as { id: string; lod: Lod };
+  const start = 8 + len + ((4 - ((8 + len) % 4)) % 4);
+  return shape._buildHd!(hdr.lod, buf, start);
+}
 let avatarBaseUrl = `${import.meta.env.BASE_URL}data/`;
 
 export function onAvatarHdEvict(fn: (id: string) => void): void {
@@ -108,7 +160,7 @@ export function requestAvatarHd(shape: AvatarShape, immediate = false): AvatarHd
   if (shape.hdState === 'ready') return shape.hd;
   if (shape.hdState !== 'idle' || !shape._hdUrl || !shape._buildHd) return null;
   // Throttle mid-gameplay HD texture streaming to at most 1 load at a time every 350 ms so sprinting never hitches!
-  const bypass = immediate || !!(typeof window !== 'undefined' && (window as unknown as { __cookImmediateHd?: boolean }).__cookImmediateHd);
+  const bypass = immediate || cookImmediateHd();
   const now = performance.now();
   if (!bypass && (hdPending.size >= 1 || now - lastHdRequestAt < 350)) return null;
   lastHdRequestAt = now;
@@ -117,23 +169,30 @@ export function requestAvatarHd(shape: AvatarShape, immediate = false): AvatarHd
   const base = avatarBaseUrl;
   const p = (async () => {
     try {
-      const [buf, atlas, ns, mask] = await Promise.all([
+      // Compressed (transcoded in a worker, sent to the card as it is: a twelfth of the memory and no 12 MB upload),
+      // or without a KTX2 loader the WebP ones.
+      const k = hdKtx2;
+      const pictures = (k
+        ? Promise.all(['', '-ns', '-mask'].map((sfx) => k.loadAsync(`${base}avatars/hd/${shape.id}${sfx}.ktx2`))).then((t) => {
+          t[0].colorSpace = THREE.SRGBColorSpace;
+          t[1].colorSpace = t[2].colorSpace = THREE.NoColorSpace;
+          return t;
+        })
+        : Promise.reject(new Error('no KTX2'))
+      ).catch((e) => {
+        if (k) console.warn(`[avatars] HD KTX2 not loaded for ${shape.id}, using the WebP`, e);
+        return Promise.all([loadBitmapTexture(`${base}${shape._atlasUrl}`, true), loadBitmapTexture(`${base}${shape._nsUrl}`, false), loadBitmapTexture(`${base}${shape._maskUrl}`, false)]);
+      });
+      const [buf, [atlas, ns, mask]] = await Promise.all([
         fetch(`${base}${shape._hdUrl}`).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); }),
-        hdLoader.loadAsync(`${base}${shape._atlasUrl}`),
-        hdLoader.loadAsync(`${base}${shape._nsUrl}`),
-        hdLoader.loadAsync(`${base}${shape._maskUrl}`),
+        pictures,
       ]);
-      const view = new DataView(buf);
-      if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'AVHD') throw new Error('not AVHD');
-      const len = view.getUint32(4, true);
-      const hdr = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, len))) as { id: string; lod: Lod };
-      const start = 8 + len + ((4 - ((8 + len) % 4)) % 4);
-      const geometry = shape._buildHd!(hdr.lod, buf, start);
-      atlas.colorSpace = THREE.SRGBColorSpace;
       atlas.anisotropy = 8;
-      ns.colorSpace = THREE.NoColorSpace;
       ns.anisotropy = 8;
-      mask.colorSpace = THREE.NoColorSpace;
+      // To the card one a frame, and the mesh fitted in a frame of its own, before anyone is drawn with them.
+      if (hdGpu && !bypass) for (const t of [atlas, ns, mask]) { await nextFrame(); hdGpu.initTexture(t); }
+      if (!bypass) await nextFrame();
+      const geometry = parseHd(shape, buf);
       shape.hd = { geometry, atlas, ns, mask };
       shape.hdState = 'ready';
       evictOldHd();
@@ -175,14 +234,14 @@ if (typeof window !== 'undefined') {
   (window as unknown as { __waitHdAvatars?: () => Promise<void> }).__waitHdAvatars = waitHdAvatars;
 }
 
-async function makeSheetPage(shapes: AvatarShape[]): Promise<AvatarSheet> {
+async function makeSheetPage(shapes: AvatarShape[], atlases: THREE.Texture[], masks: THREE.Texture[]): Promise<AvatarSheet> {
   const cols = SHEET_COLS, rows = Math.ceil(shapes.length / cols);
-  const draw = async (pick: (s: AvatarShape) => THREE.Texture, w: number, h: number, colour: boolean) => {
+  const draw = async (pics: THREE.Texture[], w: number, h: number, colour: boolean) => {
     const canvas = document.createElement('canvas');
     canvas.width = w * cols;
     canvas.height = h * rows;
     const g = canvas.getContext('2d')!;
-    shapes.forEach((s, i) => g.drawImage(pick(s).image as CanvasImageSource, (i % cols) * w, Math.floor(i / cols) * h, w, h));
+    pics.forEach((p, i) => g.drawImage(p.image as CanvasImageSource, (i % cols) * w, Math.floor(i / cols) * h, w, h));
     const bitmap = await createImageBitmap(canvas, { imageOrientation: 'flipY' });
     canvas.width = canvas.height = 1;
     const t = new THREE.Texture(bitmap);
@@ -199,7 +258,7 @@ async function makeSheetPage(shapes: AvatarShape[]): Promise<AvatarSheet> {
     t.needsUpdate = true;
     return t;
   };
-  const [atlas, mask] = await Promise.all([draw((s) => s.atlas, 1152, 384, true), draw((s) => s.mask, 576, 192, false)]);
+  const [atlas, mask] = await Promise.all([draw(atlases, 864, 288, true), draw(masks, 432, 144, false)]);
   return layoutSheet(shapes, atlas, mask, cols);
 }
 
@@ -252,7 +311,7 @@ export async function loadAvatars(base = `${import.meta.env.BASE_URL}data/`, ktx
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, len))) as { avatars: RawAvatar[] };
   const start = 8 + len + ((4 - ((8 + len) % 4)) % 4);
 
-  // Try multi-page KTX2 sheets (avatars/sheets.json) first, falling back to single sheet.ktx2 or WebP pages.
+  // The KTX2 sheets (avatars/sheets.json), or without a KTX2 loader the WebP pictures drawn onto sheets here.
   interface SheetPageMeta { ids: string[]; atlas: string; mask: string; cols: number }
   let compressedPages: { meta: SheetPageMeta; atlas: THREE.Texture; mask: THREE.Texture }[] | null = null;
   let heroKtx: { atlas: THREE.Texture; mask: THREE.Texture; ns: THREE.Texture | null } | null = null;
@@ -261,8 +320,10 @@ export async function loadAvatars(base = `${import.meta.env.BASE_URL}data/`, ktx
   if (k) {
     try {
       const metaRes = await fetch(`${base}avatars/sheets.json`);
-      if (metaRes.ok) {
-        const meta = (await metaRes.json()) as { pages: SheetPageMeta[] };
+      if (!metaRes.ok) throw new Error(`sheets.json HTTP ${metaRes.status}`);
+      {
+        const meta = (await metaRes.json()) as { pages: SheetPageMeta[]; hdKtx2?: boolean };
+        hdKtx2 = meta.hdKtx2 ? k : null;
         compressedPages = await Promise.all(meta.pages.map(async (pg) => {
           const [atlas, mask] = await Promise.all([k.loadAsync(`${base}${pg.atlas}`), k.loadAsync(`${base}${pg.mask}`)]);
           atlas.colorSpace = THREE.SRGBColorSpace;
@@ -280,14 +341,6 @@ export async function loadAvatars(base = `${import.meta.env.BASE_URL}data/`, ktx
         heroMask.colorSpace = THREE.NoColorSpace;
         if (heroNs) { heroNs.colorSpace = THREE.NoColorSpace; heroNs.anisotropy = 8; }
         heroKtx = { atlas: heroAtlas, mask: heroMask, ns: heroNs };
-      } else {
-        const [atlas, mask, heroAtlas, heroMask] = await Promise.all(
-          ['sheet', 'sheet-mask', HERO_AVATAR, `${HERO_AVATAR}-mask`].map((n) => k.loadAsync(`${base}avatars/${n}.ktx2`)),
-        );
-        for (const t of [atlas, heroAtlas]) { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; }
-        for (const t of [mask, heroMask]) t.colorSpace = THREE.NoColorSpace;
-        compressedPages = [{ meta: { ids: header.avatars.map((a) => a.id), atlas: '', mask: '', cols: SHEET_COLS }, atlas, mask }];
-        heroKtx = { atlas: heroAtlas, mask: heroMask, ns: null };
       }
     } catch (e) {
       console.warn('avatars: KTX2 textures not loaded, falling back to WebP', e);
@@ -302,7 +355,8 @@ export async function loadAvatars(base = `${import.meta.env.BASE_URL}data/`, ktx
     let atlas: THREE.Texture, mask: THREE.Texture, ns: THREE.Texture | null = null;
     if (compressedPages && raw.id === HERO_AVATAR && heroKtx) {
       ({ atlas, mask, ns } = heroKtx);
-    } else if (compressedPages) {
+    } else if (compressedPages || raw.id !== HERO_AVATAR) {
+      // (Drawn off the sheet only: their own pictures are loaded a page at a time below, or streamed as HD.)
       [atlas, mask] = [blank(), blank()];
     } else {
       [atlas, mask] = await Promise.all([loader.loadAsync(`${base}${raw.atlas}`), loader.loadAsync(`${base}${raw.mask}`)]);
@@ -333,6 +387,17 @@ export async function loadAvatars(base = `${import.meta.env.BASE_URL}data/`, ktx
   }));
 
   avatars = out;
+  // The player is seen from a couple of metres all game: their HD mesh from the start (the others' stream in).
+  const hero = out[HERO_AVATAR];
+  if (hero?._hdUrl && hero._buildHd) {
+    try {
+      const r = await fetch(`${base}${hero._hdUrl}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      hero.heroLod = parseHd(hero, await r.arrayBuffer());
+    } catch (e) {
+      console.warn('[avatars] the player\'s HD mesh not loaded, drawn with the crowd\'s', e);
+    }
+  }
   if (compressedPages) {
     sheets = compressedPages.map((pg) => {
       const list = pg.meta.ids.map((id) => out[id]).filter(Boolean);
@@ -341,8 +406,13 @@ export async function loadAvatars(base = `${import.meta.env.BASE_URL}data/`, ktx
   } else {
     const allShapes = header.avatars.map((a) => out[a.id]);
     const built: AvatarSheet[] = [];
+    // A page's pictures loaded, drawn small onto its sheet and let go before the next page's: all 72 at
+    // once (3072×1024 each, with their masks) would be some 900 MB decoded.
     for (let i = 0; i < allShapes.length; i += PER_SHEET) {
-      built.push(await makeSheetPage(allShapes.slice(i, i + PER_SHEET)));
+      const part = allShapes.slice(i, i + PER_SHEET);
+      const pics = await Promise.all(part.map((s) => Promise.all([loader.loadAsync(`${base}${s._atlasUrl}`), loader.loadAsync(`${base}${s._maskUrl}`)])));
+      built.push(await makeSheetPage(part, pics.map((p) => p[0]), pics.map((p) => p[1])));
+      for (const t of pics.flat()) { t.dispose(); (t as { image: unknown }).image = null; }
     }
     sheets = built;
   }

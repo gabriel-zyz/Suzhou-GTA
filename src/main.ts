@@ -69,7 +69,7 @@ import { buildLandmarks, loadZhuozhengRocks } from './world/landmarks';
 import { addCivic, civicColliders } from './world/civic';
 import { loadWorld } from './world/load';
 import { loadMocap } from './people/mocap';
-import { loadAvatars, loadBodies } from './people/bodyMesh';
+import { loadAvatars, loadBodies, setAvatarHdGpu } from './people/bodyMesh';
 import { RoadIndex, WallCollider } from './world/collision';
 import { Boundary, buildBarricades } from './world/boundary';
 import { LaneFences } from './world/laneFences';
@@ -731,6 +731,8 @@ async function main(): Promise<void> {
   scene.add(fleet.group);
   // Moving traffic and pedestrians around the player; riders and walkers share one set of figure meshes.
   const figures = new FigureBatch(384);
+  // The HD avatars streamed in up close: textures sent to the card and programs compiled off the frame (ISSUES F23).
+  setAvatarHdGpu({ initTexture: (t) => renderer.initTexture(t), compile: (mesh) => renderer.compileAsync(mesh, camera, scene) });
   reflectInRail(figures.group);
   const railCrowd = station ? new RailwayCrowd(station,scene) : null;
   // 瑞光塔's midnight legend (world/ruiguangLegend.ts, ISSUES B197): once a night at one o'clock, or ?legend=<s>.
