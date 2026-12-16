@@ -53,6 +53,13 @@ export async function finishMap(soFar) {
       writeAtomic('data/cache/lane-world.json', JSON.stringify(world));
     }
     const ringT = unflat(boundaryOut);
+    // 填沿街空地 (B263, lib/fillFrontage.mjs): rows of houses on the empty frontage where the real town has houses,
+    // kept off the same ground as the lane walls; before them, so they close only what is left.
+    {
+      const { fillFrontage } = await import('../lib/fillFrontage.mjs');
+      lap('fillFrontage 沿街空地补楼');
+      fillFrontage(world, { keepOff, landmarkAt: landmarkAt(world), inTown: (x, y) => pointInRing([x, y], ringT), core, warp: soFar.warp, log });
+    }
     lap('laneWalls 巷边院墙和角墙');
     const lw = laneWalls(world, { landmarkAt: landmarkAt(world), keepOff, inTown: (x, y) => pointInRing([x, y], ringT) });
     // 丁2 ③ (丁1d's corner walls without its paving): where two fronts don't line up, an L after the walls above.

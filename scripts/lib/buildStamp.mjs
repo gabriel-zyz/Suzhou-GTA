@@ -89,7 +89,8 @@ export const CHECK_ONLY = new Set(['scripts/lib/frontageLint.mjs', 'scripts/lib/
   'scripts/lib/invariantDiff.mjs', 'scripts/lib/tableConflicts.mjs', 'scripts/lib/sweepGate.mjs',
   // (新口径 T57: the hard/soft grading and what it reads, printed by build-mini only after the map is written.)
   // (landmarks.mjs left the list in 丁1c, B170: the generator keeps the lane walls off the landmarks' ranges with it.)
-  'scripts/lib/rowGrade.mjs', 'scripts/lib/emptyFrontage.mjs', 'scripts/lib/oneWays.mjs']);
+  // (emptyFrontage.mjs left it in B263: the generator fills the empty frontage it finds, fillFrontage.mjs.)
+  'scripts/lib/rowGrade.mjs', 'scripts/lib/oneWays.mjs']);
 
 const IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
 const hashOf = (files) => sha1(Object.entries(files).map(([f, h]) => `${f} ${h}`).join('\n'));
