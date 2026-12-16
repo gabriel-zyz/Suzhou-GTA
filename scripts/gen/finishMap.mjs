@@ -171,6 +171,13 @@ export async function finishMap(soFar) {
     log(`[mini] 停着的车让开树杆 (修C, V47)：${JSON.stringify(pc.counts)}`);
     for (const line of pc.log) log(`[mini]   ${line}`);
   }
+  // 纸片楼往后加深 (ISSUES B262, 用户 12-16): the thin houses grow back into the free ground behind them, everything else
+  // placed (lib/deepenThin.mjs); before the trees leave the houses and the lanes are paved to the walls.
+  {
+    const { deepenThin } = await import('../lib/deepenThin.mjs');
+    lap('deepenThin 纸片楼加深');
+    deepenThin(world, { log });
+  }
   // 丁2 (ISSUES B170): no tree or shrub stands in a building or 填空屋 as the map ends (invariants.mjs 树在楼里, check 5):
   // the estates' hedge shrubs (civicTrees, planted along their yard walls) had been put down before the 现实表's houses
   // came on them, and a few street and yard trees under blocks laid after them; 147 in all. Same reading as the check:
