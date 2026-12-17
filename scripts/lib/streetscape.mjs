@@ -292,7 +292,7 @@ export function buildStreetscape(buildings, ctx) {
         open++;
         const slot = {
           x0: ax + dx * t0, y0: ay + dy * t0, x1: ax + dx * t1, y1: ay + dy * t1,
-          nx, ny, len: t0 === k * slotLen && t1 === (k + 1) * slotLen ? slotLen : t1 - t0, style: b.style, h: b.h, bi: b.id, seed: (positionSeed(b.ring.flat()) % 30011) * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}), ...(b.late ? { late: 1 } : {}),
+          nx, ny, len: t0 === k * slotLen && t1 === (k + 1) * slotLen ? slotLen : t1 - t0, style: b.style, h: b.h, bi: b.id, bseed: positionSeed(b.ring.flat()) % 30011, seed: (positionSeed(b.ring.flat()) % 30011) * 101 + i * 7 + k, real: null, k: best.k, ri: best.ri, ...(b.zone ? { zone: b.zone } : {}), ...(b.late ? { late: 1 } : {}),
         };
         slots.push(slot);
         if (!edgeSlots.has(i)) edgeSlots.set(i, { first: null, last: null, count });
@@ -517,17 +517,18 @@ export function buildStreetscape(buildings, ctx) {
       const b = best.get(s.bi);
       if (!b || s.len > b.len) best.set(s.bi, s);
     }
-    const picked = [...best.values()].filter((s) => hash01(s.bi * 31 + 7) < 0.36).sort((p, q) => q.h - p.h).slice(0, 160);
+    // Dice by where the block stands (bseed), not its id: one house more must not re-letter the town (ISSUES B268).
+    const picked = [...best.values()].filter((s) => hash01(s.bseed * 31 + 7) < 0.36).sort((p, q) => q.h - p.h).slice(0, 160);
     let gq = 0, roofs = 0;
     for (const s of picked) {
       const nearGq = Math.hypot((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2 - 90) < 320;
-      const text = nearGq && gq < GUANQIAN.length ? GUANQIAN[gq++] : ROOF[Math.floor(hash01(s.bi * 37 + 11) * ROOF.length)];
+      const text = nearGq && gq < GUANQIAN.length ? GUANQIAN[gq++] : ROOF[Math.floor(hash01(s.bseed * 37 + 11) * ROOF.length)];
       const height = 1.6, width = Math.min(s.len - 1.0, boardAspect({ bg: 'none', font: 'hei' }, text) * height);
       if (width < 3) continue;
       const cx = (s.x0 + s.x1) / 2 + s.nx * 0.15, cy = (s.y0 + s.y1) / 2 + s.ny * 0.15;
       const ux = (s.x1 - s.x0) / s.len, uy = (s.y1 - s.y0) / s.len;
       signs.push(r1(cx - ux * width / 2), r1(cy - uy * width / 2), r1(cx + ux * width / 2), r1(cy + uy * width / 2),
-        r1(s.h + 0.35), height, roofLookId[Math.floor(hash01(s.bi * 41 + 3) * ROOF_LOOKS.length)], textId(text));
+        r1(s.h + 0.35), height, roofLookId[Math.floor(hash01(s.bseed * 41 + 3) * ROOF_LOOKS.length)], textId(text));
       roofs++;
     }
     console.log(`[streetscape] 楼顶大字 ${roofs} 块 (B101)`);

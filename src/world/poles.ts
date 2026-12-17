@@ -197,7 +197,21 @@ export function buildPoles(world: WorldData, terrain: Terrain, anisotropy: numbe
   const fitMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   for (const b of skins.values()) { const mesh = new THREE.Mesh(b.build(), skinMat); mesh.castShadow = true; poles.add(mesh); }
   for (const b of fittings.values()) { const mesh = new THREE.Mesh(b.build(), fitMat); mesh.castShadow = true; poles.add(mesh); }
-  const material = new LineMaterial({ color: CABLE, linewidth: 0.016, worldUnits: true });
+  // A cable is 16 mm thick, but tens of metres off that is under a pixel, and drawn at its world width it broke into a
+  // dotted line across the sky (ISSUES R96). So it is drawn at least a pixel wide, its colour thinned by how much of
+  // that pixel 16 mm would really cover: near it keeps its true width, far off it fades to a faint hairline.
+  const material = new LineMaterial({ color: CABLE, linewidth: 1, transparent: true, depthWrite: false });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', 'varying float vCover;\nvoid main() {')
+      .replace('offset *= linewidth;', `float cw = ( position.y < 0.5 ) ? clipStart.w : clipEnd.w;
+				float px = 0.016 * projectionMatrix[1][1] * 0.5 * resolution.y / max( cw, 1e-3 );
+				vCover = clamp( px, 0.15, 1.0 );
+				offset *= max( px, 1.0 );`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'varying float vCover;\nvoid main() {')
+      .replace('gl_FragColor = vec4( diffuseColor.rgb, alpha );', 'gl_FragColor = vec4( diffuseColor.rgb, alpha * vCover );');
+  };
   const resize = () => material.resolution.set(window.innerWidth, window.innerHeight);
   resize();
   window.addEventListener('resize', resize);

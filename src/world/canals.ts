@@ -309,9 +309,10 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
         // Past the parapets, the low ends of the hump slope down to the street at the sides (not beside 苏军桥's and
         // 潘家桥's bottom steps, square-sided as their flights: B236).
         const up = out.clone().add(UP);
-        b.quad(P(i, sg * outer, top[i]), P(j, sg * outer, top[j]), P(j, sg * (d.hw + SKIRT), 0.03), P(i, sg * (d.hw + SKIRT), 0.03), TINT.deck, up, {
-          kind: Facade.Paving, seed, uv: [[0, sa], [0, sb], [(SKIRT - thick) / PAVING_BAY, sb], [(SKIRT - thick) / PAVING_BAY, sa]],
-        });
+        // In the bridge's own grey stone, as the abutment sloping into the ground: in light paving it read as white
+        // triangles floating over the grass (ISSUES B267).
+        b.quad(P(i, sg * outer, top[i]), P(j, sg * outer, top[j]), P(j, sg * (d.hw + SKIRT), 0.03), P(i, sg * (d.hw + SKIRT), 0.03), T.wall, up,
+          stn(ua, ub, 0, Math.max(top[i], top[j]), seed));
       }
       if (rail) {
         const inward = out.clone().negate();

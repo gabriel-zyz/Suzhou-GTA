@@ -920,7 +920,8 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       const grey = C('#7f8589');
       add(new THREE.CylinderGeometry(0.13, 0.17, 6.6, 8), at(0, 3.3, 0), grey);
       add(box(4.6, 0.16, 0.16), at(-2.2, 6.3, 0), grey);
-      add(box(3.4, 0.08, 0.08).rotateZ(0.32), at(-1.2, 5.75, 0), grey);
+      // The strut runs from the pole up to the arm short of the board, not across its face (ISSUES B267).
+      add(box(1.64, 0.08, 0.08).rotateZ(-0.837), at(-0.7, 5.61, 0), grey);
       add(box(3.36, 1.3, 0.08), at(-3.0, 5.35, -0.05), C('#c9ccce'));
       kit.add(plane(3.3, 1.24), at(-3.0, 5.35, 0.0), COLOR.white, K.cell(kind, n));
       add(cyl(0.3, 0.3, 8), at(0, 0.15, 0), grey);

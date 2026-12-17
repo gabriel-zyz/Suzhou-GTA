@@ -626,6 +626,7 @@ if (!only || only.includes('dice-by-position')) {
   const head = ts.slice(ts.indexOf('function addBuilding('), ts.indexOf('function addBuilding(') + 400);
   if (!/\n\s*const index = positionSeed\(b\.p\);/.test(head)) bad.push('buildings.ts addBuilding 的骰子不是 positionSeed(b.p)');
   if (/rand\(b\.i\b/.test(fc) || !/positionSeed\(b\.p\)/.test(fc)) bad.push('lib/frontageCheck.mjs 的 rand 不按 positionSeed');
+  if (/hash01\(s\.bi \*/.test(ss)) bad.push('streetscape.mjs 楼顶大字的骰子按楼的 id（s.bi），B268');
   if (/seed: b\.id \*|hash01\(b\.id/.test(ss) || !/seed: \(positionSeed\(/.test(ss)) bad.push('streetscape.mjs 门面槽的 seed 不按 positionSeed');
   const body = (src) => src.match(/function positionSeed\(p[^)]*\)[^{]*\{([\s\S]*?)\n\}/)?.[1].replace(/\s+/g, '');
   if (!body(ts) || body(ts) !== body(geo)) bad.push('buildings.ts 和 lib/geometry.mjs 的 positionSeed 不一样');

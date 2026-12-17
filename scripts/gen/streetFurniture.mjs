@@ -821,6 +821,7 @@ export function streetFurniture(soFar) {
       for (const [name, rx, ry, half, [dx, dy], kind, step, off, depth] of RUNS) {
         const [cx, cy] = warp(rx, ry);
         const placed = [], why = { near: 0, side: 0, junction: 0, hard: 0, solid: 0, road: 0, town: 0 };
+        const kerbRail = kind === RAIL.LATTICE || kind === RAIL.BLUE;
         let best = 1e9;
         for (const r of kept) {
           if (nameOf(r.n) !== name || r.k > 3 || r.b || r.u) continue;
@@ -841,7 +842,9 @@ export function streetFurniture(soFar) {
                 const ring = footprint(x, y, ux, uy, nx, ny, step / 2 - 0.05, depth);
                 if (nearJunction(x, y, r, 3)) { why.junction++; continue; }
                 if (hard.hits([ring]) || (kind !== RAIL.LATTICE && kind !== RAIL.BLUE && treesHard.hits([ring]))) { why.hard++; continue; }
-                if (solid.hits([ring], 0.2)) { why.solid++; continue; }
+                // (A kerb railing passes a bin or a cabinet standing behind it on the pavement: ISSUES B268.)
+                if (solid.hits([ring], kerbRail ? 0.02 : 0.2)) { why.solid++; continue; }
+                if (kerbRail && placed.some((q) => Math.hypot(q[0] - x, q[1] - y) < step - 0.2)) continue;
                 if (kerbs.hits([ring])) { why.road++; continue; }
                 if (!inTownNew(x, y)) { why.town++; continue; }
                 next += step - 0.5;
@@ -852,6 +855,45 @@ export function streetFurniture(soFar) {
           }
         }
         if (!placed.length) { missing.push(`${name}(${rx},${ry})→(${cx.toFixed(0)},${cy.toFixed(0)}) 最近 ${best.toFixed(0)} m ${JSON.stringify(why)}`); continue; }
+        // (B268) The kerb railings run on unbroken (全景 r12): a gap a lamp, a pole or a bus stop left, under 8 m and not
+        // at a junction, takes shorter panels up to the thing in the way (n is a panel's length in dm, 6 at least).
+        if (kerbRail) {
+          const extra = [];
+          for (const r of new Set(placed.map((p) => p[6]))) {
+            const ps = placed.filter((p) => p[6] === r), [, , , , , , , ux0, uy0] = ps[0];
+            ps.sort((p, q) => (p[0] - q[0]) * ux0 + (p[1] - q[1]) * uy0);
+            for (let i = 0; i + 1 < ps.length; i++) {
+              const p = ps[i], q = ps[i + 1], hp = p[4] / 20, hq = q[4] / 20;
+              const ex = p[0] + p[7] * hp, ey = p[1] + p[8] * hp, sx = q[0] - q[7] * hq, sy = q[1] - q[8] * hq;
+              const d = Math.hypot(sx - ex, sy - ey);
+              if (d < 0.6 || d > 8) continue;
+              const ux = (sx - ex) / d, uy = (sy - ey) / d;
+              const fnx = -Math.cos(p[2]), fny = -Math.sin(p[2]);
+              const okAt = (t) => {
+                const x = ex + ux * t, y = ey + uy * t, ring = footprint(x, y, ux, uy, fnx, fny, 0.06, depth);
+                return !nearJunction(x, y, r, 3) && !hard.hits([ring]) && !solid.hits([ring], 0.02) && !kerbs.hits([ring]) && inTownNew(x, y);
+              };
+              let t0 = null;
+              const flushRun = (t1) => {
+                const len = t1 - t0;
+                if (len >= 0.6) {
+                  const k = Math.ceil(len / step - 1e-6), pl = len / k;
+                  for (let m = 0; m < k; m++) {
+                    const c = t0 + pl * (m + 0.5), x = ex + ux * c, y = ey + uy * c;
+                    extra.push([x, y, p[2], kind, Math.round(pl * 10), footprint(x, y, ux, uy, fnx, fny, pl / 2 - 0.05, depth), r, ux, uy]);
+                  }
+                }
+                t0 = null;
+              };
+              for (let t = 0.05; t <= d - 0.05 + 1e-9; t += 0.1) {
+                if (okAt(t)) { if (t0 === null) t0 = t - 0.05; } else if (t0 !== null) flushRun(t - 0.1);
+              }
+              if (t0 !== null) flushRun(d);
+            }
+          }
+          placed.push(...extra);
+          if (extra.length) log(`[mini] ${name} 护栏补缝 ${extra.length} 块 (B268)`);
+        }
         // A trough joins the next one along when it stands a step away.
         if (kind === RAIL.TROUGH) for (const p of placed) p[4] = placed.some((q) => q !== p && Math.abs(Math.hypot(q[0] - p[0], q[1] - p[1]) - step) < 0.2 && (q[0] - p[0]) * Math.cos(p[2] + Math.PI / 2) + (q[1] - p[1]) * Math.sin(p[2] + Math.PI / 2) > 0) ? 1 : 0;
         // Where the lattice stands, the way's grey kerb railing gives way (kx: its first panel's end to its last's, per way).

@@ -983,6 +983,54 @@ export function sweepFinds(soFar) {
   for (const w of waterPolys) busy.fill([w.p, ...(w.hl ?? [])], 1, 1.5);
   for (const g of green) busy.fill([g.p, ...(g.hl ?? [])], 1, 0.5);
   for (const pz of plazas) busy.fill([pz.p, ...(pz.hl ?? [])], 1, 0.5);
+  // (B268) No wall drawn twice: a later wall loses what of it lies within 0.45 m of an earlier one and along it (pieces
+  // under 0.6 m go; the first piece keeps its place in the list, the walls' lattices are dealt by it, any more at the
+  // end). 花街巷's north wall stood twice for 10 m, a few cm apart: a seam and a step in the face (yy-ref-huajie).
+  {
+    let cut = 0;
+    const segOf = (w) => { const o = []; for (let k = 0; k + 3 < w.length; k += 2) o.push(w.slice(k, k + 4)); return o; };
+    const box = (q) => [Math.min(q[0], q[2]) - 0.5, Math.min(q[1], q[3]) - 0.5, Math.max(q[0], q[2]) + 0.5, Math.max(q[1], q[3]) + 0.5];
+    const earlier = [];
+    const n0 = gardenWalls.length;
+    for (let i = 0; i < n0; i++) {
+      const w = gardenWalls[i];
+      if (w.length < 4) continue;
+      const mine = segOf(w);
+      // (A closed ring stays whole: laneWalls.mjs fills it as a yard.)
+      const closed = w.length >= 8 && w[0] === w.at(-2) && w[1] === w.at(-1);
+      const near = earlier.filter(([sb]) => mine.some((q) => { const b = box(q); return !(sb[2] < b[0] || sb[0] > b[2] || sb[3] < b[1] || sb[1] > b[3]); }));
+      if (near.length && !closed) {
+        const pts = [];
+        for (const [k, [ax, ay, bx, by]] of mine.entries()) {
+          const L = Math.hypot(bx - ax, by - ay), m = Math.max(1, Math.ceil(L / 0.1)), ux = (bx - ax) / (L || 1), uy = (by - ay) / (L || 1);
+          for (let j = k ? 1 : 0; j <= m; j++) {
+            const x = ax + ((bx - ax) * j) / m, y = ay + ((by - ay) * j) / m;
+            // (Alongside the earlier wall, not just past its end: a slit was left where the two met.)
+            const on = near.some(([, [cx, cy, dx, dy]]) => {
+              const l = Math.hypot(dx - cx, dy - cy) || 1, t = ((x - cx) * (dx - cx) + (y - cy) * (dy - cy)) / (l * l);
+              return t > 0 && t < 1 && closestOnSegment(x, y, cx, cy, dx, dy)[2] < 0.45 && Math.abs((ux * (dx - cx) + uy * (dy - cy)) / l) > 0.9;
+            });
+            pts.push({ x, y, on, corner: j === 0 || j === m });
+          }
+        }
+        if (pts.some((p) => p.on)) {
+          const pieces = [];
+          let run = [];
+          const flush = () => {
+            if (run.length >= 2 && Math.hypot(run.at(-1).x - run[0].x, run.at(-1).y - run[0].y) >= 0.6) pieces.push(run.filter((p, j) => j === 0 || j === run.length - 1 || p.corner).flatMap((p) => [p.x, p.y]).map(r1));
+            run = [];
+          };
+          for (const p of pts) { if (p.on) { flush(); cut++; } else run.push(p); }
+          flush();
+          gardenWalls[i] = pieces[0] ?? [];
+          gardenWalls.push(...pieces.slice(1));
+        }
+      }
+      for (const q of segOf(gardenWalls[i])) earlier.push([box(q), q]);
+    }
+    for (let i = n0; i < gardenWalls.length; i++) for (const q of segOf(gardenWalls[i])) earlier.push([box(q), q]);
+    log(`[mini] 叠着的园墙去掉 ${(cut * 0.1).toFixed(1)} m (B268)`);
+  }
   for (const w of gardenWalls) busy.strokeLine(w, 2);
   for (let i = 0; i + 3 < yardWalls.length; i += 4) busy.strokeLine(yardWalls.slice(i, i + 4), 1.2);
   for (let i = 0; i + 3 < street.trees.length; i += TREE_STRIDE) { const [x, y] = [street.trees[i], street.trees[i + 1]]; busy.strokeLine([x, y, x, y], 2.5); }
