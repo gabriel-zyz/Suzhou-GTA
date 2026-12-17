@@ -10,15 +10,19 @@
 //     QUERY: more URL parameters for the game, e.g. QUERY=night=1 (ISSUES B55);
 //     URL: shoot this address of the game instead of starting a dev server (a built copy served with
 //     `vite preview`, or the deployed site), for before/after pictures of a change (ISSUES F21).
+//     MAP: shoot this copy of the map instead of public/data/suzhou-mini.json (served in its place; public is not
+//     touched), e.g. one try-step.mjs made (ISSUES T72).
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'vite';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const OUT = join(ROOT, 'data/cache/shots');
+const MAP_FILE = process.env.MAP ? resolve(process.env.MAP) : join(ROOT, 'public/data/suzhou-mini.json');
 mkdirSync(OUT, { recursive: true });
 import { CHROME, cdp, gpuFlags, launchChrome } from './lib/chrome.mjs';
 const [W, H] = (process.env.SIZE ?? '1280x800').split('x').map(Number);
@@ -34,7 +38,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // so the spot is moved instead of handed to a reviewer (the test is scripts/lib/shotWall.mjs, shared with sample-look.mjs).
 {
   const { wallTester } = await import('./lib/shotWall.mjs');
-  const wallAhead = wallTester(JSON.parse(readFileSync(join(ROOT, 'public/data/suzhou-mini.json'), 'utf8')));
+  const wallAhead = wallTester(JSON.parse(readFileSync(MAP_FILE, 'utf8')));
   for (const s of shots) {
     const d = wallAhead(s.eye, s.at);
     if (d !== null) console.warn(`[shot] ${s.name}：视线 ${d} m 处就是墙，拍出来多半只有墙，换个机位`);
@@ -50,7 +54,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // A camera inside a garden model's solid (a rock's collider, a post) shoots the solid's inside faces (ISSUES B218):
   // refused, not warned, so no such shot reaches a judge.
   const { solidTester } = await import('./lib/shotWall.mjs');
-  const inSolid = solidTester(JSON.parse(readFileSync(join(ROOT, 'public/data/suzhou-mini.json'), 'utf8')));
+  const inSolid = solidTester(JSON.parse(readFileSync(MAP_FILE, 'utf8')));
   const bad = shots.flatMap((s) => { const what = inSolid(s.eye); return what ? [`${s.name}（${s.eye.join(',')}）在${what}的碰撞体里`] : []; });
   if (bad.length) {
     console.error(`[shot] 眼点在园林模型里面，换机位：\n  ${bad.join('\n  ')}`);
@@ -59,7 +63,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 }
 
 // No hot reload or file watching: an edit to src/ while shooting would reload the page mid-shot (ISSUES 6314 坑, B235 复发).
-const server = process.env.URL ? null : await createServer({ root: ROOT, server: { port: 5191, strictPort: false, hmr: false, watch: null }, logLevel: 'error', clearScreen: false });
+const server = process.env.URL ? null : await createServer({
+  root: ROOT, server: { port: 5191, strictPort: false, hmr: false, watch: null }, logLevel: 'error', clearScreen: false,
+  // MAP: that file answers for the map (before vite's own static files).
+  plugins: process.env.MAP ? [{ name: 'shot-map', configureServer(s) { s.middlewares.use((req, res, next) => {
+    if ((req.url ?? '').split('?')[0].endsWith('/data/suzhou-mini.json')) { res.setHeader('content-type', 'application/json'); res.setHeader('content-length', statSync(MAP_FILE).size); createReadStream(MAP_FILE).pipe(res); } else next();
+  }); } }] : [],
+});
 await server?.listen();
 const base = process.env.URL ?? server.resolvedUrls.local[0];
 const { chrome, profile, close: closeChrome } = launchChrome('suzhou-shot-', [
@@ -96,7 +106,7 @@ try {
   {
     const { crownTester } = await import('./lib/shotWall.mjs');
     const { pointInRing, unflat } = await import('./lib/geometry.mjs');
-    const mini = JSON.parse(readFileSync(join(ROOT, 'public/data/suzhou-mini.json'), 'utf8'));
+    const mini = JSON.parse(readFileSync(MAP_FILE, 'utf8'));
     const inCrown = crownTester({ trees: await evaluate('Array.from(window.__game.world.trees)') });
     const gardens = mini.green.filter((g) => ['拙政园', '狮子林'].includes(mini.names[g.n ?? -1])).map((g) => unflat(g.p));
     const near = shots.flatMap((s) => { const tree = inCrown(s.eye, s.at); return tree ? [[s, tree]] : []; });
