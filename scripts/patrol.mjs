@@ -3,7 +3,7 @@
 // (walk, ride the scooter, map and pause, teleport) and the frame rate of a walk, written to data/cache/patrol/<date>.md
 // and latest.md, what got worse than the last patrol first. The first thing to read at the start of a session.
 //
-//   node scripts/patrol.mjs [--force]   (--force: run even with no new commit)
+//   node scripts/patrol.mjs [--force] [--audit]   (--force: run even with no new commit; --audit: the 审关 part on any day)
 //
 // Skips, saying why in latest.md: no new commit; a generation running (data/cache/build.lock: its data is half
 // written). Waits its turn for the machine's one headless Chrome (lib/chrome.mjs's lock), as every shooter does.
@@ -39,6 +39,9 @@ const commits = prev ? git('log', '--oneline', `${prev.head}..HEAD`).split('\n')
 const dirty = git('status', '--short').split('\n').filter(Boolean).length;
 const t0 = Date.now();
 const run = (label, cmd, args, env = {}) => {
+  // (PATROL_REUSE=1: today's logs read back instead of running again, to try the report.)
+  const reuse = join(DIR, `${day}-${label}.log`);
+  if (process.env.PATROL_REUSE && existsSync(reuse)) { const out = readFileSync(reuse, 'utf8'); return { status: /项变差或出错/.test(out) ? 1 : 0, out, secs: 0 }; }
   const t = Date.now();
   const r = spawnSync(cmd, args, { cwd: ROOT, encoding: 'utf8', env: { ...process.env, ...env }, maxBuffer: 256 << 20, timeout: 3 * 3600_000 });
   const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
@@ -71,6 +74,30 @@ for (const l of fps.out.split('\n')) { try { const o = JSON.parse(l); if (o && t
 const pick = (o, ...ks) => { for (const k of ks) if (o?.[k] != null) return o[k]; return null; };
 const fpsNow = { fps: pick(frame, 'fps'), p95: pick(frame, 'p95', 'p95ms'), p99: pick(frame, 'p99', 'p99ms'), hitches: pick(frame, 'over33', 'hitches') };
 
+// ----- 审关 (T48, 用户 12-17): every check item's verdict kept by day; on Mondays, what each caught in the last week and
+// which have caught nothing (never 变差 or 出错) in the last four weeks of patrols, for the user to decide on -----
+const HIST = join(DIR, 'history.json');
+const hist = existsSync(HIST) ? JSON.parse(readFileSync(HIST, 'utf8')) : {};
+const items = {};
+for (const l of check.out.split('\n')) {
+  const m = l.match(/^\d+\s+(.+?)\s*(-?[\d.]+|NaN|—)\s+(-?[\d.]+|NaN|—)?\s*(通过|变差|出错|记录)\s*$/);
+  if (m) items[m[1].slice(0, 48)] = [m[2], m[4]];
+}
+hist[day] = items;
+writeFileSync(HIST, JSON.stringify(hist, null, 1));
+let audit = '';
+if (now.getDay() === 1 || process.argv.includes('--audit')) {
+  const since = (d) => { const t = new Date(now); t.setDate(t.getDate() - d); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; };
+  const days = Object.keys(hist).sort(), week = days.filter((d) => d >= since(7)), month = days.filter((d) => d >= since(28));
+  const caught = (d, k) => ['变差', '出错'].includes(hist[d][k]?.[1]);
+  const names = [...new Set(month.flatMap((d) => Object.keys(hist[d])))];
+  const hits = names.map((k) => [k, week.filter((d) => caught(d, k))]).filter(([, w]) => w.length);
+  const quiet = names.filter((k) => hist[day][k]?.[1] !== '记录' && !month.some((d) => caught(d, k)));
+  const full = days.length && days[0] <= since(28);
+  audit = `\n## 审关（每周一）\n\n- 过去一周报过变差或出错的关：${hits.length ? hits.map(([k, w]) => `${k}（${w.join('、')}）`).join('；') : '没有'}\n`
+    + `- ${full ? '四周' : `巡检记录还不满四周（从 ${days[0]} 起）`}一次都没报过的关 ${quiet.length} 道${full ? '，交用户定删不删或降成只打印' : '，满四周再列给用户'}：${quiet.slice(0, 60).join('；')}${quiet.length > 60 ? '……' : ''}\n`;
+}
+
 // ----- the report: what got worse first -----
 const bad = [];
 if (worse.length) bad.push(`check 变差或出错 ${worse.length} 项：\n${worse.map((l) => `  - ${l}`).join('\n')}`);
@@ -90,7 +117,7 @@ ${commits.map((c) => `- ${c}`).join('\n') || '- （无）'}
 - 玩法：${journeys.map((j) => `${j.j} ${j.ok ? '过' : '没过'}`).join('，')}（证据 data/cache/verify/patrol-${day}-*/）
 - 帧率（走路，fps-compare）：${fpsNow.fps ?? '?'} fps，p95 ${fpsNow.p95 ?? '?'} ms，p99 ${fpsNow.p99 ?? '?'} ms，超 33 ms ${fpsNow.hitches ?? '?'} 帧${prev?.fps?.fps ? `（上次 ${prev.fps.fps} fps）` : ''}
 - 一共 ${Math.round((Date.now() - t0) / 60000)} 分钟
-`;
+${audit}`;
 writeFileSync(join(DIR, `${day}.md`), report);
 writeFileSync(latest, report);
 writeFileSync(STATE, JSON.stringify({ head, day, clock, fps: fpsNow }, null, 1));

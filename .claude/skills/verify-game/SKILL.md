@@ -5,7 +5,7 @@ description: Drive 地上苏E (the Suzhou open-world browser game in this repo) 
 
 # Verify 地上苏E by playing it
 
-The game is a three.js page served by vite. `drive.mjs` (next to this file) starts **its own** vite (port 5195 or the next free one) and **its own** headless Chrome (temp profile `$TMPDIR/suzhou-verify-*`, real GPU on the Mac via `scripts/lib/chrome.mjs`), so it never touches the user's dev server or browser pane, and several runs can go side by side. It sends real keyboard and mouse events over CDP, reads state from `window.__game`, and saves proof to `data/cache/verify/<run>/` (git-ignored).
+The game is a three.js page served by vite. `drive.mjs` (next to this file) starts **its own** vite (port 5195 or the next free one) and **its own** headless Chrome (temp profile `$TMPDIR/suzhou-verify-*`, real GPU on the Mac via `scripts/lib/chrome.mjs`), so it never touches the user's dev server or browser pane. Runs queue on the machine-wide Chrome lock (one headless Chrome at a time, T71). It sends real keyboard and mouse events over CDP, reads state from `window.__game`, and saves proof to `data/cache/verify/<run>/` (git-ignored).
 
 **Every command here runs outside the Claude Code sandbox** (Bash with `dangerouslyDisableSandbox: true`): inside it Chrome cannot open its debugging port and you get 「Chrome 没有打开调试端口」 (ISSUES T12).
 

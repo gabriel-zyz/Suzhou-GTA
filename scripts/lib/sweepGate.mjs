@@ -621,7 +621,8 @@ function itemsUnder(body, label) {
  * 过关、日期改到 TABLE_SINCE 以后，就重新计数（T54）。
  */
 export function leftovers(root, { old = [] } = {}) {
-  const issues = readFileSync(join(root, 'docs/ISSUES.md'), 'utf8');
+  // (The older entries are in the archive since 12-17, T48: both read.)
+  const issues = ['docs/ISSUES.md', 'docs/ISSUES-archive.md'].map((f) => { try { return readFileSync(join(root, f), 'utf8'); } catch { return ''; } }).join('\n');
   const bad = [];
   for (const cell of sweptCells(root)) for (const ref of cell.refs) {
     const body = entryBody(issues, ref);
