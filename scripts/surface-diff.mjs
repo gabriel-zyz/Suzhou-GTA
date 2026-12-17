@@ -43,10 +43,11 @@ const PAGE = `(() => {
       for (let cx = Math.floor(x0 / 10); cx <= Math.floor(x1 / 10); cx++) for (let cy = Math.floor(y0 / 10); cy <= Math.floor(y1 / 10); cy++) {
         const k = cx + ',' + cy;
         if (!grid.has(k)) grid.set(k, []);
-        grid.get(k).push(p);
+        grid.get(k).push(q);
       }
     }
-    return (x, y) => (grid.get(Math.floor(x / 10) + ',' + Math.floor(y / 10)) ?? []).some((p) => inRing(p, x, y));
+    // (A lawn's holes, hl, are not lawn: B266 moat lawns go round houses and walls.)
+    return (x, y) => (grid.get(Math.floor(x / 10) + ',' + Math.floor(y / 10)) ?? []).some((q) => inRing(q.p, x, y) && !(q.hl ?? []).some((h) => inRing(h, x, y)));
   };
   // The sports grounds and courts (civic.ts draws their tracks and courts on the ground; boxes cx, cy, angle, half
   // length, half width, + 2 m of apron), not judged.
