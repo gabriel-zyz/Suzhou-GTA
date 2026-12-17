@@ -344,6 +344,13 @@ function addRoofTop(builder: MeshBuilder, b: BuildingData, index: number, detail
     // Panel tilted up toward +v, tank along its top edge.
     const P = (du: number, dv: number, h: number) => v3(x + du * c - dv * s, y + du * s + dv * c, h);
     builder.quad(P(-0.5, -0.8, base + 0.3), P(0.5, -0.8, base + 0.3), P(0.5, 0.4, base + 1.3), P(-0.5, 0.4, base + 1.3), COLOR.panel, v3(-s, c).add(UP));
+    // Its steel stand (ISSUES B269: panel and tank hung in the air): a leg at each side under the panel's foot and under
+    // the tank, a rail along the bottom on the roof.
+    for (const du of [-0.47, 0.47]) {
+      addRoofBox(builder, x + du * c - -0.75 * s, y + du * s + -0.75 * c, ang, 0.025, 0.025, base, base + 0.32, COLOR.housing);
+      addRoofBox(builder, x + du * c - 0.5 * s, y + du * s + 0.5 * c, ang, 0.025, 0.025, base, base + 1.22, COLOR.housing);
+      addRoofBox(builder, x + du * c - -0.12 * s, y + du * s + -0.12 * c, ang + Math.PI / 2, 0.64, 0.025, base, base + 0.05, COLOR.housing);
+    }
     // The tank: its top and the face toward the panel are all that shows.
     builder.quad(P(-0.6, 0.3, base + 1.6), P(0.6, 0.3, base + 1.6), P(0.6, 0.7, base + 1.6), P(-0.6, 0.7, base + 1.6), COLOR.tank, UP);
     builder.quad(P(-0.6, 0.3, base + 1.2), P(0.6, 0.3, base + 1.2), P(0.6, 0.3, base + 1.6), P(-0.6, 0.3, base + 1.6), COLOR.tank, v3(s, -c));
@@ -2671,12 +2678,13 @@ function addCivic(builder: MeshBuilder, detail: MeshBuilder, b: BuildingData, se
       // tops (church_2019_front_h79_up), not the 3.8 m the steep roofs stop at; its cross on that apex. B245.)
       const pink = look === CivicLook.ChurchPink, pinkRise = 5.0;
       addPitchedRoof(builder, b.g, b.h, TINT.neutral, kind, CHURCH.roof, seed, { pitch: 0.95, plainRidge: true, ...(pink ? { minRise: pinkRise, sideEaves: -0.1 } : {}) }, detail);
-      // The cross on the front gable: the end of the ridge nearest the front edge's middle.
+      // The cross on the front gable: the end of the ridge nearest the front edge's middle, on the ridge as addPitchedRoof
+      // caps it (3.8 m): on the wide halls (圣约翰堂 hw 6.9) it had stood 1–3 m clear above it (ISSUES B269).
       const [gx, gy, ga, ghl, ghw] = b.g;
       const e = (b.lmf ?? 0) * 2, n = b.p.length;
       const fx = (b.p[e % n] + b.p[(e + 2) % n]) / 2, fy = (b.p[(e + 1) % n] + b.p[(e + 3) % n]) / 2;
       const sg = (fx - gx) * Math.cos(ga) + (fy - gy) * Math.sin(ga) >= 0 ? 1 : -1;
-      addCross(detail, gx + Math.cos(ga) * ghl * sg, gy + Math.sin(ga) * ghl * sg, b.h + (pink ? Math.max(Math.min(ghw * 0.95, 3.8), pinkRise) : ghw * 0.95), ga + Math.PI / 2, 2.0, pink ? CHURCH.crossRed : CHURCH.cross);
+      addCross(detail, gx + Math.cos(ga) * ghl * sg, gy + Math.sin(ga) * ghl * sg, b.h + (pink ? Math.max(Math.min(ghw * 0.95, 3.8), pinkRise) : Math.min(ghw * 0.95, 3.8)), ga + Math.PI / 2, 2.0, pink ? CHURCH.crossRed : CHURCH.cross);
     } else {
       addRing(builder, b.p, b.h, b.h + COPING, COLOR.coping, () => Facade.None, seed);
       addFlatPolygon(builder, b.p, b.hl, b.h + COPING, COLOR.concreteRoof);

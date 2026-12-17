@@ -405,7 +405,7 @@ const SPECS: Partial<Record<TreeKind, () => Spec>> = {
 };
 // 黑松 in the two gardens (拙政园, 狮子林; ISSUES B219): a leaning, twisting trunk, its boughs out level at each pad, the
 // pads flat clouds of dark needles broken into clumps, cards on edge through them so the rims are ragged. The town's
-// Pine (the stacked green plates both judges called 盘子树) stays as it was outside the gardens.
+// Pine outside the gardens now takes the same (B269).
 SPECS[TreeKind.GardenPine] = () => ({
   seed: 43, bark: BARK.dark, old: 300,
   trunk: [V(0, 0, 0), V(0.05, 2.0, 0.02), V(0.45, 3.0, 0.1), V(-0.1, 4.2, 0.05), V(0.2, 5.2, -0.15)], r: [0.2, 0.06], leader: true,
@@ -413,6 +413,9 @@ SPECS[TreeKind.GardenPine] = () => ({
     lobe(0.1, 4.45, -0.6, 1.2, 0.4, 3), lobe(0.25, 5.25, -0.1, 0.85, 0.36, 2)],
   cells: CELL.dense, card: [0.62, 0.85],
 });
+// (B269) The town's pines grown the same, not the stacked plates (盘子树) the judges kept picking out round the moat and on
+// 道前街; only the far billboard (props.ts) is still shared.
+SPECS[TreeKind.Pine] = SPECS[TreeKind.GardenPine];
 // 柳: a leaning trunk forking in two, a low dome of leaves and curtains of hanging shoots all round it, ending 1.5 m or more up (B167).
 SPECS[TreeKind.Willow] = () => ({
   seed: 29, bark: BARK.dark, old: 250, trunk: [V(0, 0, 0), V(0, 2.0, 0), V(0.3, 2.6, 0)], r: [0.2, 0.13],
