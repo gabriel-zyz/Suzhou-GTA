@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 中午巡检 (ISSUES T74): copied to ~/Library/LaunchAgents/com.suzhou-gta.patrol.plist and loaded with
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.suzhou-gta.patrol.plist; every day at 12:30, the Mac awake.
+     Off: launchctl bootout gui/$(id -u)/com.suzhou-gta.patrol -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.suzhou-gta.patrol</string>
+  <key>ProgramArguments</key><array><string>/Users/gabrielchang/.nvm/versions/node/v24.22.0/bin/node</string><string>scripts/patrol.mjs</string></array>
+  <key>WorkingDirectory</key><string>/Users/gabrielchang/Suzhou-GTA</string>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/Users/gabrielchang/.nvm/versions/node/v24.22.0/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>12</integer><key>Minute</key><integer>30</integer></dict>
+  <key>StandardOutPath</key><string>/Users/gabrielchang/Suzhou-GTA/data/cache/patrol/launchd.log</string>
+  <key>StandardErrorPath</key><string>/Users/gabrielchang/Suzhou-GTA/data/cache/patrol/launchd.log</string>
+  <key>LowPriorityIO</key><true/>
+</dict></plist>

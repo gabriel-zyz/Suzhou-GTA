@@ -99,6 +99,8 @@
 
 ## 记录
 
+- 12-17 B266 绿化密度改 C（用户在对比页选）：树 5 m、灌木 8 m，生成、check 全过、盲看无新毛病。T74 中午巡检：`patrol.mjs` + launchd 每天 12:30，有新提交才跑，报告 `data/cache/patrol/latest.md`，开工先读
+
 - 12-17 T73 可调对比页：`try-step.mjs --variants` 一次试几种做法，`pickPage.mjs` 出挑选页（滑杆换做法、按住看旧图、点选、复制选择），发成 artifact；第一页是步道旁绿化三种密度，等用户挑。写进 CLAUDE.md
 
 - 12-17 T72 生成试跑提速：新 `try-step.mjs` 把生成器的一步套在现成地图上、新旧同机位拍图，两分钟出图（整图生成要 40 分钟），`shot.mjs` 加 `MAP` 拍另一份地图、不动 public；写进 CLAUDE.md 常用命令。下一步：做可调对比页（Addy 文章第 2 条）

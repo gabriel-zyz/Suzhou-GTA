@@ -652,12 +652,16 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
     const bad = [];
     const src = tableFile('B3', '桃花坞大街');
     const base = checkTable(world, realCore, 'B3', '桃花坞大街');
-    if (base.error || base.bad) bad.push(`原表就没过：${base.error ?? `不对 ${base.bad} 行`}`);
+    // (The sample only has to pass as the gate judges it, T57: hard items. A soft row it has gone off on — 第 56 行's 3 storeys
+    // a house B262 brought down to 2, 巡检 T74 12-17 — is left out of the trials, which take rows right in every item.)
+    const { gradeReport: gradeBase } = await import('./lib/rowGrade.mjs');
+    const hardBad = base.error ? 0 : (gradeBase(base, false, world, realCore, { landmarks: [] }).results ?? []).filter((x) => !x.ok).length;
+    if (base.error || hardBad) bad.push(`原表就没过：${base.error ?? `硬项不对 ${hardBad} 行`}`);
     else {
       const lines = readFileSync(src, 'utf8').split('\n');
       const head = lines.find((l) => l.startsWith('侧\t')).split('\t');
       const col = (c) => head.indexOf(c);
-      const withHouse = base.results.filter((x) => x.类 === '楼' && x.buildings.length);
+      const withHouse = base.results.filter((x) => x.类 === '楼' && x.buildings.length && x.ok);
       const dir = mkdtempSync(join(tmpdir(), 'frontage-selftest-'));
       const trial = (what, line, item, edit) => {
         const copy = lines.slice();

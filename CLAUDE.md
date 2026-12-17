@@ -30,6 +30,7 @@
 ## 进度记录
 
 - 开工前先读 [docs/PROGRESS.md](docs/PROGRESS.md)，看当前状态和下一步。
+- 开工也读 `data/cache/patrol/latest.md`：每天中午自动巡检（全套 check、四条玩法、帧率）的报告，有变差的当场修（T74）。
 - 每次任务做完，都在 docs/PROGRESS.md 更新「当前状态」，并在「记录」最上面加一条：做了什么、停在哪、下一步。要简洁，细节写进 ISSUES。
 
 ## 开发阶段
