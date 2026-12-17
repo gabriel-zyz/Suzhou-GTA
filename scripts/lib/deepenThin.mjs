@@ -274,6 +274,56 @@ export function deepenThin(world, { log = () => {} } = {}) {
     b.h = H;
     stats.压层数 = (stats.压层数 ?? 0) + 1;
   }
+  // ----- 四、不在现实表里的细高楼 (B264, 用户 12-16「修不在现实表里的薄楼」; B261 ③): OSM's walk-ups on footprints the
+  // compact map halved, 6–8 m across and 15–24 m high, five or six corners (so not a rectangle above), come down to what
+  // their narrowest width carries: maxH above, and no higher than 2.8 times it, in whole storeys (on under 60 m², four). Not a 现实表 house
+  // (b.tr), not a landmark's or within 20 m of one, not one that a third or more of its outline has a house at least
+  // as high against (it reads as part of a block, thin-exposed.mjs's measure), not one already done above.
+  const bd = world.boundary ?? [], inBd = (x, y) => { let c = false; for (let i = 0, j = bd.length - 2; i < bd.length; j = i, i += 2) { const xi = bd[i], yi = bd[i + 1], xj = bd[j], yj = bd[j + 1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
+  const done = new Set(cands.map((c) => c.b)), STOREYS = [6.8, 9.9, 12.9, 15.9, 18.9, 21.9];
+  for (const b of world.buildings) {
+    if (done.has(b) || b.tr || landmarkOwn(b) || (b.hl && b.hl.length) || ![0, 1, 4].includes(b.s)) continue;
+    const n = b.p.length / 2, P = [...Array(n)].map((_, i) => [b.p[2 * i], b.p[2 * i + 1]]);
+    // (Narrowest width: over every edge's direction, the outline's spread across it.)
+    let w = Infinity;
+    for (let e = 0; e < n; e++) {
+      const A = P[e], B = P[(e + 1) % n], L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+      if (L < 0.5) continue;
+      const nx = -(B[1] - A[1]) / L, ny = (B[0] - A[0]) / L;
+      let lo = Infinity, hi = -Infinity; for (const [x, y] of P) { const d = x * nx + y * ny; lo = Math.min(lo, d); hi = Math.max(hi, d); }
+      w = Math.min(w, hi - lo);
+    }
+    let A2 = 0; for (let i = 0; i < n; i++) { const j = (i + 1) % n; A2 += P[i][0] * P[j][1] - P[j][0] * P[i][1]; }
+    const area = Math.abs(A2) / 2;
+    // (Slender as B261 counted it: also 15 m or more high on under 60 m², four storeys at most there.)
+    const small = b.h >= 15 && area < 60;
+    if (!(w > 0) || !(isThin(w, b.h) || small)) continue;
+    const cap = Math.min(maxH(w), 2.8 * w, small ? 12.9 : Infinity), H = [...STOREYS].reverse().find((s) => s <= cap) ?? 6.8;
+    if (b.h <= H + 0.3) continue;
+    let mx = 0, my = 0; for (const [x, y] of P) { mx += x / n; my += y / n; }
+    // (In the old town only: the moat's ring, world.boundary.)
+    if (bd.length && !inBd(mx, my)) continue;
+    const nearLm = lm(mx, my) || P.some(([x, y]) => lm(x, y)) || [0, 1, 2, 3, 4, 5, 6, 7].some((k) => lm(mx + 20 * Math.cos((k * Math.PI) / 4), my + 20 * Math.sin((k * Math.PI) / 4)) || lm(mx + 10 * Math.cos((k * Math.PI) / 4), my + 10 * Math.sin((k * Math.PI) / 4)));
+    if (nearLm) { stats.细高楼地标旁不动 = (stats.细高楼地标旁不动 ?? 0) + 1; (stats.细高跳过 ??= []).push(`地标${mx.toFixed(0)},${my.toFixed(0)}`); continue; }
+    let sA = 0; for (let i = 0; i < n; i++) { const j = (i + 1) % n; sA += P[i][0] * P[j][1] - P[j][0] * P[i][1]; }
+    const sgn = sA > 0 ? 1 : -1;
+    let tot = 0, hit = 0;
+    for (let e = 0; e < n; e++) {
+      const A = P[e], B = P[(e + 1) % n], ex = B[0] - A[0], ey = B[1] - A[1], L = Math.hypot(ex, ey);
+      if (L < 0.2) continue;
+      const nx = (sgn * ey) / L, ny = (-sgn * ex) / L;
+      for (let s = 0.25; s < L; s += 0.5) { tot++; if (heightAt(A[0] + (ex / L) * s + nx * 0.6, A[1] + (ey / L) * s + ny * 0.6) >= b.h - 1.5) hit++; }
+    }
+    if (tot && hit / tot >= 0.35) { stats.细高楼贴同高不动 = (stats.细高楼贴同高不动 ?? 0) + 1; (stats.细高跳过 ??= []).push(`贴${mx.toFixed(0)},${my.toFixed(0)}:${(hit / tot).toFixed(2)}`); continue; }
+    for (let i = 0; i + 7 < sg.length; i += 8) {
+      if (sg[i + 4] + sg[i + 5] <= H + 0.05) continue;
+      const x = (sg[i] + sg[i + 2]) / 2, y = (sg[i + 1] + sg[i + 3]) / 2;
+      for (let e = 0; e < n; e++) { const A = P[e], B = P[(e + 1) % n], ex = B[0] - A[0], ey = B[1] - A[1], l2 = ex * ex + ey * ey || 1, t = Math.max(0, Math.min(1, ((x - A[0]) * ex + (y - A[1]) * ey) / l2)); if (Math.hypot(A[0] + ex * t - x, A[1] + ey * t - y) < 0.8) { dropSigns.add(i); break; } }
+    }
+    lowered.push(`细高 (${mx.toFixed(0)},${my.toFixed(0)}) ${w.toFixed(1)} m 宽 ${b.h}→${H} m`);
+    b.h = H;
+    stats.细高楼压层数 = (stats.细高楼压层数 ?? 0) + 1;
+  }
   if (dropSigns.size) { let w = 0; for (let i = 0; i + 7 < sg.length; i += 8) if (!dropSigns.has(i)) { for (let j = 0; j < 8; j++) sg[w + j] = sg[i + j]; w += 8; } sg.length = w; stats.压层数去招牌 = dropSigns.size; }
   log(`[mini] 纸片楼压层数 (B262 三)：${lowered.length} 栋：${lowered.join('；')}`);
   stats.加深米数 = Math.round(stats.加深米数);

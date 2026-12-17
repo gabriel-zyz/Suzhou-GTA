@@ -185,6 +185,13 @@ export async function finishMap(soFar) {
     lap('deepenThin 纸片楼加深');
     deepenThin(world, { log });
   }
+  // 阊门一带补空地 (ISSUES B265, 用户 12-17): the gate's bare ground and the west bank, from a site list drawn on the
+  // satellite and panoramas (lib/changmenFill.mjs); before the trees leave the houses.
+  {
+    const { changmenFill } = await import('../lib/changmenFill.mjs');
+    lap('changmenFill 阊门一带补空地');
+    changmenFill(world, { log });
+  }
   // 丁2 (ISSUES B170): no tree or shrub stands in a building or 填空屋 as the map ends (invariants.mjs 树在楼里, check 5):
   // the estates' hedge shrubs (civicTrees, planted along their yard walls) had been put down before the 现实表's houses
   // came on them, and a few street and yard trees under blocks laid after them; 147 in all. Same reading as the check:
