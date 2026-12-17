@@ -17,7 +17,8 @@ import { TREE } from './streetscape.mjs';
 const C = 0.5; // cell, m
 const walkOf = (r) => (r.s === 0 ? 3.4 : r.s === 1 ? 2.6 : r.s === 2 && r.w >= 5.5 ? 1.2 : 0);
 
-export function moatLawn(world, { log = () => {} } = {}) {
+// treeEvery, shrubEvery: the planting's lattices (m); for trying densities (try-step.mjs --variants, T73).
+export function moatLawn(world, { log = () => {}, treeEvery = 7, shrubEvery = 12 } = {}) {
   const walk = world.roads.filter((r) => r.ws != null);
   let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
   for (const r of walk) for (let i = 0; i < r.p.length; i += 2) { bx0 = Math.min(bx0, r.p[i]); bx1 = Math.max(bx1, r.p[i]); by0 = Math.min(by0, r.p[i + 1]); by1 = Math.max(by1, r.p[i + 1]); }
@@ -203,7 +204,7 @@ export function moatLawn(world, { log = () => {} } = {}) {
     plant(x, y, 0.95 + rnd() * 0.3, TREE.WILLOW, 4.5);
   }
   // Shade and flowering trees on a jittered 7 m lattice: camphor where there is room, osmanthus and crape myrtle nearer the path.
-  for (let y = Y0 + 4; y < Y0 + H * C; y += 7) for (let x = X0 + 4; x < X0 + W * C; x += 7) {
+  for (let y = Y0 + 4; y < Y0 + H * C; y += treeEvery) for (let x = X0 + 4; x < X0 + W * C; x += treeEvery) {
     const px = x + (rnd() - 0.5) * 4, py = y + (rnd() - 0.5) * 4, r = rnd(), c = cellOf(px, py);
     if (c < 0 || !free(px, py, 1.5)) continue;
     if (dist[c] >= 2.5 && r < 0.5) plant(px, py, 0.9 + rnd() * 0.35, TREE.CAMPHOR, 4.5);
@@ -211,7 +212,7 @@ export function moatLawn(world, { log = () => {} } = {}) {
     else plant(px, py, 0.9 + rnd() * 0.3, TREE.CRAPE_MYRTLE, 2.8);
   }
   // Clipped shrub balls in threes and fives a metre or so off the path or the pavement, every 12 m or so.
-  for (let y = Y0 + 7; y < Y0 + H * C; y += 12) for (let x = X0 + 7; x < X0 + W * C; x += 12) {
+  for (let y = Y0 + 7; y < Y0 + H * C; y += shrubEvery) for (let x = X0 + 7; x < X0 + W * C; x += shrubEvery) {
     let best = null;
     for (let dy = -6; dy <= 6; dy += C) for (let dx = -6; dx <= 6; dx += C) {
       const c = cellOf(x + dx, y + dy);

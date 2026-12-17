@@ -81,6 +81,7 @@
 - 类型检查和打包：`npx tsc --noEmit`、`npm run build`
 - 回归检查：`npm run check`（每批提交前跑一次全套；Claude Code 里要在沙箱外跑，见 ISSUES T12）。平时按改动只跑相关的组：`node scripts/check.mjs --only=@组`（`--help` 列组）；生成之后跑 `--only=@geo,@plaus,@tables`；一次只跑一个 check 进程（T63）。
 - 试一处生成器改动先用 `node scripts/try-step.mjs <模块> <导出名> <机位>`：把这一步套在现成地图上、新旧同机位各拍一套，两分钟出图，public 不动；挑做法、看样子都在这里试，定下来再整图生成（T72）。`shot.mjs` 的 `MAP=<地图>` 拍另一份地图。
+- 要人眼定的品味题（几种做法哪个好、多密多高）先用 `try-step.mjs … --variants=…` 出对比页（`data/cache/try/<tag>/pick/`），发成 artifact 让用户在页上挑、复制选择贴回来，再整图生成；盲看只管违背常理，不拿来挑品味（T73）。
 - 改了 `scripts/` 之后重新生成数据：`node scripts/build-world.mjs`，然后 `node scripts/build-mini.mjs`。生成的 `public/data/*.json` 要一起提交。
 - 写无头 Chrome 的脚本（含临时脚本）一律用 `scripts/lib/chrome.mjs` 的 `launchChrome(前缀, 参数)` 起、`await close()` 收，不要自己 `mkdtempSync` + `spawn`：它在结束、^C、被杀时都删掉临时配置目录（每个约 170 MB，ISSUES T16「复发 11-27」）。
 - 等一个长命令跑完：用 `run_in_background` 跑它、靠完成通知，不写任何等待循环：`until ! pgrep -f 脚本名`（`-f` 会匹配到等待命令自己）、`until grep -q 某句 日志`（日志措辞一变就永远等不到）都不行，Monitor 里也不写（ISSUES T71）。交回报告前，自己开的后台任务要么已经结束、要么亲手停掉；停只按 PID，不用 `pkill -f 脚本名`（会连同命令行里带这个名字的新任务一起杀掉，T71 复发 12-16）。也不要用 shell 的 `&`、`nohup`、`disown` 放后台：那样没有完成通知（12-10 子代理踩过，只好杀掉重跑）。主线给子代理的简报里照抄这一条。

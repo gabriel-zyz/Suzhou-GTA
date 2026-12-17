@@ -8,6 +8,9 @@
 //     <spots>: shot.mjs's "name x,y,h tx,ty,th ..." as one string, or a file holding it.
 //     --base: the map to start from (default public/data/suzhou-mini.json; e.g. a copy saved before the step went in).
 //     --keep-old: reuse the old shots of the last try with this tag (same spots), shoot only the new.
+//     --variants=<json or file>: several ways to try at once, [{ "name": "A", "note": "…", "args": { … } }, …]; each is the
+//       step run on its own copy of the base with its args, shot as v-<name>/; a pick page (pick/index.html) shows every
+//       camera old and each way side by side with a slider, to choose by eye and copy the choice back (T73).
 //   -> data/cache/try/<tag>/: map.json (the base with the step), old/ new/ (shots), pairs/<name>.jpg (old | new) and
 //      all.jpg. public/ is never written: the shots are taken with shot.mjs's MAP.
 //
@@ -37,25 +40,32 @@ const base = resolve(String(opt.base ?? join(ROOT, 'public/data/suzhou-mini.json
 const dir = join(ROOT, 'data/cache/try', tag);
 mkdirSync(dir, { recursive: true });
 
-// ----- the step -----
+// ----- the step, once per way -----
 const t0 = Date.now();
-const world = JSON.parse(readFileSync(base, 'utf8'));
 const mod = await import(pathToFileURL(resolve(modPath)).href);
 const fn = mod[exportName];
 if (typeof fn !== 'function') { console.error(`[try] ${modPath} 里没有函数 ${exportName}`); process.exit(2); }
-const before = { buildings: world.buildings.length, infill: world.infill.length / 7, trees: world.trees.length / 4, green: world.green.length, roads: world.roads.length };
-await fn(world, { log: (s) => console.log(s), ...(opt.args ? JSON.parse(String(opt.args)) : {}) });
-const after = { buildings: world.buildings.length, infill: world.infill.length / 7, trees: world.trees.length / 4, green: world.green.length, roads: world.roads.length };
-const mapOut = join(dir, 'map.json');
-writeFileSync(mapOut, JSON.stringify(world));
-const diff = Object.keys(before).filter((k) => before[k] !== after[k]).map((k) => `${k} ${before[k]} → ${after[k]}`);
-console.log(`[try] ${exportName} 跑了 ${((Date.now() - t0) / 1000).toFixed(1)} s；${diff.join('，') || '数量没变'}`);
+const baseText = readFileSync(base, 'utf8');
+const vArg = opt.variants ? String(opt.variants) : null;
+const variants = vArg ? JSON.parse(existsSync(vArg) ? readFileSync(vArg, 'utf8') : vArg) : [{ name: 'new', args: opt.args ? JSON.parse(String(opt.args)) : {} }];
+if (!variants.length || variants.some((v) => !/^[A-Za-z0-9_-]+$/.test(v.name ?? ''))) { console.error('[try] 每种做法要有 name（字母数字）'); process.exit(2); }
+const count = (w) => ({ buildings: w.buildings.length, infill: w.infill.length / 7, trees: w.trees.length / 4, green: w.green.length, roads: w.roads.length });
+for (const v of variants) {
+  const t1 = Date.now(), world = JSON.parse(baseText), before = count(world), logs = [];
+  await fn(world, { log: (s) => { logs.push(s); console.log(s); }, ...(v.args ?? {}) });
+  const after = count(world);
+  v.map = join(dir, vArg ? `map-${v.name}.json` : 'map.json');
+  writeFileSync(v.map, JSON.stringify(world));
+  v.diff = Object.keys(before).filter((k) => before[k] !== after[k]).map((k) => `${k} ${before[k]} → ${after[k]}`).join('，') || '数量没变';
+  v.log = logs.join('\n');
+  console.log(`[try] ${vArg ? v.name + '：' : ''}${exportName} 跑了 ${((Date.now() - t1) / 1000).toFixed(1)} s；${v.diff}`);
+}
 
-// ----- the shots: old (the base) and new (the base with the step), one game load each -----
+// ----- the shots: old (the base) and each way, one game load each -----
 const shoot = (which, map) => {
   const named = spots.map(([n, a, b]) => `try-${tag}-${which}-${n} ${a} ${b}`).join(' ');
   const r = spawnSync(process.execPath, [join(ROOT, 'scripts/shot.mjs'), named], { cwd: ROOT, env: { ...process.env, MAP: map }, stdio: ['ignore', 'inherit', 'inherit'] });
-  if (r.status !== 0) { console.error(`[try] 拍${which === 'old' ? '旧' : '新'}图没拍完（退出 ${r.status}）`); process.exit(1); }
+  if (r.status !== 0) { console.error(`[try] 拍 ${which} 没拍完（退出 ${r.status}）`); process.exit(1); }
   const out = join(dir, which);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
@@ -67,22 +77,27 @@ const shoot = (which, map) => {
 const haveOld = opt['keep-old'] && spots.every(([n]) => existsSync(join(dir, 'old', `${n}.png`)));
 if (opt['keep-old'] && !haveOld) console.log('[try] 上次没有这些机位的旧图，重拍');
 if (!haveOld) shoot('old', base);
-shoot('new', mapOut);
+for (const v of variants) { v.dir = vArg ? `v-${v.name}` : 'new'; shoot(v.dir, v.map); }
 
 // ----- old | new side by side -----
 const magick = spawnSync('magick', ['-version']).status === 0;
-if (magick) {
+if (magick && !vArg) {
   const pairs = join(dir, 'pairs');
   rmSync(pairs, { recursive: true, force: true });
   mkdirSync(pairs, { recursive: true });
   const made = [];
   for (const [n] of spots) {
-    const o = join(dir, 'old', `${n}.png`), w = join(dir, 'new', `${n}.png`), p = join(pairs, `${n}.jpg`);
+    const o = join(dir, 'old', `${n}.png`), w = join(dir, variants[0].dir, `${n}.png`), p = join(pairs, `${n}.jpg`);
     if (!existsSync(o) || !existsSync(w)) continue;
     spawnSync('magick', [o, w, '+append', '-resize', '1600x', '-quality', '85', p]);
     made.push(p);
   }
   if (made.length) spawnSync('magick', [...made, '-append', '-resize', '1600x', '-quality', '80', join(dir, 'all.jpg')]);
   console.log(`[try] 新旧对比（左旧右新）：${join(dir, 'pairs')}/，合起来 ${join(dir, 'all.jpg')}`);
-} else console.log(`[try] 没有 magick，新旧图在 ${dir}/old 和 new`);
+} else if (!vArg) console.log(`[try] 没有 magick，新旧图在 ${dir}/old 和 new`);
+if (vArg) {
+  const { pickPage } = await import('./lib/pickPage.mjs');
+  const page = pickPage({ dir, tag, title: String(opt.title ?? `${tag} 挑做法`), base, step: `${modPath} ${exportName}`, spots: spots.map(([n, eye, at]) => ({ name: n, eye, at })), variants });
+  console.log(`[try] 挑做法的页：${page}（本机直接打开；要发到手机上看，发成 artifact，见 T73）`);
+}
 console.log(`[try] 一共 ${((Date.now() - t0) / 1000).toFixed(0)} s。这只是试看：定下来还要整图生成、不变量、check、盲看`);
