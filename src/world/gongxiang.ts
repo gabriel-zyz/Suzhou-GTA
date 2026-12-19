@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import ROOF_RULES from './roofRules.json';
 import { CivicLook, FIND_STRIDE, type WorldData } from './types';
+import { BoxGrid } from './boxGrid';
 
 // 宫巷 (二级地标「宫巷（乐群社会堂、宫巷牌坊）」, landmarks.md「二级清单：宫巷」12-09, ISSUES B245). The 牌坊 itself is drawn
 // with the other archways (archways.ts, its own section); here:
@@ -204,7 +205,7 @@ export function galleryRuns(world: WorldData, heightAt: (x: number, y: number) =
         }
       }
       // And where another house stands against this wall's end (宫巷:19's four storeys by KFC): no gallery into it.
-      const near = (x: number, y: number) => world.buildings.some((o, oi) => oi !== bi && ringGap(o.p, x, y) < 0.25);
+      const near = (x: number, y: number) => houseBoxes(world).near(x, y, 0.75).some((oi) => oi !== bi && ringGap(world.buildings[oi].p, x, y) < 0.25);
       for (let t0 = 0; t0 < len; t0 += 0.1) {
         const P = (n: number) => [ax + ux * t0 + nx * n, ay + uy * t0 + ny * n];
         if ([0.1, GALLERY.depth / 2, GALLERY.depth + 0.1].some((n) => near(...(P(n) as [number, number])))) cuts.push([t0 - 0.2, t0 + 0.2]);
@@ -222,6 +223,21 @@ export function galleryRuns(world: WorldData, heightAt: (x: number, y: number) =
 }
 
 /** Distance (m, in plan) from a point to a ring's outline, 0 inside it. */
+/**
+ * The houses' boxes in a grid, by their place in world.buildings (ISSUES F25): "does another house stand within a hand
+ * of this point" measured against the few houses there, not every ring in town at every step along a wall (2.7 s of
+ * the loading). The boxes 3 m wide of the footprints (canglang.ts draws a few houses' corners back by up to 2 m).
+ */
+const houseBoxCache = new WeakMap<WorldData, BoxGrid>();
+function houseBoxes(world: WorldData): BoxGrid {
+  let grid = houseBoxCache.get(world);
+  if (!grid || grid.count !== world.buildings.length) {
+    grid = new BoxGrid(24);
+    for (const b of world.buildings) grid.addRing(b.p, 3);
+    houseBoxCache.set(world, grid);
+  }
+  return grid;
+}
 function ringGap(p: number[], x: number, y: number): number {
   let ins = false, d = Infinity;
   for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
@@ -429,7 +445,7 @@ export function northCurls(world: WorldData): CurlRoof[] {
     const [cx, cy, ang, hl, hw] = b.g, L = hl + 0.9, W = hw + 0.9;
     const rise = Math.max(Math.min(hw * 0.62, 7), b.h >= ROOF_RULES.tallFrom ? ROOF_RULES.minRise : 0), slope = rise / W, eaveY = b.h - slope * 0.9;
     const c = Math.cos(ang), s = Math.sin(ang), P = (u: number, v: number) => [cx + u * c - v * s, cy + u * s + v * c];
-    const joined = (u: number, v: number) => { const [x, y] = P(u, v); return world.buildings.some((o, oi) => oi !== bi && o.h >= eaveY - 1 && ringGap(o.p, x, y) < CURL.join); };
+    const joined = (u: number, v: number) => { const [x, y] = P(u, v); return houseBoxes(world).near(x, y, CURL.join + 0.5).some((oi) => { const o = world.buildings[oi]; return oi !== bi && o.h >= eaveY - 1 && ringGap(o.p, x, y) < CURL.join; }); };
     const corners: [number, number][] = [];
     for (const su of [1, -1]) for (const sv of [1, -1]) if (!joined(su * L, sv * W)) corners.push([su * L, sv * W]);
     const reach = Math.min(CURL.reach, W * 0.8);

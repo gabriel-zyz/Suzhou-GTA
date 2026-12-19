@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { LAMPS, NIGHT } from './night';
-import { WET } from './weather';
+import { LAMP_KNOB, lampDusk } from './lampLight';
+import { RAIN, WET } from './weather';
+import { FX_ON } from './waterFx';
 
 // The street lamps' light on the ground after dark (art-style「昼夜」: 路灯照亮脚下一圈), painted the way
 // the headlamps' pools are (vehicles/headlights.ts): a flat quad under each lamp head near the camera,
@@ -59,7 +61,12 @@ export interface LampHead {
   x: number; y: number; z: number; r: number;
   /** Which prop it is ('lamp' or 'lantern', its start in its list), for knocking it out. */
   key: string;
+  /** A lantern by a main road's carriageway, lit as a street lamp (lampLight.ts, B275); a street lamp is always. */
+  road?: boolean;
 }
+
+/** How much the other pools overlapping a pool count against its strength (LampPools.crowd). */
+const CROWD_K = LAMP_KNOB.crowd;
 
 export class LampPools {
   readonly mesh: THREE.InstancedMesh;
@@ -76,6 +83,13 @@ export class LampPools {
   private readonly material: THREE.MeshBasicMaterial;
   /** The heads already fitted to the ground round them (`fit`, props.ts fitPool). */
   private readonly fitted = new Set<LampHead>();
+  /**
+   * Each head's pool strength by how much the other pools overlap it (ISSUES B270): on 观前街, a lantern every ten
+   * metres both sides with pools 10 m in radius, the added pools were one pale band from end to end and no pool could
+   * be told; a lone street lamp's pool as it was. 1 / (1 + CROWD_K × neighbours); `?rlampcrowd=0` (or `?rlamp=0`) as before.
+   */
+  private readonly crowd = new Map<LampHead, number>();
+  private readonly tint = new THREE.Color();
 
   constructor(heads: LampHead[], private readonly fit: (h: LampHead) => void = () => {}) {
     for (const h of heads) {
@@ -84,6 +98,17 @@ export class LampPools {
       if (!list) this.cells.set(k, (list = []));
       list.push(h);
     }
+    if (CROWD_K > 0) {
+      for (const h of heads) {
+        // (How far each other pool overlaps this one: 1 on top of it, 0 once they no longer touch.)
+        let near = 0;
+        const cx = Math.floor(h.x / CELL), cy = Math.floor(h.y / CELL), r = Math.ceil((2 * h.r + 1) / CELL);
+        for (let i = cx - r; i <= cx + r; i++) for (let j = cy - r; j <= cy + r; j++) {
+          for (const o of this.cells.get(`${i},${j}`) ?? []) if (o !== h) near += Math.max(0, 1 - Math.hypot(o.x - h.x, o.y - h.y) / (h.r + o.r));
+        }
+        this.crowd.set(h, 1 / (1 + CROWD_K * near));
+      }
+    }
     const geometry = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
     this.material = new THREE.MeshBasicMaterial({
       map: poolTexture(), color: '#ffc988', transparent: true, blending: THREE.AdditiveBlending,
@@ -91,6 +116,8 @@ export class LampPools {
     });
     this.mesh = new THREE.InstancedMesh(geometry, this.material, MAX);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // (Made now, all white: the program is compiled once with the instances' colours in it.)
+    if (CROWD_K > 0) this.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3).fill(1), 3).setUsage(THREE.DynamicDrawUsage);
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1;
@@ -130,7 +157,7 @@ export class LampPools {
     // Fading in as they warm up. A pool is added onto whatever is under it, whatever its colour: at 0.46 (B90, before
     // the ground took the lamps' light from the map, B125) two or three overlapping on a road of close-set lamps
     // washed the asphalt to a pale sand, paler than by day (道前街, ISSUES B174). Now only the brighter spot under a head.
-    this.material.opacity = POOL * on;
+    this.material.opacity = POOL * LAMP_KNOB.pool * on * lampDusk();
     const ex = eye.x, ey = -eye.z, r = Math.ceil(REACH / CELL);
     const cx = Math.floor(ex / CELL), cy = Math.floor(ey / CELL);
     let n = 0, fits = FITS_PER_FRAME;
@@ -152,6 +179,7 @@ export class LampPools {
           if (s < 0.05) continue;
           this.m.makeScale(s, 1, s).setPosition(h.x, h.z, -h.y);
           this.mesh.setMatrixAt(n, this.m);
+          if (CROWD_K > 0) this.mesh.setColorAt(n, this.tint.setScalar(this.crowd.get(h) ?? 1));
           if (this.streaks.visible) {
             // Turned toward the eye about the vertical: its +z (scene) runs from the lamp to the camera.
             this.q.setFromAxisAngle(this.up, Math.atan2(ex - h.x, h.y - ey));
@@ -164,6 +192,7 @@ export class LampPools {
     }
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
     this.streaks.count = this.streaks.visible ? n : 0;
     this.streaks.instanceMatrix.needsUpdate = true;
   }
@@ -187,7 +216,10 @@ export class SignStreaks {
   private readonly p = new THREE.Vector3();
   private readonly s = new THREE.Vector3();
 
-  constructor(private readonly signs: { x: number; y: number; nx: number; ny: number; w: number; color: THREE.Color }[], heightAt: (x: number, y: number) => number) {
+  /** The traffic lights lit now (main.ts: Signals.forEachLit), streaked on the wet road too (B271 ⑥). */
+  lit: ((ex: number, ey: number, reach: number, fn: (x: number, y: number, z: number, color: THREE.Color) => void) => void) | null = null;
+
+  constructor(private readonly signs: { x: number; y: number; nx: number; ny: number; w: number; color: THREE.Color }[], private readonly heightAt: (x: number, y: number) => number) {
     this.z = new Float32Array(signs.length);
     signs.forEach((g, i) => {
       // A metre and a half out from the wall, on the pavement or the road there.
@@ -216,7 +248,14 @@ export class SignStreaks {
   }
 
   update(eye: THREE.Vector3): void {
-    const k = WET.value * Math.min(1, NIGHT.value * 1.5);
+    // (B271 ⑥: by day in the rain too, fainter, the signs unlit then and the street brighter round them: a coloured
+    // smear under each board, as a wet street shows on an overcast afternoon. ?rstreakday=0 by night only, as before.)
+    // (B276 ⑦: the boards themselves by night only. Unlit by day, a white board's smear added onto the wet paving lit the
+    // ground like a lamp, a white glow on 观前街 with nothing lit over it, rain-gq; the wet paving's mirror of the street
+    // (surfaceDetail.ts wetMirrorGlsl) shows a board by day as what it is. The lit traffic lights keep theirs by day.)
+    const kSign = WET.value * Math.min(1, NIGHT.value * 1.5);
+    const k = Math.max(kSign, WET.value * (FX_ON.streakDay ? 0.35 * Math.min(1, RAIN.value * 2) : 0));
+    const signShare = kSign / Math.max(k, 1e-3);
     this.mesh.visible = k > 0.03;
     if (!this.mesh.visible) return;
     this.material.opacity = 0.5 * k;
@@ -232,17 +271,35 @@ export class SignStreaks {
           const d = Math.hypot(gx - ex, gy - ey);
           // Only seen from the street side, within reach.
           if (d > SIGN_REACH || (ex - g.x) * g.nx + (ey - g.y) * g.ny < 0) continue;
+          if (signShare < 0.02) break;
           const fade = 1 - THREE.MathUtils.smoothstep(d, SIGN_REACH * 0.7, SIGN_REACH);
           this.q.setFromAxisAngle(this.up, Math.atan2(ex - gx, gy - ey));
           this.m.compose(this.p.set(gx, this.z[si], -gy), this.q, this.s.set(Math.min(g.w, 3) * 0.55, 1, fade));
           this.mesh.setMatrixAt(n, this.m);
-          this.mesh.setColorAt(n, g.color);
+          this.mesh.setColorAt(n, this.tint.copy(g.color).multiplyScalar(signShare));
           n++;
         }
       }
+    }
+    // The traffic lights' lamps (B271 ⑥): a long narrow streak from under each lit lamp toward the eye, in its colour,
+    // as bright by day as by night (they are lit both); the opacity is the signs', so their share is made up here.
+    if (FX_ON.streakDay && this.lit) {
+      const boost = Math.min(4, WET.value / Math.max(k, 0.03));
+      this.lit(ex, ey, 70, (x, y, z, color) => {
+        if (n >= SIGN_MAX) return;
+        const d = Math.hypot(x - ex, y - ey);
+        if (d < 3 || d > 70) return;
+        const fade = 1 - THREE.MathUtils.smoothstep(d, 45, 70);
+        this.q.setFromAxisAngle(this.up, Math.atan2(ex - x, y - ey));
+        this.m.compose(this.p.set(x, this.heightAt(x, y) + 0.03, -y), this.q, this.s.set(0.45, 1, fade * Math.min(1.6, z / 4)));
+        this.mesh.setMatrixAt(n, this.m);
+        this.mesh.setColorAt(n, this.tint.copy(color).multiplyScalar(boost * 0.8));
+        n++;
+      });
     }
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
+  private readonly tint = new THREE.Color();
 }

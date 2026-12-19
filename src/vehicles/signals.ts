@@ -3,6 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoadClass, RoadStandard, isPaved } from '../world/types';
 import type { GraphEdge, Leg, RoadGraph } from '../world/roadGraph';
 import type { Terrain } from '../world/terrain';
+import { gridCell, splitInstanced } from '../world/splitMesh';
+import { BoxGrid } from '../world/boxGrid';
 
 // Traffic lights (红绿灯) where two main roads (primary to tertiary) cross.
 // A dual carriageway crossing is several graph nodes a few metres apart, so
@@ -94,6 +96,9 @@ const LAMP = {
   off: [new THREE.Color('#10281a'), new THREE.Color('#2e2710'), new THREE.Color('#2e1210')],
 };
 
+/** The lamps' colours for their streaks on the wet road, not over-bright. */
+const LAMP_HUE = LAMP.on.map((c) => c.clone().multiplyScalar(1 / 2.2));
+
 const DIGIT = { green: new THREE.Color('#2dff7a').multiplyScalar(1.8), yellow: new THREE.Color('#ffc21a').multiplyScalar(1.8), red: new THREE.Color('#ff2a1f').multiplyScalar(1.8) };
 
 /** A 10 x 10 sheet of the numbers 00-99 (cell n at column n % 10, row n / 10 from the top), white LED digits on nothing. */
@@ -163,6 +168,7 @@ export class Signals {
   private readonly approachOf = new Map<number, [number, 0 | 1]>();
   /** Zebra crossings of every intersection, and each intersection's sorted by angle round it. */
   readonly crosswalks: Crosswalk[] = [];
+  private crosswalkGrid: BoxGrid | null = null;
   /** Where the signal poles stand: [x, y] each (map), solid to people and vehicles (world/posts.ts). */
   readonly poles: number[] = [];
   private readonly crosswalksOf = new Map<number, Crosswalk[]>();
@@ -394,7 +400,16 @@ export class Signals {
 
   /** True on the carriageways and medians a crossing spans (pavements are not). */
   onCrosswalk(x: number, y: number): boolean {
-    for (const c of this.crosswalks) {
+    // (The crossings whose box the point is in, from a grid: ISSUES F25. The markings, pavements and fences ask this
+    // for every metre of every street, and every crossing in town was tried each time.)
+    let grid = this.crosswalkGrid;
+    if (!grid || grid.count !== this.crosswalks.length) {
+      grid = this.crosswalkGrid = new BoxGrid(40);
+      for (const c of this.crosswalks) { const r = c.far + Math.max(-c.lo, c.hi) + 1.5; grid.add(c.ox - r, c.oy - r, c.ox + r, c.oy + r); }
+    }
+    const ids = grid.within(x, y, x, y);
+    for (let k = 0; k < ids.length; k++) {
+      const c = this.crosswalks[ids[k]];
       const dx = x - c.ox, dy = y - c.oy;
       if (Math.abs(dx) > c.far + Math.max(-c.lo, c.hi) + 1 || Math.abs(dy) > c.far + Math.max(-c.lo, c.hi) + 1) continue;
       const s = dx * c.ux + dy * c.uy, l = -dx * c.uy + dy * c.ux;
@@ -445,6 +460,24 @@ export class Signals {
     // Walk with the green of the crossing direction, but not its last seconds.
     return this.crossOk(ap[0], ap[1]);
   }
+
+  /**
+   * Each lamp lit now within `reach` of (ex, ey) (map): its place (map x, y, height) and colour, for its streak on a
+   * wet road (world/lampPools.ts SignStreaks, ISSUES B271 ⑥).
+   */
+  forEachLit(ex: number, ey: number, reach: number, fn: (x: number, y: number, z: number, color: THREE.Color) => void): void {
+    const lamps = this.lamps;
+    if (!lamps) return;
+    for (let h = 0; h < this.heads.length; h++) {
+      const light = this.shown[h];
+      if (light === undefined || light < 0 || light > 2) continue;
+      lamps.getMatrixAt(h * 3 + light, this.litM);
+      const e = this.litM.elements, x = e[12], y = -e[14];
+      if (Math.abs(x - ex) > reach || Math.abs(y - ey) > reach) continue;
+      fn(x, y, e[13], LAMP_HUE[light]);
+    }
+  }
+  private readonly litM = new THREE.Matrix4();
 
   update(dt: number): void {
     this.time += dt;
@@ -713,6 +746,13 @@ export class Signals {
     this.glyphShown = glyphs.map(() => -1);
     this.shown = this.heads.map(() => -1);
     this.update(0);
+    // The poles, arms, heads and boxes (the Lambert ones: nothing writes to them again; the lamps, digits and glyphs,
+    // which change, stay whole) a mesh a 300 m cell, ISSUES F24: as one mesh each the whole town's 126,000 triangles
+    // were drawn in every frame and again in the sun's shadow pass.
+    for (const o of [...this.group.children]) {
+      const mesh = o as THREE.InstancedMesh;
+      if (mesh.isInstancedMesh && (mesh.material as THREE.Material).type === 'MeshLambertMaterial') splitInstanced(mesh, gridCell(300));
+    }
     console.info(`[signals] ${this.intersections.length} signalled intersections, ${heads.length} signal heads, ${backs} lit on the back too, ${fars} on poles across a T, ${arrowBoxes.length} left-turn arrows, ${walkers.length} pedestrian lights`);
   }
 }

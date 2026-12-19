@@ -1,4 +1,5 @@
 import { signToneHex } from './signWear';
+import { LANTERN_SWAY } from './frontKit';
 import { Tile } from './interiorAtlas';
 import { walkWidth } from './pavements';
 import type { RoadGraph } from './roadGraph';
@@ -543,6 +544,8 @@ export class ShopFronts {
   private readonly placed = new Map<number, Placed[]>();
   /** The red lanterns' globes, (map x, y, height of the middle) each, for their glow after dark (frontKit buildLanternGlow, B238). */
   readonly lanterns: number[] = [];
+  /** The steamers' and grills' tops out front: [x, y, height, 0 steamer / 1 grill] each (steam.ts). */
+  readonly steamers: number[] = [];
   private readonly obstacles = new Map<string, Obstacle[]>();
   readonly stats = { shops: 0, props: 0, dropped: 0, bikes: 0, signs: 0 };
 
@@ -578,6 +581,11 @@ export class ShopFronts {
           // (drawProp 'lantern': the globe from top − 0.4 to top − 0.06, drawn from the ground a step under the floor.)
           const [x, y] = toMap(s, p.x, p.z);
           this.lanterns.push(x, y, s.floor - STEP + p.y! - 0.23);
+        }
+        if (p.type === 'steamer' || p.type === 'grill') {
+          // (Where the steam and the smoke come off: steam.ts, B273. x, y, the height of the top, 0 a steamer, 1 a grill.)
+          const [x, y] = toMap(s, p.x, p.z);
+          this.steamers.push(x, y, s.floor - STEP + (p.type === 'steamer' ? 1.2 : 0.88), p.type === 'steamer' ? 0 : 1);
         }
         if (p.type === 'bike') {
           const [x, y] = toMap(s, p.x, p.z);
@@ -856,9 +864,11 @@ function drawProp(k: Kit, ext: Kit, s: Shop, p: Placed): void {
     case 'lantern': {
       // 红灯笼: a red globe between gilt caps, a tassel below, on a cord.
       const top = p.y!, y1 = top - 0.06, y0 = y1 - 0.34;
-      k.cyl(x, z, 0.012, top - 0.02, top + 0.25, BLACK, 4);
       // Hung from the eave above, or from a bracket out of the wall.
       if (z > -0.5) ext.box(x, z / 2, 0.03, -z, top + 0.22, top + 0.26, BLACK);
+      // (Swinging in the wind, B273: the lantern and its cord are frontKit's buildLanternCaps and the glow; only the bracket here.)
+      if (LANTERN_SWAY) break;
+      k.cyl(x, z, 0.012, top - 0.02, top + 0.25, BLACK, 4);
       k.cyl(x, z, 0.1, y1, top, GOLD, 8);
       k.cyl(x, z, 0.16, (y0 + y1) / 2, y1, 0xd12a1e, 10, Tile.White, 0.1);
       k.cyl(x, z, 0.1, y0, (y0 + y1) / 2, 0xd12a1e, 10, Tile.White, 0.16);

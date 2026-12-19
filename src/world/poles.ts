@@ -1,3 +1,4 @@
+import { kitSurface } from './shading';
 import * as THREE from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
@@ -5,6 +6,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { POLE_STRIDE, type WorldData } from './types';
 import type { Terrain } from './terrain';
 import { releaseAfterUpload, releaseCanvasAfterUpload, v3 } from './meshBuilder';
+import { BoxGrid } from './boxGrid';
 
 // Concrete utility poles and their overhead lines down the lanes (ISSUES B67; art-style.html「水泥电线杆和架空线」,
 // 东北街 and 西北街 2019 and the lanes' panoramas 2014-22): a grey tapered concrete pole 9 m tall, two cross-arms
@@ -111,13 +113,13 @@ const TIPS: [number, number][] = ARMS.flatMap(([y, w]) => [-w / 2 + 0.12, -w / 4
 const MAX_SPAN = 45;
 const BUNDLE: [number, number][] = [[-0.12, 6.0], [-0.04, 5.9], [0.04, 5.85], [0.12, 5.75]];
 
-export function buildPoles(world: WorldData, terrain: Terrain, anisotropy: number): { poles: THREE.Group; cables: THREE.Group; colliders: number[] } {
+export function buildPoles(world: WorldData, terrain: Terrain, anisotropy: number): { poles: THREE.Group; cables: THREE.Group; colliders: number[]; perches: number[] } {
   const poles = new THREE.Group(), cables = new THREE.Group();
   poles.name = 'poles';
   cables.name = 'poleCables';
   const data = world.poles ?? [];
-  const colliders: number[] = [];
-  if (!data.length) return { poles, cables, colliders };
+  const colliders: number[] = [], perches: number[] = [];
+  if (!data.length) return { poles, cables, colliders, perches };
   const S = POLE_STRIDE, count = data.length / S;
   let skipped = 0;
   // Buildings taller than the low cable bundle, for spans that would cut through a house (ISSUES B190).
@@ -133,10 +135,17 @@ export function buildPoles(world: WorldData, terrain: Terrain, anisotropy: numbe
     }
     return c;
   };
+  // (Only the houses whose box the span's own box touches, ISSUES F25: every tall house in town was tried at every
+  // half metre of every span, 3 s of the loading.)
+  const tallGrid = new BoxGrid(40);
+  for (const q of tall) tallGrid.add(q.x0, q.y0, q.x1, q.y1);
   const throughHouse = (ax: number, ay: number, bx: number, by: number, L: number) => {
+    const by0 = Math.min(ay, by) - 0.5, by1 = Math.max(ay, by) + 0.5;
+    const close = tallGrid.within(Math.min(ax, bx) - 0.5, by0, Math.max(ax, bx) + 0.5, by1).map((id) => tall[id]);
+    if (!close.length) return false;
     for (let d = 1; d < L - 1; d += 0.5) {
       const x = ax + ((bx - ax) * d) / L, y = ay + ((by - ay) * d) / L;
-      if (tall.some((q) => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1 && inside(x, y, q.p))) return true;
+      if (close.some((q) => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1 && inside(x, y, q.p))) return true;
     }
     return false;
   };
@@ -190,11 +199,22 @@ export function buildPoles(world: WorldData, terrain: Terrain, anisotropy: numbe
       // Nor does one that would cut through a house (22 of the 745 short spans).
       if (span > MAX_SPAN || throughHouse(x, y, data[(i + 1) * S], data[(i + 1) * S + 1], span)) { skipped++; continue; }
       for (const [lx, h] of TIPS.slice(0, 6)) hang(tipAt(i, lx, h), tipAt(i + 1, lx, h), 0.012 * span);
+      // Swallows sat in a row on one of the lines on about one span in three (B273; the animals draw them).
+      const dice = ((Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(y * 10), 19349663)) >>> 0) / 4294967296;
+      if (dice < 0.33) {
+        const [lx, h] = TIPS[Math.floor(dice * 18) % Math.min(6, TIPS.length)];
+        const a = tipAt(i, lx, h), b = tipAt(i + 1, lx, h), sag = 0.012 * span;
+        const ang = Math.atan2(-(b.z - a.z), b.x - a.x), n = 2 + Math.floor(dice * 15) % 5, u0 = 0.25 + (dice * 7 % 1) * 0.4;
+        for (let j = 0; j < n; j++) {
+          const u = Math.min(0.9, u0 + j * (0.25 + ((dice * (j + 3) * 13) % 1) * 0.35) / span);
+          perches.push(a.x + (b.x - a.x) * u, -(a.z + (b.z - a.z) * u), a.y + (b.y - a.y) * u - 4 * sag * u * (1 - u), ang);
+        }
+      }
       for (const [lx, h] of BUNDLE) hang(tipAt(i, lx, h), tipAt(i + 1, lx, h), 0.035 * span + 0.2);
     }
   }
   const skinMat = new THREE.MeshLambertMaterial({ map: poleTexture(anisotropy) });
-  const fitMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const fitMat = kitSurface({ vertexColors: true }, { roughness: 0.5, metalness: 0.35 }); // (B274: galvanised brackets and porcelain.)
   for (const b of skins.values()) { const mesh = new THREE.Mesh(b.build(), skinMat); mesh.castShadow = true; poles.add(mesh); }
   for (const b of fittings.values()) { const mesh = new THREE.Mesh(b.build(), fitMat); mesh.castShadow = true; poles.add(mesh); }
   // A cable is 16 mm thick, but tens of metres off that is under a pixel, and drawn at its world width it broke into a
@@ -221,5 +241,5 @@ export function buildPoles(world: WorldData, terrain: Terrain, anisotropy: numbe
     cables.add(new LineSegments2(g, material));
   }
   console.info(`[poles] ${count} poles, ${lines.size} tiles of lines, ${skipped} spans left bare (over ${MAX_SPAN} m or through a house)`);
-  return { poles, cables, colliders };
+  return { poles, cables, colliders, perches };
 }

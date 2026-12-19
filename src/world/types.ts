@@ -557,6 +557,13 @@ export interface WorldData {
    */
   laneAprons?: number[];
   /**
+   * The bare ground along the streets covered (沿街不留裸地, scripts/lib/vergeFill.mjs), as written: k 0 paving level with the
+   * pavement behind it (surfaceLevels.ts VERGE_Y.paving), 1 lawn a little below that (VERGE_Y.lawn), 2 lawn and 3 paved
+   * ground at the ground beside the lanes; read through vergeData.ts vergesOf. pavements.ts draws the raised paving and the
+   * faces, ground.ts the lawns and the ground paving; people stand on the raised ones (Terrain.addPads).
+   */
+  verges?: VergeRaw[];
+  /**
    * The old estates' fixtures (ISSUES B65, amenities.ts), 5 numbers each: [x, y, face, kind, n]; face the map angle its
    * front looks to; kind 0 a waste point, 1 a bike shed of n bays, 2 a parcel locker, 3 a bench, 5 a waist twister,
    * 6 leg-stretch bars, 7 a walker.
@@ -681,3 +688,15 @@ export const FIND_STRIDE = 7;
 export const POLE_STRIDE = 4;
 /** Numbers per building site in WorldData.sites. */
 export const SITE_STRIDE = 7;
+
+/**
+ * One piece of WorldData.verges as written: its ring q (holes h) as the first point in decimetres and then each next
+ * point's step from the last in decimetres; e (he for the holes) a digit per edge from each point to the next (raised
+ * ones only): 0 no face (under the pavement, in a wall, under the paving), 1 a face down to the lawn, 2 down to the ground.
+ * k 0 paving and 1 lawn level with the pavements, 2 lawn and 3 paving at the ground beside the lanes (a: 1 the lane's
+ * asphalt, at a lane's mouth), 4 a ramp from the pavements' level at s's first point [x, y] down to the ground at its
+ * second (decimetres), behind a pavement's ramped end.
+ */
+export interface VergeRaw { k: 0 | 1 | 2 | 3 | 4; q: number[]; h?: number[][]; e?: string; he?: string[]; a?: 1; s?: number[] }
+/** One piece of WorldData.verges read (vergeData.ts): rings in map metres. */
+export interface VergeData { k: 0 | 1 | 2 | 3 | 4; p: number[]; hl?: number[][]; e: string; he?: string[]; a?: 1; s?: number[] }

@@ -2030,28 +2030,44 @@ const EAR = new THREE.Vector3(-0.13, -0.11, 0.03);
 /** How far above the ground the soft shadow under a figure lies (m). */
 const BLOB_LIFT = 0.02;
 
-/** A soft dark spot, darkest in the middle (for the shadow under each figure). */
+/**
+ * A soft dark spot, darkest in the middle (for the shadow under each figure): an alpha map, as the cars' (undershadow.ts).
+ * (A canvas texture of black with its alpha until 12-18, ISSUES B270: on screen the spots were not there at all, under
+ * anyone, by day or by night; the same mesh with a plain opaque colour showed every one in its place.)
+ */
 function blobTexture(): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d')!;
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(0,0,0,0.68)');
-  grad.addColorStop(0.45, 'rgba(0,0,0,0.42)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  const S = 64, data = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const d = Math.min(1, Math.hypot(x + 0.5 - S / 2, y + 0.5 - S / 2) / (S / 2));
+      // 0.68 in the middle, 0.42 at 0.45 of the radius, nothing at the rim (the canvas gradient's stops), eased.
+      // (0.85 in the middle since B270 第二轮: at 0.68 the spot under someone on paving in the rain read only as a little
+      // darkness at the soles.)
+      const a = d < 0.45 ? BLOB_CORE - (BLOB_CORE - 0.42) * (d / 0.45) : 0.42 * (1 - THREE.MathUtils.smoothstep(d, 0.45, 1));
+      data.fill(Math.round(255 * a), (y * S + x) * 4, (y * S + x) * 4 + 4);
+    }
+  }
+  const tex = new THREE.DataTexture(data, S, S);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
   return tex;
 }
+const blobParams = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+/** The spots' strength (?rblob, 0 none): in the sun a little lighter (the sun's own shadow does the rest), in the shade, at night, in rain fuller. */
+const BLOB_K = Number(blobParams.get('rblob') ?? 1);
+/**
+ * Their size, a multiplier (?rblobs; 1 as it was until B270 第二轮), and the middle's darkness (0.68 as it was). The
+ * spot spreads a little past the shoes, as the darkness under someone does on an overcast day.
+ */
+const BLOB_SIZE = Number(blobParams.get('rblobs') ?? 1.35), BLOB_CORE = blobParams.get('rblobs') === '1' ? 0.68 : 0.85;
 
 // ---------- the batch ----------
 
 export class FigureBatch {
   readonly group = new THREE.Group();
   /** Cats, pigeons and birds go in here too; dogs are drawn with their owners. */
-  readonly animals = new AnimalBatch();
+  readonly animals = new AnimalBatch(48);
   private readonly near: PartSet;
   private readonly far: PartSet;
   private readonly heroNear: PartSet;
@@ -2150,7 +2166,7 @@ export class FigureBatch {
     }
     this.blob = new THREE.InstancedMesh(
       new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: '#000000', map: blobTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+      new THREE.MeshBasicMaterial({ color: '#000000', alphaMap: blobTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
       capacity,
     );
     this.blob.name = 'figure-blob';
@@ -2281,7 +2297,7 @@ export class FigureBatch {
       lift = THREE.MathUtils.clamp(1 - (blob.elements[13] - ground) / 1.5, 0.35, 1);
       blob.elements[13] = Math.min(blob.elements[13], ground);
     }
-    blob.multiply(t.makeTranslation(0, BLOB_LIFT, -0.85 * q.down * s)).multiply(r.makeScale(0.62 * w * s * lift, 1, (0.5 + 1.1 * q.down) * s * lift));
+    blob.multiply(t.makeTranslation(0, BLOB_LIFT, -0.85 * q.down * s)).multiply(r.makeScale(0.62 * BLOB_SIZE * w * s * lift, 1, (0.5 * BLOB_SIZE + 1.1 * q.down) * s * lift));
     if (this.blobCount < this.capacity) this.blob.setMatrixAt(this.blobCount++, blob);
 
     base.copy(feet);
@@ -2799,6 +2815,7 @@ export class FigureBatch {
   }
 
   end(): void {
+    (this.blob.material as THREE.MeshBasicMaterial).opacity = BLOB_K * (0.75 + 0.25 * Math.max(NIGHT.value, RAIN.value));
     this.blob.count = this.blobCount;
     this.blob.visible = this.blobCount > 0;
     this.blob.instanceMatrix.needsUpdate = true;

@@ -7,6 +7,10 @@ import * as THREE from 'three';
 export const MINUTES_PER_SECOND = 1;
 /** Suzhou's latitude (°). */
 const LATITUDE = 31.3;
+/** The evening's blue hour between the dusk and the night (LOOKS.twilight); `?rtwi=0` as before. */
+const TWILIGHT = typeof location === 'undefined' || new URLSearchParams(location.search).get('rtwi') !== '0';
+/** The night's sky darker, as photographed (ISSUES B274); `?rnight=0` as before (B125). */
+const NIGHT_SKY_NEW = typeof location === 'undefined' || new URLSearchParams(location.search).get('rnight') !== '0';
 
 /**
  * Sunrise and sunset in Suzhou (minutes after midnight, Beijing time) at the solstices and equinoxes,
@@ -79,7 +83,7 @@ interface Look {
   sky: string; ground: string; skyI: number;
   top: string; horizon: string; cloud: string; fog: string;
 }
-const LOOKS: Record<'day' | 'dawn' | 'dusk' | 'night', Look> = {
+const LOOKS: Record<'day' | 'dawn' | 'dusk' | 'twilight' | 'night', Look> = {
   // Sky bluer overhead and at the frame's top, the haze the blue-grey the user chose in B85 (ISSUES B95; the old
   // top #6f9bc9 / horizon #b3c2ce / fog #a7b8c8 came out grey-white after the ACES grade).
   day: { sun: '#fff0d6', sunI: 4.2, sky: '#c9d6e2', ground: '#8a826f', skyI: 1.5, top: '#5a8fc8', horizon: '#9db4ca', cloud: '#ffffff', fog: '#8fa7c2' },
@@ -92,8 +96,17 @@ const LOOKS: Record<'day' | 'dawn' | 'dusk' | 'night', Look> = {
   // B125: a town's night sky is never black. The street lamps, shopfronts and windows light the haze and the
   // clouds from below (light pollution): a dark slate overhead, a warm grey-brown glow round the horizon, the
   // clouds paler than the sky, and that glow back down on the roads and walls.
+  // The blue hour (ISSUES B270, 12-18): the sun about 6° under the horizon, a deep clear blue overhead and a pale blue-grey
+  // haze, the warmth left only in a band over where the sun went down (main.ts createSky); the lamps' warm light starts to
+  // tell against it. Between the dusk and the night: before, the sky went straight from the dusk's pink to the night's
+  // brown-grey (photo pj_commons_11, 18:11: a deep blue-black sky, the warm colour only from the lamps).
+  twilight: { sun: '#ff9a5a', sunI: 2.6, sky: '#7d8fb8', ground: '#4c4a52', skyI: 1.4, top: '#14244f', horizon: '#4c5d88', cloud: '#6c7290', fog: '#435072' },
   night: { sun: '#a8bce0', sunI: 0.5, sky: '#6a7898', ground: '#6a5a44', skyI: 1.9, top: '#11161f', horizon: '#3b3634', cloud: '#4c4642', fog: '#222329' },
 };
+// (B274, 12-19, the user: earlier rulings on the picture no longer bind. A town's night sky in a photograph (pano
+// gq_commons_43, pj_commons_11) is near black overhead, (5,5,10), a dim warm grey at the horizon over the lit streets;
+// B125's slate with pale clouds read as an overcast dusk. The clouds stay (main.ts, fainter).)
+if (NIGHT_SKY_NEW) Object.assign(LOOKS.night, { top: '#0b0e16', horizon: '#2b2826', cloud: '#37322e', fog: '#18191d' });
 
 /** Everything the time of day sets, worked out by `Daylight.at`. */
 export interface Light {
@@ -188,7 +201,12 @@ export class Daylight {
     const golden = hour < 12 ? LOOKS.dawn : LOOKS.dusk;
     // Full daylight from about an hour after sunrise till an hour before sunset; the dawn's or the
     // dusk's light at the horizon; night from about an hour after sunset.
-    const [from, to, k] = e >= 0 ? [golden, LOOKS.day, smooth(e, 1, 14)] : [golden, LOOKS.night, smooth(-e, 0, 10)];
+    // (Evening, ?rtwi=0 as it was: dusk → twilight from the sunset to 6° under, twilight → night by 11.5° under. Over
+    // 5° the haze's red fell 0.031 a minute at the steepest, over check day-night's 0.03.)
+    const twi = TWILIGHT && hour > 12;
+    const [from, to, k] = e >= 0 ? [golden, LOOKS.day, smooth(e, 1, 14)]
+      : !twi ? [golden, LOOKS.night, smooth(-e, 0, 10)]
+      : -e < 6 ? [golden, LOOKS.twilight, smooth(-e, 0, 6)] : [LOOKS.twilight, LOOKS.night, smooth(-e, 6, 11.5)];
     const pick = (key: keyof Look, out: THREE.Color) => {
       this.a.set(from[key] as string);
       this.b.set(to[key] as string);

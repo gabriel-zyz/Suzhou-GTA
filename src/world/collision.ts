@@ -223,6 +223,21 @@ export class WallCollider {
     for (let i = 0; i + 4 < list.length; i += 5) this.grid.add(list[i], list[i + 1], list[i + 2], list[i + 3], list[i + 4]);
   }
 
+  /**
+   * Whether a solid wall (a building's, a fixture's outline: not a hedge, a gate or the town's edge) comes within `r` of
+   * map point (x, y), leaving out those `skip` says (laneClutter.ts: the wall a thing stands against).
+   */
+  solidNear(x: number, y: number, r: number, skip?: (ax: number, ay: number, bx: number, by: number) => boolean): boolean {
+    const list = this.grid.within(x - r, y - r, x + r, y + r), s = this.grid.data;
+    for (let k = 0; k < list.length; k++) {
+      const i = list[k];
+      if (nearestOnSegment(x, y, s, i) >= r) continue;
+      if (skip?.(s[i], s[i + 1], s[i + 2], s[i + 3])) continue;
+      return true;
+    }
+    return false;
+  }
+
   /** Adds hedge sides, as for addSolid: walls to people, but vehicles drive through. */
   addHedges(list: number[]): void {
     for (let i = 0; i + 4 < list.length; i += 5) this.hedges.add(list[i], list[i + 1], list[i + 2], list[i + 3], list[i + 4]);

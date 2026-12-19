@@ -53,6 +53,13 @@ const diffOld = args.find((a) => a.startsWith('--diff='))?.slice(7);
   if (bad.length) { console.error(`[check] 不认识的参数：${bad.join(' ')}。比两次结果要写 --diff=旧.json 新.json；--help 列全部参数。`); process.exit(2); }
 }
 const BASELINE = 'scripts/check-baseline.json';
+/**
+ * MAP=<file>: check another compact map than public/data's (a trial's, e.g. try-step's data/cache/try/<tag>/map.json): the
+ * scripts it runs read it (invariants.mjs, surface-diff.mjs, topDown.mjs take MAP too) and the game is served it. Its
+ * results are set against the baseline as usual, but never written into it (--update is refused).
+ */
+const DATA_FILE = process.env.MAP ?? 'public/data/suzhou-mini.json';
+if (process.env.MAP && args.includes('--update')) { console.error('[check] MAP= 换了地图时不改基线（--update 不收）'); process.exit(2); }
 import { CHROME, gpuFlags, launchChrome, cdp } from './lib/chrome.mjs';
 
 /**
@@ -182,7 +189,7 @@ const CHECKS = {
   'key-latency': ['按键延迟：走路、跳、开车、骑电动车按下键到画面开始动不超过 100 ms（超的次数）', 'ROADMAP 6', 6],
   'day-night': ['昼夜：日出日落照设计稿、正午太阳在南；光一分钟一分钟变不跳；夜里路灯亮照地、窗户六成亮，十点后关店、后半夜窗户少；摆渡船 9:00–17:30 开（不对的项数）', 'B80', 8],
   'weather': ['天气：晴阴雨雾几小时一换、慢慢过渡，雾只在冬天早上，梅雨季雨多，雨停路慢慢干；阴天没影子，雨天雾拉近有雨丝车开灯，大雾几十米（不对的项数）', 'B81', 8],
-  'rain-details': ['雨天细节：街上人少、骑车的少、车慢；打伞的伞握在手里、罩住头、伞柄竖直；店里屋檐下桥底不下雨；雨夜招牌在湿地上有倒影（不对的项数）', 'B82', 8],
+  'rain-details': ['雨天细节：街上人少、骑车的少、车慢；打伞的伞握在手里、罩住头、伞柄竖直；店里屋檐下桥底不下雨；雨夜招牌在湿地上有倒影；街景立方图六个相机朝向各不相同（B271）（不对的项数）', 'B82', 8],
   'frame-ms': ['帧率（出生点单帧 ms）', 'F4 F7', 8, 'info'],
   'heap-mb': ['内存（JS 堆 MB，跑完检查后）', 'F5 F6', 8, 'info'],
 };
@@ -396,7 +403,7 @@ if (!only || only.includes('typecheck')) {
 // ---------- 2. shop names ----------
 
 if (!only || only.includes('shop-names')) {
-  const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
+  const world = JSON.parse(readFileSync(DATA_FILE, 'utf8'));
   const counts = new Map(), at = new Map();
   for (let i = 7; i < world.signs.length; i += 8) {
     // (A shop's blade sign repeats its name on two faces: not another use of the name. ISSUES B96. The rooftop
@@ -512,7 +519,7 @@ if (!only || only.includes('gate-regress-selftest')) {
   const { checkTable } = await import('./lib/frontageCheck.mjs');
   const { core: realCore } = await import('./lib/baiduPano.mjs');
   const { mkdirSync, copyFileSync, appendFileSync } = await import('node:fs');
-  const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
+  const world = JSON.parse(readFileSync(DATA_FILE, 'utf8'));
   const bad = [];
   const tmp = mkdtempSync(join(tmpdir(), 'gate-regress-'));
   mkdirSync(join(tmp, 'docs/sweep'), { recursive: true });
@@ -648,7 +655,7 @@ if (!only || only.includes('frontage-selftest') || only.includes('frontage-table
   const { checkTable, tableFile } = await import('./lib/frontageCheck.mjs');
   const { lintTable } = await import('./lib/frontageLint.mjs');
   const { core: realCore } = await import('./lib/baiduPano.mjs');
-  const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
+  const world = JSON.parse(readFileSync(DATA_FILE, 'utf8'));
   if (!only || only.includes('frontage-selftest')) {
     const bad = [];
     const src = tableFile('B3', '桃花坞大街');
@@ -787,7 +794,7 @@ if (!only || only.includes('road-selftest') || only.includes('road-tables') || o
   const { checkRoadTable, gameTable, roadAt, roadTableParts, streetAxis } = await import('./lib/roadCheck.mjs');
   const { lintRoadTable } = await import('./lib/roadLint.mjs');
   const { core: realCore } = await import('./lib/baiduPano.mjs');
-  const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
+  const world = JSON.parse(readFileSync(DATA_FILE, 'utf8'));
   if (!only || only.includes('road-selftest')) {
     const bad = [];
     const dir = mkdtempSync(join(tmpdir(), 'road-selftest-'));
@@ -894,7 +901,7 @@ if (!only || only.includes('road-selftest') || only.includes('road-tables') || o
 // street) or 0.5 m into a pavement (scripts/lib/roadStandard.mjs walkOf). Stricter than
 // walls-on-carriageways, which only sees what a car's lanes run into. 阊门's base is no building.
 if (!only || only.includes('buildings-on-streets')) {
-  const world = JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8'));
+  const world = JSON.parse(readFileSync(DATA_FILE, 'utf8'));
   const inRing = (x, y, r) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > y) !== (r[j + 1] > y) && x < ((r[j] - r[i]) * (y - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
   const dist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l)) : 0; return Math.hypot(px - ax - dx * t, py - ay - dy * t); };
   const cells = new Map(), key = (x, y) => `${Math.floor(x / 30)},${Math.floor(y / 30)}`;
@@ -957,7 +964,11 @@ if (!only || only.some((id) => pageIds.includes(id))) {
     console.error(`找不到 Chrome：${CHROME}（可以用环境变量 CHROME 指定）`);
     process.exit(2);
   }
-  const server = await createServer({ server: { port: 5190, strictPort: false }, logLevel: 'error', clearScreen: false });
+  const server = await createServer({
+    server: { port: 5190, strictPort: false }, logLevel: 'error', clearScreen: false,
+    // (MAP=: the game is served that map in place of public/data's.)
+    plugins: process.env.MAP ? [{ name: 'check-map', configureServer(sv) { sv.middlewares.use((req, res, next) => { if ((req.url ?? '').split('?')[0].endsWith('/data/suzhou-mini.json')) { res.setHeader('content-type', 'application/json'); res.end(readFileSync(DATA_FILE)); } else next(); }); } }] : [],
+  });
   await server.listen();
   const base = server.resolvedUrls.local[0];
   // The browser and its profile go with this run however it ends (T63, T16): launchChrome kills Chrome's whole
@@ -1130,7 +1141,7 @@ console.log('');
 
 if (jsonOut) {
   // (--json: for --diff, and for comparing runs by hand; 审关 11-19.)
-  const data = createHash('sha1').update(readFileSync('public/data/suzhou-mini.json')).digest('hex');
+  const data = createHash('sha1').update(readFileSync(DATA_FILE)).digest('hex');
   writeFileSync(jsonOut, `${JSON.stringify({ at: new Date().toISOString(), argv: args, seeds: (seeds ?? '1,2,3,4').split(',').map(Number), only: only ?? null, data, results: Object.fromEntries(rows.map((r) => [r.id, { value: r.value, max: r.max, status: r.status, time: results.get(r.id).time, detail: r.detail, ...(results.get(r.id).cells ? { cells: results.get(r.id).cells } : {}), ...(results.get(r.id).sub ? { sub: results.get(r.id).sub } : {}) }])) })}\n`);
   console.log(`结果写进 ${jsonOut}`);
 }
@@ -1141,7 +1152,7 @@ if (update) {
   if (tablesNow.size) {
     const tables = { ...(tablesBase?.tables ?? {}) };
     for (const [k, v] of tablesNow) tables[k] = v;
-    writeFileSync(TABLES_BASELINE_FILE, `${JSON.stringify({ at: new Date().toISOString(), build: JSON.parse(readFileSync('public/data/suzhou-mini.json', 'utf8')).meta?.build?.warpKey ?? null, tables: Object.fromEntries(Object.entries(tables).sort(([a], [b]) => a.localeCompare(b))) }, null, 1)}\n`);
+    writeFileSync(TABLES_BASELINE_FILE, `${JSON.stringify({ at: new Date().toISOString(), build: JSON.parse(readFileSync(DATA_FILE, 'utf8')).meta?.build?.warpKey ?? null, tables: Object.fromEntries(Object.entries(tables).sort(([a], [b]) => a.localeCompare(b))) }, null, 1)}\n`);
     console.log(`不对行清单已更新：${TABLES_BASELINE_FILE}（${tablesNow.size} 张表）`);
   }
   console.log(`基线已更新：${BASELINE}`);

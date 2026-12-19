@@ -5,11 +5,12 @@ import { WATER_STENCIL } from './canals';
 import { moundHeight } from './terrain';
 import { groundDetail } from './surfaceDetail';
 import { surface as shaded } from './shading';
-import { APRON, EDGE_BAND, SURFACE_Y as Y, asphaltHalf, narrowLane, roadLevel } from './surfaceLevels';
+import { APRON, EDGE_BAND, SURFACE_Y as Y, VERGE_ASPHALT_Y, VERGE_Y, asphaltHalf, narrowLane, roadLevel } from './surfaceLevels';
 import { junctionFills } from './junctionFills';
 import { BIKE_LANE, BIKE_LANES_FROM, PARKING_BAY } from './turnLanes';
 import { asphaltTrims, trimEnds } from './roadTrims';
 import { apronOuter, apronQuads, apronSpans, asphaltApron, laneAprons, type LaneApron } from './laneAprons';
+import { vergesOf } from './vergeData';
 
 export { APRON, EDGE_BAND };
 
@@ -97,6 +98,8 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // (The paved squares are tiled with the pedestrian streets: pavedStreets.ts.)
   // (An asphalt yard, p.as: a lane's mouth or the wide corner of a junction the map has no road for, B3 桃花坞大街.)
   for (const p of world.plazas) if (!p.pv && !p.as) addFlatPolygon(hard, p.p, p.hl, Y.plaza, COLORS.plaza);
+  // The bare ground beside the lanes covered (WorldData.verges k 2 lawn, 3 paved; 沿街不留裸地), at the ground as they are.
+  for (const v of vergesOf(world.verges)) if (v.k === 2) addFlatPolygon(lawn, v.p, v.hl, Y.green, COLORS.park); else if (v.k === 3 && !v.a) addFlatPolygon(hard, v.p, v.hl, Y.plaza, COLORS.plaza);
   const trimAt = asphaltTrims(world.roads);
   // (A brick lane's band at the walls stops where its bricks run on to the walls past it, 丙3: the band, pulled toward
   // the camera as the ground layers are, would show through them; its strips' stretches by side, in m along the
@@ -159,6 +162,8 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   // street that begins behind them (ISSUES R46).
   for (const j of junctionFills(world.roads, elevated)) addFlatPolygon(asphalt, j.ring, undefined, j.y, COLORS.asphalt[j.s]);
   for (const p of world.plazas) if (p.as) addFlatPolygon(asphalt, p.p, p.hl, Y.plaza, COLORS.asphalt[RoadStandard.Lane]);
+  // (A lane's mouth, the corner between its asphalt and the pavement's ramped end, in its asphalt: verges k 3 a, 沿街不留裸地.)
+  for (const v of vergesOf(world.verges)) if (v.k === 3 && v.a) addFlatPolygon(asphalt, v.p, v.hl, VERGE_ASPHALT_Y, COLORS.asphalt[RoadStandard.Lane]);
   // Pulled toward the camera in depth so the far-reaching ground plane under it can never show through,
   // whatever the depth precision at long range.
   const layer = (b: MeshBuilder, name: string, detail?: 'asphalt' | 'concrete' | 'grass', cut = true) => {
@@ -182,6 +187,17 @@ export function buildGround(world: WorldData, elevated: ReadonlySet<number> = ne
   layer(hard, 'surface-hard', 'concrete');
   layer(asphalt, 'surface-asphalt', 'asphalt');
   layer(hill, 'surface-hill', undefined, false);
+  // The lawns behind the pavements (WorldData.verges, 沿街不留裸地): the parks' grass a little below the pavement, under the
+  // paving where the two meet (pavements.ts draws that, and the kerbs). Not pulled toward the camera as the layers on the
+  // ground are (the paving and the pavements must stay over it), nor cut by the water (above CUT_TOP).
+  const verge = new MeshBuilder();
+  for (const v of vergesOf(world.verges)) if (v.k === 1) addFlatPolygon(verge, v.p, v.hl, VERGE_Y.lawn, COLORS.park);
+  if (verge.triangleCount) {
+    const mesh = new THREE.Mesh(verge.build(), groundDetail(shaded({ vertexColors: true }, { roughness: 0.92 }), 'grass', anisotropy));
+    mesh.name = 'surface-verge-lawn';
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
 
   for (const child of group.children) {
     child.updateMatrix();

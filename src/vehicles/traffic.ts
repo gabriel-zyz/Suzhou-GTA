@@ -3118,6 +3118,11 @@ export class Traffic {
    * (crowd.ts, ragdoll.ts); `sliding`: only those knocked off their way (which don't brake for anyone);
    * `touching`: only those whose bodies reach within r of it.
    */
+  /** Every car and bus in traffic, for the contact shadows under them (carShadow.ts, ISSUES B271). */
+  bodies(fn: (x: number, y: number, z: number, heading: number, hw: number, hl: number) => void): void {
+    for (const a of this.agents) if (a.type === VehicleType.Car || a.type === VehicleType.Bus) fn(a.x, a.y, a.z, a.heading, a.spec.hw, a.spec.hl);
+  }
+
   movers(x: number, y: number, r: number, z: number, out: Mover[], sliding = false, touching = false): void {
     for (const a of this.agents) {
       // `touching`: only those whose bodies come within r of the point (the player on foot, every frame).

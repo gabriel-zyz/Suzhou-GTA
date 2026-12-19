@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { RoadClass, RoadStandard, TREE_STRIDE, TreeKind, standardOf } from './types';
-import { MeshBuilder, v3, type Surface } from './meshBuilder';
+import { RoadClass, RoadStandard, TREE_STRIDE, TreeKind, standardOf, type VergeData, type VergeRaw } from './types';
+import { vergesOf } from './vergeData';
+import { MeshBuilder, addFlatPolygon, v3, type Surface } from './meshBuilder';
 import { FACADE_LAYOUT, Facade, HEDGE_GAIN } from './facadeAtlas';
 import { SegmentGrid } from './segmentGrid';
-import { PAVEMENT_TOP } from './surfaceLevels';
+import { PAVEMENT_TOP, SURFACE_Y, VERGE_ASPHALT_Y, VERGE_Y } from './surfaceLevels';
 import { REAL_GREENS, REAL_HEDGE, drift, hedgeSolid, registerHedge, type HedgeBlock } from './realGreens';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
@@ -23,6 +24,8 @@ export const KERB_HEIGHT = 0.15;
 /** Drawn height of the paving: the road ribbons sit 0.07-0.13 m up, the pavement a kerb above them. */
 const TOP = PAVEMENT_TOP;
 const KERB = 0.24;
+/** The row of kerbstones along a lawn behind a pavement or its paving (WorldData.verges). */
+const VERGE_KERB = 0.12;
 const SIDEWALK_BAY = FACADE_LAYOUT[Facade.Sidewalk].bay;
 const STONE_BAY = FACADE_LAYOUT[Facade.Stone].bay;
 const HEDGE_BAY = FACADE_LAYOUT[Facade.Hedge].bay;
@@ -287,6 +290,59 @@ export class Pavements {
         this.addCorner(A, B);
       }
     }
+    this.findRamps();
+  }
+
+  /**
+   * The ramps (沿街不留裸地 第二轮, 用户 12-19 清荫路巷口): a run's end with nothing raised ahead of it (a lane's mouth, a
+   * corner without a kerbed corner, the pavement stopping short of a street) slopes down to what is ahead over its last
+   * RAMP m, instead of standing there as a 0.27 m block with a square face. Not a median's end (a crossing cut through an
+   * island), nor one at the water or a bridge's deck (the bank and the deck have their own edges), nor the green verge's
+   * kerbstones. The piece drawn is cut back to the ramp's top; people stand on the slope (Terrain.addPads sl).
+   */
+  readonly ramps: { k: number[]; o: number[]; kt: number[]; ot: number[]; yb: number; pc?: Piece; first?: boolean }[] = [];
+  /** Ramps steeper than 1:8 (a short piece leaves no room for more), counted for the checks. */
+  steepRamps = 0;
+  private findRamps(): void {
+    // (?ramps=0: the square ends as before, for shooting the old look side by side.)
+    if (typeof location !== 'undefined' && /[?&]ramps=0\b/.test(location.search)) return;
+    // (About 1:12 as built kerb ramps are, 1:8 at the steepest where the piece is short; 第三轮, was 1.2 m, about 1:7.)
+    const SLOPE = 12, STEEP = 8, pads: { ring: number[]; y: number; sl: number[] }[] = [];
+    const lerp = (p: number[], q: number[], f: number) => [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
+    for (const pc of this.pieces) {
+      if (pc.median || pc.width < 0.6) continue;
+      const len = Math.hypot(pc.k1[0] - pc.k0[0], pc.k1[1] - pc.k0[1]);
+      if (len < 0.8) continue;
+      // (Both ends measured on the piece as it was, and cut after: the second end's ramp was laid on the piece already cut
+      // by the first, with the first's share of it, and the two overlapped, (425,580) 第三轮.)
+      const K0 = pc.k0, K1 = pc.k1, O0 = pc.o0, O1 = pc.o1, both = pc.first && pc.last, cut: (() => void)[] = [];
+      for (const first of [true, false]) {
+        if (first ? !pc.first : !pc.last) continue;
+        const k = first ? K0 : K1, o = first ? O0 : O1, kk = first ? K1 : K0, oo = first ? O1 : O0;
+        const dx = (k[0] - kk[0]) / len, dy = (k[1] - kk[1]) / len;
+        // Ahead: 0.4 m on, across the band; anything raised there (the next piece, a corner) and it's a joint.
+        let free = true, foot = 0;
+        for (const f of [0.15, 0.5, 0.85]) {
+          const m = lerp(k, o, f), x = m[0] + dx * 0.4, y = m[1] + dy * 0.4;
+          if (this.contains(x, y) || this.terrain.inWater(x, y) || this.terrain.deckAt(x, y)) { free = false; break; }
+          foot = Math.max(foot, this.terrain.roadSurfaceAt(x, y));
+        }
+        if (!free) continue;
+        const drop = Math.max(0.05, TOP - (foot + 0.012));
+        const r = Math.min(SLOPE * drop, len * (both ? 0.45 : 0.85));
+        if (r < STEEP * drop - 0.01) this.steepRamps++;
+        const kt = lerp(k, kk, r / len), ot = lerp(o, oo, r / len);
+        const yb = foot + 0.012;
+        this.ramps.push({ k, o, kt, ot, yb, pc, first });
+        cut.push(first ? () => { pc.k0 = kt; pc.o0 = ot; pc.first = false; } : () => { pc.k1 = kt; pc.o1 = ot; pc.last = false; });
+        const mt = lerp(kt, ot, 0.5), mb = lerp(k, o, 0.5);
+        // (The ring a few cm past the foot and the sides, so its edges don't leave a seam to stand in.)
+        const e = 0.04, nx = o[0] - k[0], ny = o[1] - k[1], nl = Math.hypot(nx, ny) || 1, sx = (nx / nl) * e, sy = (ny / nl) * e;
+        pads.push({ ring: [kt[0] - sx, kt[1] - sy, k[0] - sx + dx * e, k[1] - sy + dy * e, o[0] + sx + dx * e, o[1] + sy + dy * e, ot[0] + sx, ot[1] + sy], y: TOP, sl: [mt[0], mt[1], mb[0], mb[1], TOP, yb] });
+      }
+      for (const f of cut) f();
+    }
+    this.terrain.addPads(pads);
   }
 
   private corner(e: GraphEdge, out: boolean, t: number, offset: number, outv: number[]): number[] {
@@ -413,6 +469,54 @@ export class Pavements {
     this.gap = gap;
   }
 
+  /** The ground behind the pavements covered (WorldData.verges, 沿街不留裸地), and where each is, in 10 m squares. */
+  private verges: VergeData[] = [];
+  private readonly vergeGrid = new Map<string, number[]>();
+
+  /**
+   * The paving and lawns laid behind the pavements (scripts/lib/vergeFill.mjs): drawn with the pavements (addTo; the lawns'
+   * grass is ground.ts's), people stand on them (Terrain.addPads). Call before anything standing on them takes its height.
+   * Without them (a map made before them) nothing changes.
+   */
+  setVerges(raw: VergeRaw[] | undefined): void {
+    // (Only the raised ones, behind the pavements: those beside the lanes lie at the ground, ground.ts's.)
+    const all = vergesOf(raw);
+    // (Those at the ground beside the lanes, ground.ts's, only stood on: at their drawn level, not the bare ground's 0 —
+    // feet sank 5 cm into the paving, 第二轮 7.)
+    this.terrain.addPads(all.filter((v) => v.k === 2 || v.k === 3).map((v) => ({ ring: v.p, hl: v.hl, y: v.k === 2 ? SURFACE_Y.green : v.a ? VERGE_ASPHALT_Y : SURFACE_Y.plaza })));
+    const verges = all.filter((v) => v.k <= 1 || v.k === 4);
+    if (!verges.length) return;
+    this.verges = verges;
+    verges.forEach((v, i) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = 0; k < v.p.length; k += 2) { x0 = Math.min(x0, v.p[k]); x1 = Math.max(x1, v.p[k]); y0 = Math.min(y0, v.p[k + 1]); y1 = Math.max(y1, v.p[k + 1]); }
+      for (let gx = Math.floor(x0 / 10); gx <= Math.floor(x1 / 10); gx++) for (let gy = Math.floor(y0 / 10); gy <= Math.floor(y1 / 10); gy++) {
+        const key = `${gx},${gy}`;
+        const list = this.vergeGrid.get(key);
+        if (list) list.push(i); else this.vergeGrid.set(key, [i]);
+      }
+    });
+    this.terrain.addPads(verges.map((v) => ({ ring: v.p, hl: v.hl, y: v.k === 1 ? VERGE_Y.lawn : VERGE_Y.paving, sl: v.k === 4 && v.s ? this.rampSlope(v.s) : undefined })));
+  }
+
+  /** A ramp verge's slope (k 4): the pavements' paving level at s's first point, down to the ground at its second. */
+  private rampSlope(s: number[]): number[] {
+    return [s[0], s[1], s[2], s[3], VERGE_Y.paving, this.terrain.roadSurfaceAt(s[2], s[3]) + 0.012];
+  }
+
+  /** What covers a point behind the pavements: 0 paving, 1 lawn (paving over lawn wins), 4 a ramp, -1 neither. */
+  vergeAt(x: number, y: number): number {
+    let k = -1;
+    for (const i of this.vergeGrid.get(`${Math.floor(x / 10)},${Math.floor(y / 10)}`) ?? []) {
+      const v = this.verges[i];
+      if (v.k === 1 && k >= 1) continue;
+      if (!inFlatRing(x, y, v.p) || v.hl?.some((h) => inFlatRing(x, y, h))) continue;
+      if (v.k === 0) return 0;
+      if (v.k === 4 || k < 0) k = v.k;
+    }
+    return k;
+  }
+
   /** The street trees (WorldData.trees): those on a pavement get a tree pit. */
   setTrees(trees: number[]): void {
     this.trees = trees;
@@ -508,9 +612,75 @@ export class Pavements {
         b.quad(v3(t0a[0], t0a[1], TOP + 0.004), v3(t0b[0], t0b[1], TOP + 0.004), v3(t1b[0], t1b[1], TOP + 0.004), v3(t1a[0], t1a[1], TOP + 0.004), TINT.tactile, UP);
         paveSurf(t1a, t1b, pc.o0, pc.o1, pc.width - 0.9, pc.width);
       } else paveSurf(ki0, ki1, pc.o0, pc.o1, KERB, pc.width);
-      // The back edge steps down to the ground.
+      // The back edge steps down to the ground; not where paving runs on behind it, only to the lawn where a lawn does
+      // (WorldData.verges: in metre lengths, each as what lies 0.3 m behind its middle).
       const away = toRoad.clone().negate();
-      b.quad(v3(pc.o0[0], pc.o0[1], 0), v3(pc.o1[0], pc.o1[1], 0), v3(pc.o1[0], pc.o1[1], TOP), v3(pc.o0[0], pc.o0[1], TOP), TINT.back, away, kerbSurf(su0, su1, 0, TOP));
+      if (!this.verges.length) b.quad(v3(pc.o0[0], pc.o0[1], 0), v3(pc.o1[0], pc.o1[1], 0), v3(pc.o1[0], pc.o1[1], TOP), v3(pc.o0[0], pc.o0[1], TOP), TINT.back, away, kerbSurf(su0, su1, 0, TOP));
+      else {
+        const n = Math.max(1, Math.round(len)), ax = away.x, ay = -away.z;
+        // (Metres alike in a row drawn as one: a face a metre long each doubled the pavements' triangles, 第三轮.)
+        const kinds: number[] = [];
+        for (let i = 0; i < n; i++) { const p = lerp2(pc.o0, pc.o1, i / n), q = lerp2(pc.o0, pc.o1, (i + 1) / n); kinds.push(this.vergeAt((p[0] + q[0]) / 2 + ax * 0.3, (p[1] + q[1]) / 2 + ay * 0.3)); }
+        for (let i0 = 0; i0 < n;) {
+          let i1 = i0 + 1;
+          while (i1 < n && kinds[i1] === kinds[i0]) i1++;
+          const k = kinds[i0], p = lerp2(pc.o0, pc.o1, i0 / n), q = lerp2(pc.o0, pc.o1, i1 / n);
+          const ua = su0 + ((su1 - su0) * i0) / n, ub = su0 + ((su1 - su0) * i1) / n;
+          i0 = i1;
+          if (k === 0 || k === 4) continue;
+          if (k === 1) {
+            // A lawn behind: a row of kerbstones along it at the pavement's level, their face down to the grass.
+            const p2 = [p[0] + ax * VERGE_KERB, p[1] + ay * VERGE_KERB], q2 = [q[0] + ax * VERGE_KERB, q[1] + ay * VERGE_KERB];
+            b.quad(v3(p[0], p[1], TOP), v3(q[0], q[1], TOP), v3(q2[0], q2[1], TOP), v3(p2[0], p2[1], TOP), TINT.kerb, UP, kerbSurf(ua, ub, 0, VERGE_KERB));
+            b.quad(v3(p2[0], p2[1], VERGE_Y.lawn), v3(q2[0], q2[1], VERGE_Y.lawn), v3(q2[0], q2[1], TOP), v3(p2[0], p2[1], TOP), TINT.face, away, kerbSurf(ua, ub, VERGE_Y.lawn, TOP));
+            continue;
+          }
+          b.quad(v3(p[0], p[1], 0), v3(q[0], q[1], 0), v3(q[0], q[1], TOP), v3(p[0], p[1], TOP), TINT.back, away, kerbSurf(ua, ub, 0, TOP));
+        }
+      }
+    }
+    // The paving behind the pavements (WorldData.verges), and its faces and the lawns' down to what lies beyond.
+    for (const v of this.verges) {
+      let cx = 0, cy = 0;
+      for (let i = 0; i < v.p.length; i += 2) { cx += v.p[i]; cy += v.p[i + 1]; }
+      const b = at(cx / (v.p.length / 2), cy / (v.p.length / 2));
+      if (v.k === 4) {
+        // A ramp behind a pavement's ramped end: the paving sloping down with it (a fan, each corner at its height).
+        if (!v.s) continue;
+        const sl = this.rampSlope(v.s), dx = sl[2] - sl[0], dy = sl[3] - sl[1], l2 = dx * dx + dy * dy || 1;
+        const hAt = (x: number, y: number) => sl[4] + (sl[5] - sl[4]) * Math.max(0, Math.min(1, ((x - sl[0]) * dx + (y - sl[1]) * dy) / l2));
+        const P = (i: number) => v3(v.p[i], v.p[i + 1], hAt(v.p[i], v.p[i + 1]));
+        // (Map metres as addFlatPolygon lays the flat paving beside it, so the joints run on across: 第三轮, was / BAY both ways.)
+        const uv = (i: number): [number, number] => [v.p[i] / SIDEWALK_BAY, v.p[i + 1]];
+        for (let i = 2; i + 3 < v.p.length; i += 2) {
+          const n = new THREE.Vector3().subVectors(P(i), P(0)).cross(new THREE.Vector3().subVectors(P(i + 2), P(0))).normalize();
+          if (n.y < 0) n.negate();
+          b.tri(P(0), P(i), P(i + 2), TINT.paving, n, { kind: Facade.Sidewalk, seed: 3, uv: [uv(0), uv(i), uv(i + 2)] });
+        }
+        continue;
+      }
+      const top = v.k === 0 ? VERGE_Y.paving : VERGE_Y.lawn;
+      if (v.k === 0) addFlatPolygon(b, v.p, v.hl, top, TINT.paving, { kind: Facade.Sidewalk, seed: 3, scale: SIDEWALK_BAY });
+      for (const [ring, codes] of [[v.p, v.e], ...(v.hl ?? []).map((h, i) => [h, v.he?.[i] ?? ''] as const)] as const) {
+        for (let i = 0; i < ring.length; i += 2) {
+          const code = +codes[i / 2];
+          if (!code) continue;
+          const j = (i + 2) % ring.length, ax = ring[i], ay = ring[i + 1], bx = ring[j], by = ring[j + 1], L = Math.hypot(bx - ax, by - ay);
+          if (L < 0.01) continue;
+          // (The rings run with their ground on the left: out is to the right.)
+          const lo = code === 1 ? VERGE_Y.lawn : 0, out = v3(by - ay, -(bx - ax)).normalize();
+          const u0 = ((ax * 0.37 + ay * 0.61) % 13) / STONE_BAY * 0.5, u1 = u0 + L / STONE_BAY * 0.5;
+          const stone = (v0: number, v1: number): Surface => ({ kind: Facade.Stone, seed: 7, uv: [[u0, v0 + 3], [u1, v0 + 3], [u1, v1 + 3], [u0, v1 + 3]] });
+          let fa = [ax, ay], fb = [bx, by];
+          if (code === 1) {
+            // Paving meeting a lawn: kerbstones along the lawn's edge, as behind the pavements.
+            const nx = (by - ay) / L, ny = -(bx - ax) / L;
+            fa = [ax + nx * VERGE_KERB, ay + ny * VERGE_KERB]; fb = [bx + nx * VERGE_KERB, by + ny * VERGE_KERB];
+            b.quad(v3(ax, ay, top), v3(bx, by, top), v3(fb[0], fb[1], top), v3(fa[0], fa[1], top), TINT.kerb, UP, stone(0, VERGE_KERB));
+          }
+          b.quad(v3(fa[0], fa[1], lo), v3(fb[0], fb[1], lo), v3(fb[0], fb[1], top), v3(fa[0], fa[1], top), v.k === 0 && code === 2 ? TINT.back : TINT.face, out, stone(lo, top));
+        }
+      }
     }
     // Ends of runs: a short face from the road up to the paving (both ends; inner joints are hidden under the next piece).
     for (const pc of drawn) {
@@ -521,6 +691,44 @@ export class Pavements {
         b.quad(v3(k[0], k[1], TOP - 0.07), v3(o[0], o[1], TOP - 0.07), v3(o[0], o[1], TOP), v3(k[0], k[1], TOP), TINT.face, dir);
         b.quad(v3(k[0], k[1], 0.05), v3(o[0], o[1], 0.05), v3(o[0], o[1], TOP - 0.07), v3(k[0], k[1], TOP - 0.07), TINT.faceFoot, dir);
       }
+    }
+    // The ramps at the free ends: the paving sloping down to what is ahead, the kerbstone's top with it, and the two
+    // triangles under the slope's sides closed (down to the road on the kerb side; on the back only where nothing is
+    // behind: a ramp verge there carries on down beside it).
+    // (第三轮: the slope in the piece's own paving, kerbstones and tint, its joints carried on from the piece's (u along
+    // it in bays, v across in metres from the kerb), the kerbstones' row sloping down along the side with it, and where
+    // the pavement has a tactile strip a row of warning tiles across the top, where the strip meets it, as built.)
+    for (const r of this.ramps) {
+      const b = at(r.k[0], r.k[1]);
+      const L = Math.hypot(r.kt[0] - r.k[0], r.kt[1] - r.k[1]), W = Math.hypot(r.o[0] - r.k[0], r.o[1] - r.k[1]);
+      let uTop = ((r.k[0] * 0.37 + r.k[1] * 0.61) % 13) / SIDEWALK_BAY, uFoot = uTop + L / SIDEWALK_BAY;
+      if (r.pc) {
+        const pc = r.pc, u0 = ((pc.k0[0] * 0.37 + pc.k0[1] * 0.61) % 13) / SIDEWALK_BAY, plen = Math.hypot(pc.k1[0] - pc.k0[0], pc.k1[1] - pc.k0[1]);
+        uTop = r.first ? u0 : u0 + plen / SIDEWALK_BAY;
+        uFoot = r.first ? uTop - L / SIDEWALK_BAY : uTop + L / SIDEWALK_BAY;
+      }
+      const kf = Math.min(1, KERB / (W || 1));
+      const ki = lerp2(r.k, r.o, kf), kit = lerp2(r.kt, r.ot, kf);
+      const kt = v3(r.kt[0], r.kt[1], TOP), ot = v3(r.ot[0], r.ot[1], TOP), kb = v3(r.k[0], r.k[1], r.yb), ob = v3(r.o[0], r.o[1], r.yb);
+      const kiT = v3(kit[0], kit[1], TOP), kiB = v3(ki[0], ki[1], r.yb);
+      const n = new THREE.Vector3().subVectors(kb, kt).cross(new THREE.Vector3().subVectors(ot, kt)).normalize();
+      if (n.y < 0) n.negate();
+      const sTop = uTop * (SIDEWALK_BAY / STONE_BAY) * 0.5, sFoot = uFoot * (SIDEWALK_BAY / STONE_BAY) * 0.5;
+      b.quad(kt, kb, kiB, kiT, TINT.kerb, n, { kind: Facade.Stone, seed: 7, uv: [[sTop, 3], [sFoot, 3], [sFoot, KERB + 3], [sTop, KERB + 3]] });
+      b.quad(kiT, kiB, ob, ot, TINT.paving, n, { kind: Facade.Sidewalk, seed: 3, uv: [[uTop, KERB], [uFoot, KERB], [uFoot, W], [uTop, W]] });
+      if (W >= 2.4 && r.pc) {
+        // The warning row on the flat, 0.4 m deep, just short of the slope.
+        const pc = r.pc, far = r.first ? pc.k1 : pc.k0, farO = r.first ? pc.o1 : pc.o0, plen = Math.hypot(far[0] - r.kt[0], far[1] - r.kt[1]);
+        const f = Math.min(0.4, plen * 0.5) / (plen || 1), a = lerp2(r.kt, far, f), c = lerp2(r.ot, farO, f);
+        const p0 = lerp2(r.kt, r.ot, kf), p1 = lerp2(a, c, kf), h = TOP + 0.005;
+        b.quad(v3(p0[0], p0[1], h), v3(p1[0], p1[1], h), v3(c[0], c[1], h), v3(r.ot[0], r.ot[1], h), TINT.tactile, UP);
+      }
+      const out = v3(r.k[0] - r.o[0], r.k[1] - r.o[1]).normalize();
+      const road = this.terrain.roadSurfaceAt(r.kt[0] + (r.k[0] - r.o[0]) * 0.1, r.kt[1] + (r.k[1] - r.o[1]) * 0.1);
+      if (TOP > road + 0.02) b.tri(v3(r.kt[0], r.kt[1], road), kb, kt, TINT.faceFoot, out);
+      const bx = r.ot[0] + (r.o[0] - r.k[0]) / (W || 1) * 0.3 + (r.o[0] - r.ot[0]) * 0.5, by = r.ot[1] + (r.o[1] - r.k[1]) / (W || 1) * 0.3 + (r.o[1] - r.ot[1]) * 0.5;
+      const behind = this.vergeAt(bx, by);
+      if (behind !== 4 && behind !== 0) b.tri(v3(r.ot[0], r.ot[1], behind === 1 ? VERGE_Y.lawn : 0), ot, ob, TINT.back, out.clone().negate());
     }
     for (const ring of this.corners) {
       const n = ring.length / 2;
@@ -572,4 +780,14 @@ export class Pavements {
     console.info(`[pavements] ${this.pieces.length} pieces, ${this.corners.length} corners, ${pits} tree pits, ${triangles} triangles`);
     return triangles;
   }
+}
+
+/** Whether (x, y) is inside a flat ring [x, y, ...] (even-odd). */
+function inFlatRing(x: number, y: number, p: ArrayLike<number>): boolean {
+  let inside = false;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }

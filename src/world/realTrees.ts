@@ -4,6 +4,29 @@ import { withLampLight } from './lampLight';
 import { PBR } from './shading';
 import { TreeKind } from './types';
 import { REAL_LAYERS, unrollLights } from './realLook';
+import { WIND_GLSL, WIND_SWAY, windUniforms } from './wind';
+
+/** The crowns sway with the wind (wind.ts) out to this many metres from the eye; the stand-ins take over at 70. */
+const TREE_SWAY_REACH = 62;
+/** Their shadows sway only in the near shadow map (main.ts NEAR_SHADOW_REACH 25 m), to this far (?rshsway=0: not at all). */
+const SHADOW_SWAY_REACH = 22;
+const SHADOW_SWAY = typeof location === 'undefined' || new URLSearchParams(location.search).get('rshsway') !== '0';
+/**
+ * The wind on a tree's vertex (GLSL, at begin_vertex, after WIND_GLSL and WIND_SWAY): the world-space sway turned back
+ * into the instance's own space (a turn and an even scale), a willow's shoot by how far below its hold (bark.x on a
+ * leaf card) and each card's phase (bark.y). Opens an `if`: the old sway follows as its `else` where wanted.
+ */
+const TREE_WIND_GLSL = `
+      if ( uWindOn > 0.0 ) {
+        #ifdef USE_INSTANCING
+          mat4 treeM = modelMatrix * instanceMatrix;
+        #else
+          mat4 treeM = modelMatrix;
+        #endif
+        mat3 treeR = mat3( treeM );
+        vec3 windW = windSway( treeM[ 3 ].xyz, transformed, bark.z < -0.5 ? bark.x : 0.0, bark.y );
+        transformed += transpose( treeR ) * windW / max( dot( treeR[ 0 ], treeR[ 0 ] ), 1e-4 );
+      }`;
 
 // The trees under ?real=1 (layer 3; ISSUES B192, the third round 11-26: the trees alone). A tree is grown as a tree:
 // a tapering trunk, bent above the two metres things hit, with a flared foot, forking into limbs, the limbs into
@@ -106,12 +129,13 @@ class Out {
 
   get tris(): number { return this.pos.length / 9; }
 
-  leaf(p: THREE.Vector3, n: THREE.Vector3, tint: THREE.Color, u: number, v: number): void {
+  /** `hang`: metres below where the card hangs from (a willow's shoot, the wind's pendulum; 0 elsewhere); `seed` its own phase. */
+  leaf(p: THREE.Vector3, n: THREE.Vector3, tint: THREE.Color, u: number, v: number, hang = 0, seed = 0): void {
     this.pos.push(p.x, p.y, p.z);
     this.nor.push(n.x, n.y, n.z);
     this.col.push(tint.r, tint.g, tint.b);
     this.uv.push(u, v);
-    this.bark.push(0, 0, -1);
+    this.bark.push(hang, seed, -1);
   }
 
   wood(p: THREE.Vector3, n: THREE.Vector3, shade: number, u: number, v: number, kind: number): void {
@@ -349,7 +373,10 @@ function grow(spec: Spec): THREE.BufferGeometry {
         return { q, nn, c: tint.clone(), u: sa < 0 ? u0 : u1, v: sb < 0 ? v0 : v1 };
       };
       const c00 = corner(-1, -1), c10 = corner(1, -1), c01 = corner(-1, 1), c11 = corner(1, 1);
-      for (const c of [c00, c10, c11, c00, c11, c01]) out.leaf(c.q, c.nn, c.c, c.u, c.v);
+      // (For the wind, wind.ts WIND_SWAY: how far below its hold each corner of a hanging card is, and the card's own
+      // phase, from where it is, not the dice: the tree's shape stays as it was.)
+      const seed = ((Math.sin(p.x * 12.9898 + p.y * 4.1414 + p.z * 78.233) * 43758.5453) % 1 + 1) % 1 * 6.283;
+      for (const c of [c00, c10, c11, c00, c11, c01]) out.leaf(c.q, c.nn, c.c, c.u, c.v, l.hang ? Math.max(0, p.y - c.q.y) : 0, seed);
     }
   });
   return out.geometry();
@@ -507,7 +534,13 @@ vec3 farSun( vec3 crownN, vec3 L, vec3 Vv ) {
 	vec3 leaf = mix( LEAF_THROUGH, vec3( 1.0 ), smoothstep( -0.6, 0.6, toSun ) ) * 0.5;
 	return mix( vec3( max( crown * 0.7 + 0.3, 0.0 ) ), leaf * 2.0, LEAF_OWN ) * occ * 1.45;
 }`;
-const LEAF_FILL = 'directionalLights[ 0 ].color * RECIPROCAL_PI * 0.13';
+/**
+ * The light a crown's shaded side still gets (sky and the sunlit ground under it), as a share of the sun's (B274):
+ * 0.13 left the inside and the far side of a crown near black against a bright sky (base2 day-plaza (28,28,22)); in a
+ * photograph the shaded side of a camphor or plane is a dark green, a fifth of the lit side. `?rleaffill`; `?rcrown=0` as before.
+ */
+const LEAF_FILL_K = (() => { const p = new URLSearchParams(typeof location === 'undefined' ? '' : location.search); return p.has('rleaffill') ? Number(p.get('rleaffill')) : p.get('rcrown') === '0' ? 0.13 : 0.26; })();
+const LEAF_FILL = `directionalLights[ 0 ].color * RECIPROCAL_PI * ${LEAF_FILL_K.toFixed(3)}`;
 /**
  * GLSL: looking towards the sun, a crown's thin edge glows with the light through it (the shadow map has the whole
  * near side in the far side's shade, so this is not the sun's light but added). `crownN`, `Vv` as above.
@@ -623,12 +656,14 @@ function leafCards(anisotropy: number, time: { value: number }, lamp: number, ke
       shader.uniforms.uScanCamphor = scan('barkCamphor', anisotropy);
     }
     withLampLight(shader, 0.9, lamp);
+    Object.assign(shader.uniforms, windUniforms());
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;\nattribute vec3 bark;\nvarying vec3 vBark;\nvarying float vTreeY;')
+      .replace('#include <common>', `#include <common>\nuniform float uTime;\nattribute vec3 bark;\nvarying vec3 vBark;\nvarying float vTreeY;${WIND_GLSL}${WIND_SWAY(TREE_SWAY_REACH)}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
       vBark = bark;
       vTreeY = position.y;
-      {
+      ${TREE_WIND_GLSL}
+      else {
         #ifdef USE_INSTANCING
           vec3 treeAt = instanceMatrix[3].xyz;
         #else
@@ -739,11 +774,19 @@ export function realTreeDepth(): THREE.MeshDepthMaterial {
   if (depth) return depth;
   depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: realTreeMaterial(1, { value: 0 }, 0).map, alphaTest: 0.35, side: THREE.DoubleSide });
   depth.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, windUniforms());
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 bark;\nvarying vec3 vLeafSun;')
+      .replace('#include <common>', `#include <common>\nattribute vec3 bark;\nvarying vec3 vLeafSun;${WIND_GLSL}${WIND_SWAY(SHADOW_SWAY_REACH)}`)
+      // (B273: the shadows sway with the crowns, ?rshsway=0 still; the near shadow map only (25 m round the eye, a
+      // texel 2.4 cm), faded out by 22 m: in the far map a texel is as wide as the sway and the leaves' shadows would
+      // only be cut anew every frame. The holes are reckoned from where the leaf stands still (preSway), or the
+      // pattern of sun flecks would slide about inside the crown, as the user saw on 11-26.)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      vec3 preSway = transformed;
+      ${SHADOW_SWAY ? TREE_WIND_GLSL : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>
       {
-        vec4 leafWorld = vec4( transformed, 1.0 );
+        vec4 leafWorld = vec4( preSway, 1.0 );
         #ifdef USE_INSTANCING
           leafWorld = instanceMatrix * leafWorld;
         #endif

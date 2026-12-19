@@ -12,6 +12,7 @@
 //     `vite preview`, or the deployed site), for before/after pictures of a change (ISSUES F21).
 //     MAP: shoot this copy of the map instead of public/data/suzhou-mini.json (served in its place; public is not
 //     touched), e.g. one try-step.mjs made (ISSUES T72).
+//     CLOCKS: game times for the shots in turn (HH:MM,HH:MM,…), set before each shot; use with QUERY=…&timestop.
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -74,7 +75,7 @@ await server?.listen();
 const base = process.env.URL ?? server.resolvedUrls.local[0];
 const { chrome, profile, close: closeChrome } = launchChrome('suzhou-shot-', [
   '--headless=new', '--remote-debugging-port=0', '--no-first-run',
-  ...gpuFlags(), `--window-size=${W},${H}`, 'about:blank',
+  ...gpuFlags(), `--window-size=${W},${H}`, ...(process.env.CHROME_FLAGS ?? '').split(/\s+/).filter(Boolean), 'about:blank',
 ]);
 try {
   let port;
@@ -118,9 +119,21 @@ try {
     }
   }
   // EVAL (env): an expression evaluated once the town is up, its value printed (counts of things, positions).
+  // CPUPROFILE (env): a file for the main thread's CPU profile taken while EVAL runs (which function the time goes
+  // to; open it in DevTools' Performance panel, or sum self time by function; ISSUES F26).
+  if (process.env.CPUPROFILE) {
+    await send('Profiler.enable');
+    await send('Profiler.setSamplingInterval', { interval: 250 });
+    await send('Profiler.start');
+  }
   if (process.env.EVAL) console.log(JSON.stringify(await evaluate(process.env.EVAL)));
-  for (const s of shots) {
+  if (process.env.CPUPROFILE) writeFileSync(process.env.CPUPROFILE, JSON.stringify((await send('Profiler.stop')).profile));
+  // CLOCKS (env): game times for the shots in turn, HH:MM or minutes, comma-separated (with ?timestop): each shot at
+  // its own time, so a set can match an older one that was taken with the clock running (ISSUES B276).
+  const clocks = (process.env.CLOCKS ?? '').split(',').filter(Boolean).map((c) => (c.includes(':') ? +c.split(':')[0] * 60 + +c.split(':')[1] : +c));
+  for (const [si, s] of shots.entries()) {
     const [x, y, h] = s.eye, [tx, ty, th] = s.at;
+    if (clocks[si] !== undefined) await evaluate(`window.__game.clock.minutes = ${clocks[si]}`);
     await evaluate(`(() => { const g = window.__game; g.player.teleport(${x}, ${y}); g.traffic.reset?.(); g.crowd.reset?.(); })()`);
     // A shot named for the rower ("…rower…"): 平江河's first tour boat put under way at the point looked at (B240).
     if (s.name.includes('rower')) await evaluate(`window.__game.boats.showTourAt?.(${tx}, ${ty}, ${x}, ${y})`);
@@ -129,6 +142,9 @@ try {
       await evaluate(`(() => { const c = window.__game.camera; c.position.set(${x}, ${h}, ${-y}); c.lookAt(${tx}, ${th}, ${-ty}); })()`);
       await sleep(500);
     }
+    // (The street cube drawn whole from the camera's place before the shot, ISSUES B271 复修: it draws a face every few
+    // frames and skips every other, so at 2560 a slow machine could catch it half new, half from the spot before.)
+    await evaluate(`(async () => { const g = window.__game; if (g.streetCube) for (let i = 0; i < 6; i++) g.streetCube.step(g.renderer, g.scene, g.camera, true); for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame); })()`);
     const { data } = await send('Page.captureScreenshot', { format: 'png' });
     const file = join(OUT, `${s.name}.png`);
     writeFileSync(file, Buffer.from(data, 'base64'));

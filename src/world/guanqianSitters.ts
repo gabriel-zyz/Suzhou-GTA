@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { WorldData } from './types';
 import type { Terrain } from './terrain';
 import { Amenity } from './amenities';
+import { RAIN } from './weather';
+import { FX_ON } from './waterFx';
 import { BODY } from '../people/body';
 import { CHARACTERS, isMinor } from '../people/characters';
 import { DRIVING_CAB, LONERS, randomLook, type FigureBatch, type Look, type Pose } from '../people/figures';
@@ -58,11 +60,12 @@ function mulberry(seed: number): () => number {
 
 interface Sitter { look: Look; pose: Pose; x: number; yaw: number; sway: number }
 /** `face`: the way the sitters look (map radians); 平江路's sit with their backs to the river. */
-interface Bench { x: number; y: number; z: number; face: number; spell: number; sitters: Sitter[]; len?: number }
+interface Bench { x: number; y: number; z: number; face: number; spell: number; sitters: Sitter[]; len?: number; rain?: boolean }
 
 export class GuanqianSitters {
   private readonly benches: Bench[] = [];
   private readonly standers: Standers[] = [];
+  private readonly ahead = new THREE.Vector3();
   private readonly base = new THREE.Matrix4();
   private readonly local = new THREE.Matrix4();
   private readonly turn = new THREE.Matrix4();
@@ -135,10 +138,14 @@ export class GuanqianSitters {
     }
   }
 
-  private roll(b: Bench, spell: number, minutes: number): void {
+  private roll(b: Bench, spell: number, minutes: number, rain: boolean): void {
     b.spell = spell;
+    b.rain = rain;
     const rng = mulberry(Math.floor(b.x * 73.1) * 9973 + Math.floor(b.y * 37.7) * 131 + spell * 7919);
     b.sitters = [];
+    // (B271 ⑪: no one sits on an open bench in the rain; all these are out in the open, 平江路's stones by the water,
+    // 观前街's benches, 玄妙观's tree rings. Who was sitting when it began gets up while the bench is out of sight.)
+    if (rain) return;
     if (rng() >= busy(minutes)) return;
     const two = rng() < 0.4 && (b.len === undefined || b.len >= 2);
     // (Clear of the arm rests at ±0.8 m: a body is some 0.3 m to its elbow, B233 blind look. On 平江路's longer stone
@@ -157,11 +164,20 @@ export class GuanqianSitters {
     }
   }
 
-  frame(eye: THREE.Vector3, minutes: number, t: number, figures: FigureBatch): void {
+  /**
+   * `view` (B271 ⑪): with it a bench behind the camera counts as out of sight too, not only one REROLL off, so the
+   * benches round the player empty soon after the rain begins once they look away.
+   */
+  frame(eye: THREE.Vector3, minutes: number, t: number, figures: FigureBatch, view?: THREE.Camera): void {
     const spell = Math.floor(minutes / SPELL);
+    const rain = FX_ON.rainSit && RAIN.value > 0.05;
+    if (view) view.getWorldDirection(this.ahead);
     for (const b of this.benches) {
       const d = Math.hypot(b.x - eye.x, -b.y - eye.z);
-      if (b.spell < 0 || (b.spell !== spell && d > REROLL)) this.roll(b, spell, minutes);
+      const behind = !!view && d > 6 && (this.ahead.x * (b.x - eye.x) + this.ahead.z * (-b.y - eye.z)) < 0;
+      // (Behind the camera counts only when the rain has come or gone; the spells change as they always did.)
+      const turned = (b.rain ?? false) !== rain;
+      if (b.spell < 0 || (b.spell !== spell && d > REROLL) || (turned && (d > REROLL || behind))) this.roll(b, spell, minutes, rain);
       if (d > DRAW || !b.sitters.length) continue;
       this.base.makeRotationY(Math.PI / 2 + b.face).setPosition(b.x, b.z, -b.y);
       for (const s of b.sitters) {

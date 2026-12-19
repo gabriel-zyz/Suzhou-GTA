@@ -3898,7 +3898,7 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
     hud.setHelpMode('metro');
     const metroKeys = [...helpEl.querySelectorAll('kbd')].map((k) => k.textContent);
     if (!titles().includes('地铁') || titles().includes('走路') || metroKeys.includes('T') ||
-        !['M', 'V', 'C', 'Q', 'W'].every((key) => metroKeys.includes(key))) bad.push(`地铁里 H 弹出的是 ${titles()}，按键 ${metroKeys}`);
+        !['M', 'V', 'C', 'W'].every((key) => metroKeys.includes(key))) bad.push(`地铁里 H 弹出的是 ${titles()}，按键 ${metroKeys}`);
     hud.toggleHelp('foot');
     if (hud.helpShown) bad.push('再按 H 没收起来');
     // The pause menu: up, the same Esc doesn't shut it, settings take and are kept.
@@ -4488,15 +4488,21 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       info.push(`22:00 出生点附近路灯光圈 ${g.lampPools.mesh.count} 个`);
       // B125: a town's night sky isn't black, and the road between two street lamps still takes their light.
       const sky22 = light.at(299, 22 * 60), top22 = sky22.top.clone(), horizon22 = sky22.horizon.clone();
-      if (top22.b < 0.008 || horizon22.r < 0.03) bad.push(`22:00 天顶 #${top22.getHexString()}、地平线 #${horizon22.getHexString()}，城里的夜空不该是黑的`);
-      const heads = (g.props.heads as { x: number; y: number }[]).filter((h) => Math.hypot(h.x - g.camera.position.x, h.y + g.camera.position.z) < 300);
+      // (B274: the night sky darker, as photographed: thresholds 0.008 / 0.03 → 0.005 / 0.015; still not black.)
+      if (top22.b < 0.005 || horizon22.r < 0.015) bad.push(`22:00 天顶 #${top22.getHexString()}、地平线 #${horizon22.getHexString()}，城里的夜空不该是黑的`);
+      const heads = (g.props.heads as { x: number; y: number; key: string }[]).filter((h) => Math.hypot(h.x - g.camera.position.x, h.y + g.camera.position.z) < 300);
       let gaps = 0, dark = 0;
       for (let i = 0; i < heads.length && gaps < 40; i++) {
         for (let j = i + 1; j < heads.length; j++) {
           const d = Math.hypot(heads[i].x - heads[j].x, heads[i].y - heads[j].y);
           if (d < 24 || d > 36) continue;
           gaps++;
-          if (g.lampLight.groundAt((heads[i].x + heads[j].x) / 2, (heads[i].y + heads[j].y) / 2) < 0.1) dark++;
+          // (B274: the floor between lamps taken down, 0.22 → 0.1, to read as a real night street, bright under the heads and
+          // dark between; the midpoint must still take some of their light, 0.1 → 0.04, not none. B275: between two of a
+          // road's tall street lamps 0.08 again, a main road lit evenly lamp to lamp; 0.04 stays for the lanterns.)
+          const tallPair = heads[i].key.startsWith('lamp:') && heads[j].key.startsWith('lamp:');
+          const mx = (heads[i].x + heads[j].x) / 2, my = (heads[i].y + heads[j].y) / 2;
+          if ((tallPair ? g.lampLight.roadAt(mx, my) : g.lampLight.groundAt(mx, my)) < (tallPair ? 0.08 : 0.04)) dark++;
           break;
         }
       }
@@ -4611,6 +4617,17 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
   // B82：雨天的细节。下雨街上人少、骑车的少、车慢；房子里、屋檐下、桥下不下雨，露天下；雨夜招牌在地上有倒影，干的时候没有。
   await check('rain-details', () => {
     const bad: string[] = [], info: string[] = [], random = Math.random;
+    // The street cube the wet ground, the puddles, the glass and the paint mirror: its six cameras each looking its own
+    // way (B271 复修: never turned, all six looked north and a puddle mirrored whatever lay north, black under a roof).
+    {
+      const cube = (g.streetCube as { rig?: THREE.Object3D } | null)?.rig;
+      if (cube) {
+        const dirs = cube.children.map((c) => (c as THREE.Camera).getWorldDirection(new THREE.Vector3()));
+        let same = 0;
+        for (let i = 0; i < dirs.length; i++) for (let j = i + 1; j < dirs.length; j++) if (dirs[i].dot(dirs[j]) > 0.5) same++;
+        if (same) bad.push(`街景立方图六个相机有 ${same} 对朝同一方向（倒影会映错方向）`);
+      }
+    }
     const DT = 1 / 20, [, px, py] = SPOTS[6];
     const camera = new THREE.PerspectiveCamera(60, 1.6, 0.3, 2000);
     const run = (rain: number) => {
@@ -4649,6 +4666,52 @@ export async function runChecks(g: Game, only?: string[]): Promise<CheckResult[]
       // (0.2 m/s of slack: after a full run the two came out 6.0 and 6.1 twice, alone it passes; what ran before still
       // leaks into the runs. A rain that speeds traffic up by more than that is still caught. The user, 11-28, ISSUES T70.)
       if (!(wet.speed < dry.speed + 0.2)) bad.push('大雨时车没慢下来');
+      // 行人脚下的软影真画得出来（P9 复发，B270：贴图换过一回之后整片透明，摆得对却看不见）：大雨里离临顿路这点最近的
+      // 八个人，只留影子、藏起人身，斜上方各渲染一次有影和无影，最明显的那个影子中间要比地面暗一成半以上。
+      const fb = g.figures as unknown as { group: THREE.Group; blob: THREE.InstancedMesh };
+      if (fb.blob.count === 0) bad.push('大雨里临顿路一个行人脚下的影子都没摆');
+      else {
+        // (The eight nearest, the best of them: one may stand in a shop, under an awning or behind a car.)
+        const m = new THREE.Matrix4(), near: THREE.Vector3[] = [];
+        for (let i = 0; i < fb.blob.count; i++) {
+          fb.blob.getMatrixAt(i, m);
+          near.push(new THREE.Vector3().setFromMatrixPosition(m));
+        }
+        near.sort((a, b) => Math.hypot(a.x - px, a.z + py) - Math.hypot(b.x - px, b.z + py));
+        const eye = new THREE.PerspectiveCamera(30, 1, 0.1, 100), rt = new THREE.WebGLRenderTarget(64, 64, { depthBuffer: true });
+        const shown = fb.group.children.filter((o) => o !== fb.blob && o.visible);
+        const shot = () => {
+          g.renderer.setRenderTarget(rt);
+          g.renderer.render(g.scene, eye);
+          const px8 = new Uint8Array(16 * 16 * 4);
+          g.renderer.readRenderTargetPixels(rt, 24, 24, 16, 16, px8);
+          g.renderer.setRenderTarget(null);
+          let sum = 0;
+          for (let i = 0; i < px8.length; i += 4) sum += px8[i] * 0.2126 + px8[i + 1] * 0.7152 + px8[i + 2] * 0.0722;
+          return sum / 256;
+        };
+        let best = { on: 0, off: 0, k: Infinity };
+        try {
+          for (const o of shown) o.visible = false;
+          g.scene.updateMatrixWorld();
+          for (const p of near.slice(0, 8)) {
+            eye.position.set(p.x + 1.5, p.y + 2.5, p.z + 1.5);
+            eye.lookAt(p);
+            eye.updateMatrixWorld();
+            fb.blob.visible = true;
+            const on = shot();
+            fb.blob.visible = false;
+            const off = shot();
+            if (off > 0 && on / off < best.k) best = { on, off, k: on / off };
+          }
+          info.push(`行人脚下的影子：最近 ${Math.min(8, near.length)} 人里最明显的有影 ${best.on.toFixed(0)}、无影 ${best.off.toFixed(0)}`);
+          if (!(best.k < 0.85)) bad.push(`行人脚下的影子画不出来或太淡：最近 ${Math.min(8, near.length)} 人里最明显的中间有影 ${best.on.toFixed(0)}、无影 ${best.off.toFixed(0)}（要暗一成半以上）`);
+        } finally {
+          for (const o of shown) o.visible = true;
+          fb.blob.visible = fb.blob.count > 0;
+          rt.dispose();
+        }
+      }
     } finally {
       Math.random = random;
       RAIN.value = 0;

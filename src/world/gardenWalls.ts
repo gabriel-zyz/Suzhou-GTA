@@ -5,6 +5,7 @@ import { yiyuanTrim, yiyuanWallRuns } from './yiyuan';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
 import { NO_DIRT, WALL_TOP, wallTopCode } from './realWalls';
 import { SCENIC, scenicGatesOf } from './scenicGates';
+import { BoxGrid } from './boxGrid';
 
 // The classical gardens' enclosing walls (园墙): whitewashed, under a coping of
 // small grey tiles, pierced every few metres by lattice windows (漏窗) you can
@@ -178,22 +179,40 @@ export function isMoonGate(width: number, main: boolean): boolean {
 // museum's when its middle is within 5 m of a museum footprint and more than 8 m from any other building.
 const MUSEUM_WALL_WHITE = new THREE.Color('#ecebe6');
 const MUSEUM_WALL_STONE = new THREE.Color('#656c73');
+const museumWallTests = new WeakMap<WorldData, { n: number; test: (ax: number, ay: number, bx: number, by: number) => boolean }>();
 function museumWallTest(world: WorldData): (ax: number, ay: number, bx: number, by: number) => boolean {
-  const near = (x: number, y: number, museum: boolean, r: number) => world.buildings.some((bd) => {
-    if ((bd.s === BuildingStyle.Museum) !== museum) return false;
-    const q = bd.p;
-    for (let k = 0; k < q.length; k += 2) {
-      const x0 = q[k], y0 = q[k + 1], x1 = q[(k + 2) % q.length], y1 = q[(k + 3) % q.length];
-      const dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy || 1;
-      const tt = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L2));
-      if (Math.hypot(x - x0 - dx * tt, y - y0 - dy * tt) < r) return true;
+  // (Made again if houses were added since: the metro's entrances add a few while loading, metro/sites.ts.)
+  const made = museumWallTests.get(world);
+  if (made && made.n === world.buildings.length) return made.test;
+  // The houses' rings in two grids, the museum's and the rest (ISSUES F25): only those whose box comes within r of
+  // the point are measured, by the sum every house in town used to be put through for every piece of wall (3.4 s of
+  // the loading). (The boxes 3 m wide of the footprints: canglangWestEnd draws a few houses' corners back from the
+  // water by up to 2 m, whichever of the two is made first; the rings themselves are the live ones.)
+  const grids = [new BoxGrid(32), new BoxGrid(32)], rings: number[][][] = [[], []];
+  for (const bd of world.buildings) {
+    const k = bd.s === BuildingStyle.Museum ? 1 : 0;
+    grids[k].addRing(bd.p, 3);
+    rings[k].push(bd.p);
+  }
+  const near = (x: number, y: number, museum: boolean, r: number) => {
+    const k = museum ? 1 : 0;
+    for (const id of grids[k].near(x, y, r + 0.5)) {
+      const q = rings[k][id];
+      for (let i = 0; i < q.length; i += 2) {
+        const x0 = q[i], y0 = q[i + 1], x1 = q[(i + 2) % q.length], y1 = q[(i + 3) % q.length];
+        const dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy || 1;
+        const tt = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L2));
+        if (Math.hypot(x - x0 - dx * tt, y - y0 - dy * tt) < r) return true;
+      }
     }
     return false;
-  });
-  return (ax, ay, bx, by) => {
+  };
+  const test = (ax: number, ay: number, bx: number, by: number) => {
     const x = (ax + bx) / 2, y = (ay + by) / 2;
     return near(x, y, true, 5) && !near(x, y, false, 8);
   };
+  museumWallTests.set(world, { n: world.buildings.length, test });
+  return test;
 }
 /**
  * The museum's yard-wall pieces that only double another wall (盲判第二轮): a piece every point of which (ends and middle)

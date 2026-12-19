@@ -127,6 +127,7 @@ async function measure(browser, name, url, start) {
     await send('Network.setCacheDisabled', { cacheDisabled: true });
     await send('Network.emulateNetworkConditions', { offline: false, latency: 40, downloadThroughput: rate, uploadThroughput: rate / 4 });
   }
+  const navAt = Date.now();
   await send('Page.navigate', { url });
   // In front and focused, or Chrome holds back its animation frames as a background tab once the
   // keys go in (as soak.mjs, ISSUES F14, F15).
@@ -135,6 +136,9 @@ async function measure(browser, name, url, start) {
   // THROTTLE (env): the page's CPU slowed this many times (Chrome's own throttling), standing in for an
   // ordinary computer (ISSUES F21); the loading isn't slowed.
   await start(evaluate);
+  // How long the player waits: from opening the address to the town standing (and the page's own marks, if it keeps any).
+  const loadMs = Date.now() - navAt;
+  const loadMarks = await evaluate(`window.__loadMarks ?? null`).catch(() => null);
   if (process.env.THROTTLE) await send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.THROTTLE) });
   if (process.env.STUBGL) console.error(`WebGL 空转：${await evaluate(STUB_GL)} 个调用换成了空函数`);
   // Settle: shaders compiled, what streams in near the start loaded, the resolution found.
@@ -186,7 +190,7 @@ async function measure(browser, name, url, start) {
   const procMB = processMemory();
   if (errors.length) console.error(`页面报错 ${errors.length} 次，第一次：${errors[0]}`);
   await browser.send('Target.closeTarget', { targetId });
-  return { name, canvas, ...summary(times), heapMB: [heap0, heap1], procMB, ...(parts ? { parts, calls, slow, res } : {}) };
+  return { name, canvas, loadMs, ...(loadMarks ? { loadMarks } : {}), ...summary(times), heapMB: [heap0, heap1], procMB, ...(parts ? { parts, calls, slow, res } : {}) };
 }
 
 /** The functions with the most time of their own, and with what they call, in a CPU profile (ms a second). */
@@ -237,6 +241,9 @@ await server?.listen();
 const { chrome, profile, close: closeChrome } = launchChrome('suzhou-fps-', [
   '--headless=new', '--remote-debugging-port=0', '--no-first-run',
   ...gpuFlags(),
+  // CHROME_FLAGS (env): more flags, e.g. "--disable-gpu-vsync --disable-frame-rate-limit" to let frames run past
+  // the screen's 60 a second (what a frame really costs, when the game is quicker than the screen).
+  ...(process.env.CHROME_FLAGS ?? '').split(/\s+/).filter(Boolean),
   '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', `--window-size=${W},${H}`, 'about:blank',
 ]);
 try {

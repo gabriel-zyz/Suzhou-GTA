@@ -1,3 +1,4 @@
+import { kitSurface } from './shading';
 import * as THREE from 'three';
 import { BUS_STOP_STRIDE, type WorldData } from './types';
 import type { Terrain } from './terrain';
@@ -5,6 +6,7 @@ import { releaseAfterUpload, releaseCanvasAfterUpload } from './meshBuilder';
 import { AD_BOXES, paintAd } from './adPaint';
 import { boxesInTown, chainLooks } from './billboards';
 import { onNight } from './night';
+import { gridCell, splitMesh } from './splitMesh';
 
 // Bus shelters in the old town's style: a small grey-tiled gable roof with
 // upturned ridge ends on dark posts, a lattice (花窗) back panel between a
@@ -301,12 +303,15 @@ export function buildBusStops(world: WorldData, terrain: Terrain, anisotropy: nu
     solid.add(box(2.64, 0.52, 0.04), at(0, EAVE - 0.5, D / 2 - 0.07), PLATE_BACK);
     plates.add(plane(2.6, 0.48), at(0, EAVE - 0.5, D / 2 - 0.1).multiply(r.makeRotationY(Math.PI)), undefined, atlas.rect(i));
   }
-  const solidMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const solidMat = kitSurface({ vertexColors: true, flatShading: true }, { roughness: 0.45 }); // (B274: painted steel and glass, not clay.)
   const add = (merger: Merger, mat: THREE.Material, shadow = true) => {
     const mesh = new THREE.Mesh(merger.build(), mat);
     mesh.castShadow = shadow;
     mesh.receiveShadow = true;
     group.add(mesh);
+    // (A mesh a 300 m cell, ISSUES F24: as one mesh every shelter in town, 114,000 triangles, was drawn in every frame
+    // and again in the sun's shadow pass, wherever the camera looked.)
+    splitMesh(mesh, gridCell(300), 200);
   };
   add(solid, solidMat);
   add(lattice, new THREE.MeshLambertMaterial({ map: latticeTexture(anisotropy), alphaTest: 0.5, side: THREE.DoubleSide }));

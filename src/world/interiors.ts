@@ -11,6 +11,31 @@ import { CHARACTERS } from '../people/characters';
 import { STANDING, walkPose, type FigureBatch, type Pose } from '../people/figures';
 import { ARMS_FOLDED, WALKING, gaitPose, newMocapPose, stepPhase, type Gait } from '../people/mocap';
 
+/**
+ * Shop windows as glass (ISSUES B270, 12-18): seen straight on nearly clear, the shop inside; at a slant more and more
+ * the street mirrored in them (the street cube), as real glass is (Fresnel). Before, a pale film at 30% everywhere with
+ * the reflection under the same 30%: a grey veil over the shop and no street in it. `?rshopglass=0` as before;
+ * `?rshopglassa=<straight on>,<grazing>` the glass's own opacity.
+ */
+const glassParams = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+const SHOP_GLASS = glassParams.get('rshopglass') !== '0';
+// (Each clamped to [0.02, 1]: 0 would divide the reflection by nothing; one value alone is both.)
+const glassA = (glassParams.get('rshopglassa') ?? '0.07,0.6').split(',').map((v) => Math.min(1, Math.max(0.02, Number(v) || 0.02)));
+const [GLASS_A0, GLASS_A1] = [glassA[0], glassA[1] ?? glassA[0]];
+function shopGlass(m: THREE.Material): void {
+  // (Premultiplied: the reflection added in full, the glass's own colour only as much as it hides the shop.)
+  m.premultipliedAlpha = true;
+  m.customProgramCacheKey = () => 'shop-glass';
+  m.onBeforeCompile = (shader) => {
+    if (!shader.fragmentShader.includes('#include <opaque_fragment>')) throw new Error('interiors: three.js opaque_fragment has changed');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `{
+      float glassNV = saturate( dot( geometryNormal, geometryViewDir ) );
+      float glassA = mix( ${GLASS_A0.toFixed(3)}, ${GLASS_A1.toFixed(3)}, pow( 1.0 - glassNV, 4.0 ) );
+      gl_FragColor = vec4( totalDiffuse + totalEmissiveRadiance + totalSpecular / glassA, glassA );
+    }`);
+  };
+}
+
 // Draws the shops' insides. Every opening is closed far off by a flat
 // glimpse of a lit room (a "plug"), and shut shops by their shutter. Nearer
 // in, rooms are built cell by cell as the camera comes close (a few ms of
@@ -171,6 +196,7 @@ export class Interiors {
     this.glass = surface({ color: 0xcfe3ea, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true }, { roughness: 0.08, metalness: 0, env: 0.7 });
     // (The street itself in the shop windows, from the street cube, B102.)
     if (PBR && STREET.map.value) (this.glass as unknown as THREE.MeshStandardMaterial).envMap = STREET.map.value;
+    if (PBR && SHOP_GLASS) shopGlass(this.glass);
     const farMaterial = interiorMaterial(atlas, true);
     const chunks = new Map<number, Kit>();
     const wall = new Kit(true);

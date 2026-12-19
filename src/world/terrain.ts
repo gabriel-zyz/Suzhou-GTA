@@ -638,7 +638,7 @@ export class Terrain {
   }
 
   /** Paving laid over the bare ground (苏州博物馆's forecourt, ISSUES B202): inside a ring, at least its y. */
-  private pads: { ring: number[]; y: number }[] = [];
+  private pads: { ring: number[]; y: number; hl?: number[][]; sl?: number[] }[] = [];
   private padGrid = new SegmentGrid(18);
   setPads(pads: { ring: number[]; y: number }[]): void {
     this.pads = pads;
@@ -651,6 +651,24 @@ export class Terrain {
       }
       this.padGrid.add(x0, y0, x1, y1, i);
     });
+  }
+
+  /**
+   * More pads after setPads, holes left out of them (a hole's point stands on whatever is there): the paving and the lawns
+   * behind the pavements (WorldData.verges, Pavements.setVerges; 沿街不留裸地). A sloped one (`sl` [ax, ay, bx, by, ya, yb]:
+   * ya at a, yb at b, in between along a→b) is what one stands on inside it, above or below what is there: the ramps
+   * down from the pavements' ends at the lane mouths (Pavements, 沿街不留裸地 第二轮).
+   */
+  addPads(pads: { ring: number[]; y: number; hl?: number[][]; sl?: number[] }[]): void {
+    for (const pad of pads) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = 0; k < pad.ring.length; k += 2) {
+        x0 = Math.min(x0, pad.ring[k]); y0 = Math.min(y0, pad.ring[k + 1]);
+        x1 = Math.max(x1, pad.ring[k]); y1 = Math.max(y1, pad.ring[k + 1]);
+      }
+      this.pads.push(pad);
+      this.padGrid.add(x0, y0, x1, y1, this.pads.length - 1);
+    }
   }
 
   /** Shop floors: inside a shop's room (see shops.ts) the ground is its floor. */
@@ -893,7 +911,13 @@ export class Terrain {
       else h = this.roadSurfaceAt(x, y);
       for (const i of this.padGrid.within(x, y, x, y)) {
         const p = this.pads[this.padGrid.data[i + 4]];
-        if (h < p.y && inRing(x, y, p.ring)) h = p.y;
+        if (p.sl) {
+          if (!inRing(x, y, p.ring)) continue;
+          const [ax, ay, bx, by, ya, yb] = p.sl, dx = bx - ax, dy = by - ay;
+          h = ya + (yb - ya) * Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+          break;
+        }
+        if (h < p.y && inRing(x, y, p.ring) && !p.hl?.some((q) => inRing(x, y, q))) h = p.y;
       }
       if (this.mounds.length) h += this.moundAt(x, y);
     }

@@ -61,6 +61,15 @@ export function asphaltHalf(r: AsphaltRoad): number {
 /** Top of the raised pavements and green-belt kerbs (a kerb above the main roads' ribbons). */
 export const PAVEMENT_TOP = 0.27;
 
+/**
+ * The ground behind the pavements covered (沿街不留裸地, WorldData.verges): its paving a few mm under the pavement's top (the
+ * pavement drawn over where they meet), its lawns a little lower inside the kerbs, as the 乐桥 beds' (greenBelts.ts LAWN_TOP).
+ * Drawn in the building chunks and a layer of their own, not the ground's: above CUT_TOP (ground.ts), the water would cut them.
+ */
+export const VERGE_Y = { paving: PAVEMENT_TOP - 0.006, lawn: PAVEMENT_TOP - 0.06 };
+/** A lane mouth's corner laid in the lane's asphalt (verges k 3 a, 沿街不留裸地 第二轮): a hair under the lane's own surface (SURFACE_Y.road[2]), flush with it. */
+export const VERGE_ASPHALT_Y = SURFACE_Y.road[2] - 0.006;
+
 /** Viaduct decks and underpass floors are drawn this far above their walking height (viaducts.ts). */
 export const VIADUCT_SKIN = 0.12;
 /** How far above the street a level bridge deck's sloped end stays (Terrain.rampDeckEnds, 修A R93): clear of the ground

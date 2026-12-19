@@ -62,6 +62,9 @@ function dropArray(this: THREE.BufferAttribute): void {
   (this as unknown as { array: null }).array = null;
 }
 
+/** Whether this geometry's arrays are let go once uploaded (releaseAfterUpload was called on it). */
+export const releasesAfterUpload = (g: THREE.BufferGeometry): boolean => (g.getAttribute('position') as unknown as { onUploadCallback?: unknown })?.onUploadCallback === dropArray;
+
 /**
  * Lets a geometry's vertex arrays go once uploaded, for meshes that never
  * change; their bounding volumes must be computed first.

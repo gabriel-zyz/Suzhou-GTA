@@ -9,6 +9,7 @@ import { CHARACTERS } from '../people/characters';
 /** 平江河's boatwomen (characters.ts boatwoman, a straw 斗笠: B238). */
 const BOATWOMAN = CHARACTERS.findIndex((c) => c.id === 'boatwoman');
 import { pingjiangArchRoute } from './pingjiang';
+import { WAKES } from './canals';
 import { pjMooredHulls } from './pjMoorings';
 
 // Canal boats: wooden boats with a black awning (乌篷船) moored along the
@@ -468,6 +469,20 @@ export class Boats {
     this.moving.instanceMatrix.needsUpdate = true;
     this.oars.instanceMatrix.needsUpdate = true;
     this.updateTours(dt, px, py, tmp);
+    this.writeWakes(px, py);
+  }
+
+  /** The nearest boats under way, for their wakes on the water (canals.ts WAKES, ISSUES B271 ⑫). */
+  private writeWakes(px: number, py: number): void {
+    const near: [number, number, number, number, number][] = [];
+    for (const b of this.movers) near.push([Math.hypot(b.x - px, b.y - py), b.x, b.y, b.heading, b.speed]);
+    for (const b of this.tours) if (b.v > 0.05) near.push([Math.hypot(b.x - px, b.y - py), b.x, b.y, b.heading, b.v]);
+    near.sort((a, b) => a[0] - b[0]);
+    WAKES.value.forEach((w, i) => {
+      const b = near[i];
+      if (b && b[0] < 180) w.set(b[1], b[2], b[3], b[4]);
+      else w.set(0, 0, 0, 0);
+    });
   }
 
   /** 平江河's tourist boats: along their way at a walking pace, a pause at each end, turning slowly round (B129). */

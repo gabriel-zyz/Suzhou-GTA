@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { BuildingData, WorldData } from './types';
 import { LAMPS } from './night';
+import { WIND_GLSL, WIND_ON, windUniforms } from './wind';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 // What the landmark fronts drawn over a house share (daoxiang.ts, guanqianTileShop.ts): the house's front on its street,
@@ -131,16 +132,108 @@ export function lampLit(m: THREE.MeshLambertMaterial, key: string): THREE.MeshLa
  * a dull red at night), in the same red by day and glowing warm red with the street lamps.
  */
 export function buildLanternGlow(spots: readonly number[]): THREE.InstancedMesh {
-  const top = new THREE.CylinderGeometry(0.168, 0.168, 0.17, 10, 1, true).translate(0, 0.085, 0);
-  const bottom = new THREE.CylinderGeometry(0.106, 0.106, 0.17, 10, 1, true).translate(0, -0.085, 0);
-  const geo = mergeGeometries([top, bottom])!;
+  let geo: THREE.BufferGeometry;
+  if (LANTERN_SWAY) {
+    // (Swinging, the shell is the whole globe: a drum turned on a lathe, 0.17 m at its waist and drawn in to the gilt
+    // caps' 0.1 m top and bottom (pj_commons_11, _45: the round-bellied 红灯笼), closed at both ends, 12 sides.)
+    const prof: THREE.Vector2[] = [new THREE.Vector2(0, -0.175)];
+    for (let i = 0; i <= 8; i++) {
+      const y = -0.17 + (0.34 * i) / 8, e = Math.sqrt(Math.max(0, 1 - (y / 0.17) ** 2));
+      prof.push(new THREE.Vector2(0.098 + 0.074 * Math.pow(e, 0.8), y));
+    }
+    prof.push(new THREE.Vector2(0, 0.175));
+    geo = new THREE.LatheGeometry(prof, 12);
+  } else {
+    const top = new THREE.CylinderGeometry(0.168, 0.168, 0.17, 10, 1, true).translate(0, 0.085, 0);
+    const bottom = new THREE.CylinderGeometry(0.106, 0.106, 0.17, 10, 1, true).translate(0, -0.085, 0);
+    geo = mergeGeometries([top, bottom])!;
+  }
   const m = lampLit(new THREE.MeshLambertMaterial({ color: new THREE.Color(0xd12a1e), emissive: new THREE.Color('#ff4a24'), emissiveIntensity: 1.25 }), 'lantern-glow');
+  if (LANTERN_SWAY) swaying(m);
   const n = spots.length / 3, mesh = new THREE.InstancedMesh(geo, m, Math.max(1, n));
+  if (LANTERN_SWAY) {
+    // (Swinging, the shell is the lantern's globe (buildLanternCaps has only the caps): its shadow, swinging the same.)
+    const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    depth.customProgramCacheKey = () => 'lantern-glow-depth';
+    swaying(depth);
+    mesh.customDepthMaterial = depth;
+    mesh.castShadow = true;
+  }
   const mat = new THREE.Matrix4();
   for (let i = 0; i < n; i++) mesh.setMatrixAt(i, mat.makeTranslation(spots[i * 3], spots[i * 3 + 2], -spots[i * 3 + 1]));
   mesh.count = n;
   mesh.computeBoundingSphere();
   mesh.name = 'lanternGlow';
+  return mesh;
+}
+
+/**
+ * The shopfront lanterns swing in the wind (B273; ISSUES confirmed #49「灯笼……是僵的」): each hangs on its cord from the
+ * eave or its bracket, a pendulum of about 0.45 m (a period of 1.3 s), so it leans away from the wind by the gust of a
+ * moment ago and rings about that at its own period and a little across, the more the gustier; swinging out it rises
+ * (the cord's length). `?rlantern=0`: hung still, drawn in the shop's kit as before. Only near (the cull's 60 m; past
+ * that a few centimetres are under a pixel), so the vertex work is the near lanterns'.
+ */
+export const LANTERN_SWAY = WIND_ON !== 0 && (typeof location === 'undefined' || new URLSearchParams(location.search).get('rlantern') !== '0');
+/** The cord's top above the globe's waist (drawProp 'lantern': the globe's top 0.23 m up, the cord 0.25 m over it). */
+const PIVOT = 0.48;
+function swaying(m: THREE.Material): void {
+  const before = m.onBeforeCompile, key = m.customProgramCacheKey();
+  m.onBeforeCompile = (shader, r) => {
+    before.call(m, shader, r);
+    Object.assign(shader.uniforms, windUniforms());
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${WIND_GLSL}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        if ( uWindOn > 0.0 ) {
+          vec3 foot = ( modelMatrix * instanceMatrix )[3].xyz;
+          float near = 1.0 - smoothstep( 45.0, 60.0, distance( foot, uWindEye ) );
+          if ( near > 0.0 ) {
+            float seed = fract( sin( dot( foot.xz, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) * 6.283;
+            float gL = windGust( foot.xz, uWindTravel - 4.0 ), gN = windGust( foot.xz, uWindTravel );
+            vec2 across = vec2( -uWindDir.y, uWindDir.x );
+            // Lean (radians) downwind and its ringing; a little across.
+            float lean = 0.09 * gL + ( 0.04 + 0.06 * gN ) * sin( uWindT * 4.83 + seed );
+            float side = ( 0.02 + 0.035 * gN ) * sin( uWindT * 4.1 + seed * 1.7 );
+            vec2 ang = ( uWindDir * lean + across * side ) * near * uWindOn;
+            float below = ${PIVOT.toFixed(2)} - transformed.y;
+            transformed.xz += ang * below;
+            transformed.y += 0.5 * dot( ang, ang ) * below;
+          }
+        }`);
+  };
+  m.customProgramCacheKey = () => key + '-sway';
+}
+
+/** The swinging lanterns' gilt caps, tassel and cord (drawn in the shop's kit when they hang still), as the glow's shell. */
+export function buildLanternCaps(spots: readonly number[]): THREE.InstancedMesh {
+  const cyl = (r: number, y0: number, y1: number, sides: number, hex: number, rLow = r) => {
+    const g = new THREE.CylinderGeometry(r, rLow, y1 - y0, sides).translate(0, (y0 + y1) / 2, 0);
+    const c = new THREE.Color(hex), n = g.getAttribute('position').count, col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.deleteAttribute('uv');
+    return g;
+  };
+  const GOLD = 0xd6a72b;
+  // (The globe is the glow's shell, which swings the same; only the caps, tassel and cord here, the fewer sides the better.
+  // The tassel a knot and a fringe flaring out below it (B273 review), not a stick.)
+  const geo = mergeGeometries([cyl(0.1, 0.17, 0.23, 6, GOLD), cyl(0.09, -0.22, -0.17, 6, GOLD), cyl(0.012, -0.25, -0.22, 6, GOLD), cyl(0.01, -0.42, -0.25, 6, 0xe2b43c, 0.038), cyl(0.012, 0.21, PIVOT, 3, 0x2a2a2a)])!;
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  m.customProgramCacheKey = () => 'lantern-caps';
+  swaying(m);
+  const n = spots.length / 3, mesh = new THREE.InstancedMesh(geo, m, Math.max(1, n));
+  const mat = new THREE.Matrix4();
+  for (let i = 0; i < n; i++) mesh.setMatrixAt(i, mat.makeTranslation(spots[i * 3], spots[i * 3 + 2], -spots[i * 3 + 1]));
+  mesh.count = n;
+  mesh.castShadow = true;
+  // (Its shadow swings with it.)
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  depth.customProgramCacheKey = () => 'lantern-caps-depth';
+  swaying(depth);
+  mesh.customDepthMaterial = depth;
+  mesh.computeBoundingSphere();
+  mesh.name = 'lanternCaps';
   return mesh;
 }
 

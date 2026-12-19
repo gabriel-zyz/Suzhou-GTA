@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { withLampLight } from './lampLight';
 import { quality } from '../quality';
-import { PBR } from './shading';
-import { TREE_STRIDE, TreeKind, type WorldData } from './types';
+import { PBR, kitSurface } from './shading';
+import { RoadClass, TREE_STRIDE, TreeKind, type WorldData } from './types';
 import type { LampHead } from './lampPools';
 import { LAMPS } from './night';
 import { CL, isGardenLamp } from './canglang';
 import { Leaf, WHITE_UV, cellUv, foliageAtlas, type LeafCell } from './foliageAtlas';
 import { realLeaf, unrollLights } from './realLook';
+import { WIND_GLSL, WIND_SWAY, windUniforms } from './wind';
 import { REAL_TREES, realFar, realFarShade, realTree, realTreeDepth, realTreeMaterial } from './realTrees';
 import { REAL_GREENS, realShrubDepth } from './realGreens';
 
@@ -775,10 +776,20 @@ export function leafMaterial(anisotropy = 1): THREE.MeshLambertMaterial {
     // tree on its own phase by where it stands; and the cards flutter a little on their own. In object space, so each
     // tree swings along its own axis, which reads as gusts from no one direction. (The shadow pass doesn't follow,
     // 8 cm at the top of a crown.)
+    // (Since B273 the town's wind, wind.ts, as the new trees have it; ?rwind=0 the sway below.)
+    Object.assign(shader.uniforms, windUniforms());
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace('#include <common>', `#include <common>\nuniform float uTime;${WIND_GLSL}${WIND_SWAY(62)}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-      {
+      if ( uWindOn > 0.0 ) {
+        #ifdef USE_INSTANCING
+          mat4 treeM = modelMatrix * instanceMatrix;
+        #else
+          mat4 treeM = modelMatrix;
+        #endif
+        mat3 treeR = mat3( treeM );
+        transformed += transpose( treeR ) * windSway( treeM[ 3 ].xyz, transformed, 0.0, 0.0 ) / max( dot( treeR[ 0 ], treeR[ 0 ] ), 1e-4 );
+      } else {
         #ifdef USE_INSTANCING
           vec3 treeAt = instanceMatrix[3].xyz;
         #else
@@ -965,15 +976,17 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   for (const m of standIns.meshes) farGroup.add(m);
 
   // The lamps' heads and lanterns' panels (the pale parts) light up after dark (art-style「昼夜」).
-  const lampMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-  lampMaterial.onBeforeCompile = (shader) => {
-    shader.uniforms.uLamps = LAMPS;
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uLamps;')
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  // (B274: painted steel and acrylic, a satin finish that catches the sun and the sky; `?rkit=0` Lambert as before.)
+  const lampMaterial = kitSurface({ vertexColors: true, flatShading: true }, { roughness: 0.42 }, (m) => {
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uLamps = LAMPS;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uLamps;')
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += vec3(1.0, 0.86, 0.62) * 1.3 * uLamps * step(0.5, vColor.g);`);
-  };
-  lampMaterial.customProgramCacheKey = () => 'street-lamp';
+    };
+    m.customProgramCacheKey = () => 'street-lamp';
+  });
   const heads: LampHead[] = [];
   /** Where a lamp's light falls: under its head, on the higher of the ground there and at its foot (so the kerb doesn't cut the pool). */
   const head = (key: string, x: number, y: number, angle: number, out: number, r: number) => {
@@ -1056,10 +1069,24 @@ export function buildProps(world: WorldData, { keep = () => true, keepLamp = kee
   };
   const onPingjiang = (x: number, y: number) => pjRoads.some((r) => within(x, y, r, 10)) && !carRoads.some((r) => within(x, y, r, r.w / 2 + 2));
   const lanternStarts: number[] = [], gqStarts: number[] = [], pjStarts: number[] = [];
+  // (B275: a lantern standing by a 大马路's carriageway (RoadClass.Major) (人民路's double lanterns) lights it as a street lamp does:
+  // its pool and floor taken as the tall lamps', lampLight.ts LampHead.road. Each road's box first, then its line.)
+  const mainRoads = carRoads.filter((r) => r.k === RoadClass.Major);
+  const roadBox = mainRoads.map((r) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let k = 0; k + 1 < r.p.length; k += 2) x0 = Math.min(x0, r.p[k]), x1 = Math.max(x1, r.p[k]), y0 = Math.min(y0, r.p[k + 1]), y1 = Math.max(y1, r.p[k + 1]);
+    const m = r.w / 2 + 3;
+    return [x0 - m, y0 - m, x1 + m, y1 + m];
+  });
+  const byCarRoad = (x: number, y: number) => mainRoads.some((r, k) => {
+    const b = roadBox[k];
+    return x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && within(x, y, r, r.w / 2 + 3);
+  });
   for (let i = 0; i + 2 < lanterns.length; i += 3) {
-    const gq = onGuanqian(lanterns[i], lanterns[i + 1]);
-    (gq ? gqStarts : onPingjiang(lanterns[i], lanterns[i + 1]) ? pjStarts : lanternStarts).push(i);
+    const gq = onGuanqian(lanterns[i], lanterns[i + 1]), pj = !gq && onPingjiang(lanterns[i], lanterns[i + 1]);
+    (gq ? gqStarts : pj ? pjStarts : lanternStarts).push(i);
     head(`lantern:${i}`, lanterns[i], lanterns[i + 1], lanterns[i + 2], 0, 10);
+    if (!gq && !pj && byCarRoad(lanterns[i], lanterns[i + 1])) heads[heads.length - 1].road = true;
   }
   const placeLantern = (i: number, m: THREE.Matrix4) => {
     const [x, y, angle] = lanterns.slice(i, i + 3);

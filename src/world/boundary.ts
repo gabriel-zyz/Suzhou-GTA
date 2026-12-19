@@ -22,10 +22,30 @@ export class Boundary {
     }
   }
 
+  /** The ring's edges (the index i of each) by the 25 m band of y they pass through, for `contains`; made on first use. */
+  private bands: Map<number, number[]> | null = null;
+
   contains(x: number, y: number): boolean {
     const r = this.ring;
+    // (Only the edges that pass this height, from bands of y, ISSUES F25: the others cannot cross the line east of the
+    // point. Each edge's own test and sum as they were; asked a few hundred thousand times while loading and by
+    // everything that spawns in play.)
+    if (!this.bands) {
+      this.bands = new Map();
+      for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+        const b0 = Math.floor(Math.min(r[i + 1], r[j + 1]) / 25), b1 = Math.floor(Math.max(r[i + 1], r[j + 1]) / 25);
+        for (let b = b0; b <= b1; b++) {
+          const list = this.bands.get(b);
+          if (list) list.push(i);
+          else this.bands.set(b, [i]);
+        }
+      }
+    }
+    const band = this.bands.get(Math.floor(y / 25));
+    if (!band) return false;
     let inside = false;
-    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+    for (let k = 0; k < band.length; k++) {
+      const i = band[k], j = i === 0 ? r.length - 2 : i - 2;
       const yi = r[i + 1], yj = r[j + 1];
       if (yi > y !== yj > y && x < ((r[j] - r[i]) * (y - yi)) / (yj - yi) + r[i]) inside = !inside;
     }

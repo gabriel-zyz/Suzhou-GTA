@@ -5,7 +5,8 @@ import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Terrain } from './terrain';
 import { BUS_STOP_STRIDE, RoadClass, RoadStandard, TREE_STRIDE, TreeKind, type WorldData } from './types';
 import { Leaf, cellUv } from './foliageAtlas';
-import { PAVEMENT_TOP, SURFACE_Y } from './surfaceLevels';
+import { PAVEMENT_TOP, SURFACE_Y, VERGE_Y } from './surfaceLevels';
+import { vergesOf } from './vergeData';
 import { leafMaterial } from './props';
 import { wangshiLawns } from './wangshi';
 import { REAL_GREENS, REAL_HEDGE, drift, hedgeCards, hedgeSolid, lawnTufts, type HedgeBlock } from './realGreens';
@@ -673,9 +674,15 @@ export class GreenBelts {
       const w = this.world!;
       const trunks: number[] = [];
       for (let i = 0; i + TREE_STRIDE - 1 < w.trees.length; i += TREE_STRIDE) if (w.trees[i + 3] !== TreeKind.Shrub) trunks.push(w.trees[i], w.trees[i + 1]);
-      group.add(lawnTufts([...w.green.filter((g) => g.k !== 1), ...wangshiLawns(w)], [...w.buildings, ...w.plazas], trunks, this.terrain,
+      group.add(lawnTufts([...w.green.filter((g) => g.k !== 1), ...wangshiLawns(w), ...vergesOf(w.verges).filter((v) => v.k === 2)], [...w.buildings, ...w.plazas], trunks, this.terrain,
         (color, flat) => shaded({ vertexColors: true, color, side: flat ? THREE.FrontSide : THREE.DoubleSide, polygonOffset: flat, polygonOffsetFactor: flat ? -3 : 0, polygonOffsetUnits: flat ? -6 : 0 }, { roughness: 0.95 }),
         TINT.lawn, SURFACE_Y.green, SCAN_NOISE_GLSL));
+      // The lawns behind the pavements (WorldData.verges, 沿街不留裸地), raised to VERGE_Y.lawn: the ground asked how far
+      // above that it is, so the grass stands on them and not on the paving or the pavements round them.
+      const verge = vergesOf(w.verges).filter((v) => v.k === 1);
+      if (verge.length) group.add(lawnTufts(verge, [...w.buildings, ...w.plazas], trunks, { heightAt: (x, y) => this.terrain.heightAt(x, y) - VERGE_Y.lawn },
+        (color, flat) => shaded({ vertexColors: true, color, side: flat ? THREE.FrontSide : THREE.DoubleSide, polygonOffset: flat, polygonOffsetFactor: flat ? -3 : 0, polygonOffsetUnits: flat ? -6 : 0 }, { roughness: 0.95 }),
+        TINT.lawn, VERGE_Y.lawn, SCAN_NOISE_GLSL));
       return group;
     }
     const chunks = new Map<string, { pos: number[]; nor: number[]; col: number[]; uv: number[] }>();

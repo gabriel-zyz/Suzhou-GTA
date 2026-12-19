@@ -3,6 +3,7 @@ import { REAL_LAYERS } from './realLook';
 import { Facade } from './facadeAtlas';
 import { RoofKind } from './types';
 import { facadeScans } from './realScans';
+import { BUILD_KNOB } from './buildLook';
 
 // 拟真画面（?real=1，ISSUES B192）里靠墙面的那部分光影：檐下的暗带（太阳的檐影第九轮起交给阴影贴图）、墙脚的返潮和接地暗、
 // 白墙上从檐口挂下来的水渍。都画在立面着色器里（buildings.ts applyFacadeShader），不加贴图；不带 ?real=1 什么都不改。
@@ -46,10 +47,16 @@ export const WALL_TOP = REAL_LAYERS >= 2 && params.get('rwall') !== '0';
  *    也乘到玻璃的反光上。
  */
 export const REAL_WINDOWS = REAL_LAYERS >= 2 && params.get('rwin') !== '0';
+/**
+ * 外墙玻璃映街景的强度（ISSUES B274）：旧的 1 是 B192 第十三轮在街景立方图六面都朝北的时候定的（B271 复修才修好），
+ * 窗里映的一直是北边的暗屋顶和树；立方图对了以后按实拍（pano gq_commons_14：斜看的玻璃大半是天和对面楼的倒影）重定 1.8。
+ * `?rglass=0` 回旧值。
+ */
+const GLASS_NEW = params.get('rglass') !== '0';
 export const WIN_KNOB = {
   /** 玻璃映街景的倍数；屋里最暗、最亮剩几成；洞里遮蔽的倍数；洞壁（0 关）。 */
   /** （洞壁默认关：两轮盲看都在近处斜看时画破了，rwinside=1 才画；窗框退进同样默认关，rwinsash=1 才开。） */
-  mirror: num('rwinmirror', 1), dark: num('rwindark', 0.3), light: num('rwinlight', 0.8), occ: num('rwinocc', 1), side: num('rwinside', 0),
+  mirror: num('rwinmirror', GLASS_NEW ? 1.8 : 1), dark: num('rwindark', 0.3), light: num('rwinlight', 0.8), occ: num('rwinocc', 1), side: num('rwinside', 0),
   /** 试验开关：墙面高度的一次判断（rwinwall=0 关）、深洞斜看加步数（rwinsteps=0 关）、洞里的太阳自阴影（rwinsun=0 关）；窗框退进在 facadeAtlas.ts（rwinsash=0 关）。 */
   wall: num('rwinwall', 1), steps: num('rwinsteps', 1), sun: num('rwinsun', 1),
 };
@@ -205,6 +212,18 @@ export function realWallShade(): string {
  * `n`: the world normal; `k`: how much of it this wall shows (1 old whitewash); `eaveK`: the eaves' share; `peelK`:
  * whether whitewash peels off it. Returns what to multiply the base colour by.
  */
+/**
+ * B272 ⑧ (materials 1.6 ②): the dirt's colours moved away from their grey by BUILD_KNOB.wallHue (1 as before): the
+ * mould and the damp green-grey, the runs under the eaves tea-brown, as on 仓街 and 平江路's old walls, not a plain
+ * shadow. GLSL vec3.
+ */
+const hue = (c: [number, number, number], warm?: [number, number, number]): string => {
+  const k = BUILD_KNOB.wallHue, y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  const t = warm ? Math.min(1, Math.max(0, (k - 1) / 1.2)) : 0;
+  const d = warm ? c.map((v, i) => v + (warm[i] - v) * t) : c.map((v) => y + (v - y) * k);
+  return `vec3(${d.map((v) => Math.min(1, Math.max(0, v)).toFixed(3)).join(', ')})`;
+};
+
 export const REAL_DIRT_GLSL = `
 float rwHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 float rwNoise(vec2 p, float seed) {
@@ -255,23 +274,30 @@ vec3 rwDirt(sampler2DArray tex, vec2 wm, float below, float base, float seed, ve
   // and no specks a pixel across to shimmer.)
   float far = w * w * 0.5;
   float amt = mix(near, far, smoothstep(0.025, 0.1, fwidth(wm.x)));
-  vec3 tint = mix(vec3(0.34, 0.35, 0.33), vec3(0.27, 0.33, 0.24), clamp(0.8 * foot + 0.35 * north, 0.0, 1.0));
+  vec3 tint = mix(${hue([0.34, 0.35, 0.33])}, ${hue([0.27, 0.33, 0.24])}, clamp(0.8 * foot + 0.35 * north, 0.0, 1.0));
   vec3 m = mix(vec3(1.0), tint, min(amt, 0.9));
   // The mould's blotches, black-grey: only the darkest of them on a clean stretch, most of them on a dirty one.
   float bt = 0.8 * (1.0 - w);
-  m *= mix(vec3(1.0), vec3(0.26, 0.28, 0.26), smoothstep(bt - 0.08, bt + 0.3, blot) * (0.35 + 0.6 * blot) * min(1.0, 0.25 + w));
+  m *= mix(vec3(1.0), ${hue([0.26, 0.28, 0.26])}, smoothstep(bt - 0.08, bt + 0.3, blot) * (0.35 + 0.6 * blot) * min(1.0, 0.25 + w));
   // Under the eaves the wall gone grey-black in a band, the runs hanging from it two or three times as far down.
   float kk = min(k, 1.0) * eaveK;
-  m *= mix(vec3(1.0), vec3(0.33, 0.35, 0.33), (1.0 - smoothstep(0.0, 0.5 * eaveD, under)) * mix(0.4, 0.7, old) * (0.55 + 0.45 * blot) * eaveOn * kk);
-  m *= mix(vec3(1.0), vec3(0.42, 0.44, 0.42), smoothstep(0.35, 0.75, run) * (1.0 - smoothstep(0.0, 2.2 * eaveD + 0.5, below)) * mix(0.45, 0.8, old) * kk);
+  m *= mix(vec3(1.0), ${hue([0.33, 0.35, 0.33])}, (1.0 - smoothstep(0.0, 0.5 * eaveD, under)) * mix(0.4, 0.7, old) * (0.55 + 0.45 * blot) * eaveOn * kk);
+  m *= mix(vec3(1.0), ${hue([0.42, 0.44, 0.42], [0.47, 0.42, 0.35])}, smoothstep(0.35, 0.75, run) * (1.0 - smoothstep(0.0, 2.2 * eaveD + 0.5, below)) * mix(0.45, 0.8, old) * kk);
   // The damp at the foot: a wash spreading up from the ground, grey-green, deeper where the blotches are.
-  m *= mix(vec3(1.0), vec3(0.52, 0.57, 0.48), foot * foot * mix(0.2, 0.5, old) * footDeep * (0.5 + 0.7 * blot) * min(k, 1.0));
+  m *= mix(vec3(1.0), ${hue([0.52, 0.57, 0.48])}, foot * foot * mix(0.2, 0.5, old) * footDeep * (0.5 + 0.7 * blot) * min(k, 1.0));
   // The whitewash come off in places, the grey render under it showing: only on the very old walls, in small patches
   // whose edges are the scan's own.
   if (peelK > 0.0) {
     float peel = 1.0 - texture(tex, vec3(q * 1.5 + off.yx * 7.0, 1.0)).b;
     float prone = smoothstep(0.62, 0.8, rwNoise(wm * 0.21, s2 + 91.0) + 0.3 * foot + 0.25 * (w - 0.3)) * smoothstep(0.55, 0.8, old);
     m *= mix(vec3(1.0), vec3(0.6, 0.58, 0.54) * (1.15 - 0.5 * peel), smoothstep(0.3, 0.45, peel) * prone * peelK * (1.0 - smoothstep(0.1, 0.3, fwidth(wm.x))));
+    ${BUILD_KNOB.peel ? `// (B272 ⑧: the whitewash has a thickness: just inside a bare patch's top edge, under the coat's lip, a shadow
+    // from the sky over it, so the patches read as come off and not painted on; near to only.)
+    if (prone > 0.01 && fwidth(wm.x) < 0.03) {
+      float peelUp = 1.0 - texture(tex, vec3((q + vec2(0.0, ${(0.025 / WALL_SCAN_M).toFixed(4)})) * 1.5 + off.yx * 7.0, 1.0)).b;
+      float lip = max(0.0, smoothstep(0.3, 0.45, peel) - smoothstep(0.3, 0.45, peelUp));
+      m *= 1.0 - 0.5 * lip * prone * peelK;
+    }` : ''}
   }
   // (The oldest wall keeps its clean places: never black all over.)
   return max(m, vec3(0.3));

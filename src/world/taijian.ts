@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { WorldData } from './types';
 import { LAMPS } from './night';
-import { buildLanternGlow } from './frontKit';
+import { buildLanternCaps, buildLanternGlow, LANTERN_SWAY } from './frontKit';
 import ROOF_RULES from './roofRules.json';
 
 // 太监弄's old-name restaurant signs (二级地标「太监弄、北局」, landmarks.md「二级清单：太监弄和北局」, ISSUES B244): tall
@@ -166,12 +166,16 @@ function buildEastFronts(world: WorldData, heightAt: (x: number, y: number) => n
   if (spots.length) {
     // The globes (lit after dark as the shops' are), and their gilt caps and cords.
     g.add(buildLanternGlow(spots));
+    // (Swinging in the wind, B273: caps and cord swing with the globe.)
+    if (LANTERN_SWAY) g.add(buildLanternCaps(spots));
+    else {
     const caps: number[] = [];
     for (let i = 0; i + 2 < spots.length; i += 3) {
       const [x, y, zm] = [spots[i], spots[i + 1], spots[i + 2]];
       for (const [zz0, zz1, r] of [[zm + 0.17, zm + 0.23, 0.1], [zm - 0.23, zm - 0.17, 0.09], [zm + 0.23, zm + 0.5, 0.012], [zm - 0.45, zm - 0.23, 0.02]] as const) box(caps, x, y, r, zz0, zz1);
     }
     g.add(mesh(caps, '#c9a043'));
+    }
   }
   return g;
 }

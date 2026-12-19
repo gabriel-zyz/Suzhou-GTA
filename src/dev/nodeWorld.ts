@@ -24,6 +24,7 @@ import { canglangAprons, canglangClear, canglangColliders, canglangPads, canglan
 import { civicColliders } from '../world/civic';
 import { keepWalkwaysClear } from '../world/walkways';
 import { buildAmenities } from '../world/amenities';
+import { planLaneClutter } from '../world/laneClutter';
 import { buildPoles } from '../world/poles';
 import { buildSites } from '../world/sites';
 import { buildStreetFinds } from '../world/streetFinds';
@@ -67,6 +68,7 @@ export function buildNodeWorld(world: WorldData) {
   const graph = new RoadGraph(world, terrain.elevated, boundary ? (pts) => boundary.crossesLine(pts) : undefined);
   lap('graph');
   const pavements = new Pavements(graph, terrain);
+  pavements.setVerges(world.verges); // the ground behind them paved or planted (沿街不留裸地, vergeFill.mjs)
   const pads = dockPads(world);
   terrain.setPavements({ contains: (x, y) => pavements.contains(x, y) || pads.contains(x, y) }, PAVEMENT_TOP);
   const signals = new Signals(graph, terrain, world.names);
@@ -114,6 +116,11 @@ export function buildNodeWorld(world: WorldData) {
   const fronts = new ShopFronts(world, shops, graph, walls);
   walls.addSolid(fronts.colliders);
   solids.门面 = fronts.colliders;
+  // As main.ts: what the lanes' people keep along their walls (laneClutter.ts, B273).
+  const clutter = planLaneClutter(world, { graph, terrain, pavements, belts, shops, solidNear: (x, y, r, skip) => walls.solidNear(x, y, r, skip) });
+  walls.addSolid(clutter.colliders);
+  solids.巷子杂物 = clutter.colliders;
+  world.vehicles = (world.vehicles ?? []).concat(clutter.parked);
   lap('furniture');
   const keepProp = (x: number, y: number) => !terrain.inWater(x, y) && !terrain.deckAt(x, y), keepLamp = (x: number, y: number) => !terrain.inWater(x, y) || !!terrain.deckAt(x, y);
   const lanterns = lanternsAshore(planting.lamps.concat(world.lanterns ?? []), (x, y) => terrain.isOpenWater(x, y));
@@ -127,5 +134,5 @@ export function buildNodeWorld(world: WorldData) {
   const sink = new MeshBuilder();
   const banks = addBankWorks(world, terrain, () => sink, () => sink, terrain.station ? ownBanks(world, terrain.station).railed : undefined);
   lap('banks');
-  return { ballShutRoads, solids, traffic, turns, world, terrain, boundary, shops, walls, roads, graph, pavements, pads, signals, belts, paved, amenities, poles, sites, finds, dutySites, fronts, props, fences, lanterns, banks, times };
+  return { ballShutRoads, solids, clutter, traffic, turns, world, terrain, boundary, shops, walls, roads, graph, pavements, pads, signals, belts, paved, amenities, poles, sites, finds, dutySites, fronts, props, fences, lanterns, banks, times };
 }

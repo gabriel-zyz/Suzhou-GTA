@@ -1,3 +1,4 @@
+import { kitSurface } from './shading';
 import * as THREE from 'three';
 import { RoadStandard } from './types';
 import { MeshBuilder, releaseCanvasAfterUpload, v3 } from './meshBuilder';
@@ -148,7 +149,7 @@ export function buildLaneSigns(graph: RoadGraph, signals: Signals, turns: TurnLa
     // (Two triangles: bottom-left, bottom-right, top-right; bottom-left, top-right, top-left, as quad() splits.)
     uvs.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
   }
-  const steelMesh = new THREE.Mesh(steel.build(), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const steelMesh = new THREE.Mesh(steel.build(), kitSurface({ vertexColors: true }, { roughness: 0.45, metalness: 0.5 })); // (B274: galvanised steel.)
   steelMesh.castShadow = true;
   steelMesh.name = 'lane-sign-poles';
   const geo = board.build();

@@ -5,9 +5,14 @@ import { BuildingStyle, CivicLook, FaceWall, Front, RoofKind, type BuildingData,
 import { MeshBuilder, addFlatPolygon, releaseAfterUpload, v3, type Surface } from './meshBuilder';
 import { FACADE_COLS, FACADE_KINDS, FACADE_TILE, FACADE_LAYOUT, FACADE_ROWS, FACADE_ROWS2, Facade, RELIEF, createFacadeAtlas, facadeBayUniform, facadeGloss, facadeGlow, facadeLayoutUniform, facadeRelief, BRICK_GRID } from './facadeAtlas';
 import { PBR, STREET, surface } from './shading';
+import { FX, WATER_KNOB } from './waterFx';
+import { BUILD_FX, BUILD_KNOB } from './buildLook';
+/** B271 复修：湿铺装映街不上石作（Facade.Stone：凳面、压顶、墙顶），街面、广场、桥面照映（?rpavetop=0 回第一版）。 */
+const PAVE_TOPS = typeof location === 'undefined' || new URLSearchParams(location.search).get('rpavetop') !== '0';
 import { LAMPS, NIGHT, SHOPS_OPEN, WINDOWS } from './night';
-import { FLOOD_FOOT, LAMP_GROUND, LAMP_LIGHT, LAMP_LIGHT_GLSL, LAMP_TINT, SHOP_GROUND, shopLightUniforms } from './lampLight';
+import { FLOOD_FOOT, LAMP_DUSK_GLSL, LAMP_KNOB, LAMP_GROUND, LAMP_LIGHT, LAMP_LIGHT_GLSL, LAMP_TINT, SHOP_GROUND, shopLightUniforms } from './lampLight';
 import { WET } from './weather';
+import { REAL_T, TV_ON, WASHING_SWAY_GLSL, WIND_GLSL, WIND_ON, windUniforms } from './wind';
 import { WATER_LEVEL, moundHeight } from './terrain';
 import type { Shop, Shops } from './shops';
 import { HALL_BOARD } from './danceHall';
@@ -24,7 +29,7 @@ import { CHURCH_PINK, PINK_TINT, TOWER_TOP, churchHallRing, isChurchShop, isNort
 import { CANGLANG_HALL, CANGLANG_HALL_FLICK } from './canglang';
 
 /** How strongly the street lamps light the walls round them at full strength (ISSUES B124). */
-const LAMP_WALL = 1.6;
+const LAMP_WALL = 1.6 * LAMP_KNOB.wall;
 /**
  * How high up a wall the lamps' light is full, and where it is gone (m): the shopfronts' storey lit, the storeys over
  * it left to their windows. (lampLight.ts fades it from 5 to 11 m for the crowns; on walls that lit three storeys
@@ -466,7 +471,9 @@ export interface RoofStyle {
 }
 
 /** An ordinary house's tiles (`house`): laid over the 小青瓦 picture, so the slope reads dark grey from the street, not pale. */
-const HOUSE_TILE = new THREE.Color('#a9abae');
+// (#a9abae until B272: with the old multiply the slopes came out near black, 40 of 255, where 苏州's tiles read a mid
+// grey in the panoramas, pj_commons_26 / _12; ?rtile=a9abae as before.)
+const HOUSE_TILE = new THREE.Color(BUILD_KNOB.tile);
 
 export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData['g']>, base: number, wall: THREE.Color, gableKind: number, tint: THREE.Color, seed: number, style: RoofStyle = {}, detail = builder): void {
   const [cx, cy, ang, hl, hw, kind] = g;
@@ -519,8 +526,27 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
     // in shadow, so from the street the tiles run on down to the eaves instead of stopping at a dark band.)
     const drop = house ? 0.1 : 0.2;
     for (const sv of [1, -1]) {
-      detail.quad(P(-L, sv * W, eaveY - drop), P(L, sv * W, eaveY - drop), P(L, sv * W, eaveY + 0.04), P(-L, sv * W, eaveY + 0.04), house ? COLOR.dripTile : COLOR.fascia, sv > 0 ? axisV : axisV.clone().negate());
-      detail.quad(P(-L, sv * W, eaveY - drop), P(L, sv * W, eaveY - drop), P(L, sv * hw, base - 0.05), P(-L, sv * hw, base - 0.05), house ? COLOR.eaveShade : COLOR.soffit, UP.clone().negate());
+      // (B272: the drip tiles' row cut out by the shader, EAVE_DRIP; the underside's rafters, RAFTERS.)
+      detail.quad(P(-L, sv * W, eaveY - drop), P(L, sv * W, eaveY - drop), P(L, sv * W, eaveY + 0.04), P(-L, sv * W, eaveY + 0.04), house ? COLOR.dripTile : COLOR.fascia, sv > 0 ? axisV : axisV.clone().negate(),
+        house ? dripSurface(-L, L, drop + 0.04) : undefined);
+      const sy = house && BUILD_KNOB.drip ? eaveY - DRIP_SOFFIT : eaveY - drop;
+      detail.quad(P(-L, sv * W, sy), P(L, sv * W, sy), P(L, sv * hw, base - 0.05), P(-L, sv * hw, base - 0.05), house ? COLOR.eaveShade : COLOR.soffit, UP.clone().negate(),
+        rafterSurface(-L, L, -L, L));
+    }
+    if (!parapet && BUILD_KNOB.verge) {
+      // The gable ends' verges (B272; structure 0.0): the slope was a sheet of no thickness, and from the gable end one
+      // looked up into the open wedge between it and the eaves' underside, two black triangles either side of every
+      // house. Now the tiles' edge stands down a hand's breadth along each rake (deeper than the eaves' row, so it hides
+      // the wedge's open end), and under the verge, from the gable wall out, its underside. Not a taller eave board: B133.
+      const t = house ? 0.12 : drop + 0.03;
+      for (const su of [1, -1]) {
+        const out = su > 0 ? axisU : axisU.clone().negate(), u = su * L, uw = su * hl;
+        for (const sv of [1, -1]) {
+          detail.quad(P(u, sv * W, eaveY - t), P(u, 0, ridgeY - t), P(u, 0, ridgeY + 0.02), P(u, sv * W, eaveY + 0.02), house ? COLOR.dripTile : COLOR.fascia, out,
+            house && BUILD_KNOB.drip ? { kind: 0, seed: VERGE, uv: [[0, 0], [slant, 0], [slant, 1], [0, 1]] } : undefined);
+          detail.quad(P(uw, sv * W, eaveY - t), P(u, sv * W, eaveY - t), P(u, 0, ridgeY - t), P(uw, 0, ridgeY - t), house ? COLOR.eaveShade : COLOR.soffit, UP.clone().negate());
+        }
+      }
     }
     if (!parapet) {
       if (gold) {
@@ -582,6 +608,7 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
       }
     }
     addRidge(builder, P, gx + 0.15, ridgeY - 0.05, axisV, !style.curl);
+    if (!style.curl) addHipEaves(detail, P, L, W, hl, hw, eaveY, base, axisU, axisV);
     // 重檐歇山: a skirt of eaves round the walls lower down, high enough to hang the lanterns and the plaque under.
     if (kind === RoofKind.DoubleHipGable) addSkirt(builder, P, hl, hw, base * 0.62, 1.0, tint, axisU, upV, downV, bay, 1.3, true);
     return;
@@ -594,6 +621,7 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
   builder.tri(P(L, -W, eaveY), P(L, W, eaveY), P(r, 0, ridgeY), tint, axisU.clone().add(UP), roof(endUv));
   builder.tri(P(-L, -W, eaveY), P(-L, W, eaveY), P(-r, 0, ridgeY), tint, axisU.clone().negate().add(UP), roof(endUv));
   addRidge(builder, P, r + 0.3, ridgeY - 0.05, axisV, !style.plainRidge);
+  addHipEaves(detail, P, L, W, hl, hw, eaveY, base, axisU, axisV);
   if (kind !== RoofKind.DoubleHip) return;
   // 重檐: hip lines and swept corners, and a second, skirt roof round the walls further down.
   for (const su of [1, -1]) for (const sv of [1, -1]) {
@@ -601,6 +629,46 @@ export function addPitchedRoof(builder: MeshBuilder, g: NonNullable<BuildingData
     addFlick(builder, P, L, W, su, sv, eaveY, 1.3);
   }
   addSkirt(builder, P, hl, hw, base * 0.55, 1.1, tint, axisU, upV, downV, bay, 1.1);
+}
+
+/**
+ * B272 (ISSUES): the seeds that mark an untextured face for the facades' shader. EAVE_DRIP: an eave's row of drip tiles
+ * (滴水) and round cover-tile ends (勾头), cut out against what is behind it, aFUV.x metres along the eave in the roof's
+ * own frame (so the tiles fall under the slope's columns), aFUV.y 0 at its foot to 1 at its top. VERGE: a gable's rake,
+ * the courses' edges, aFUV.x metres up the rake. RAFTERS: an eave's underside, rafters 0.23 m apart over grey 望砖,
+ * aFUV.x metres along the eave, aFUV.y 0 at the eave's edge to 1 at the wall. PLINTH_FACE: a 勒脚's face and top, damp,
+ * moss and patching by world position. (Past every house's seed, as NO_SHADOW.)
+ */
+const EAVE_DRIP = 40003, VERGE = 40004, RAFTERS = 40005, PLINTH_FACE = 40006;
+/** (`h`: the strip's height, m; aFUV.y runs −h at its foot to 0 at its top, so the shader lays the tiles out in metres.) */
+const dripSurface = (a: number, b: number, h: number): Surface | undefined =>
+  BUILD_KNOB.drip ? { kind: 0, seed: EAVE_DRIP, uv: [[a, -h], [b, -h], [b, 0], [a, 0]] } : undefined;
+/**
+ * How far below the slope's edge an eave's underside meets the drip strip, where the strip is cut to the drip tiles
+ * (B272 评审): just under the row of tile ends, so the drips hang free below it, as on a real eave, and the open slots
+ * between them show the rafters behind, not the sky through the hollow of the eave.
+ */
+const DRIP_SOFFIT = 0.01;
+/** The soffit's quad (outer a, outer b, inner b, inner a): `a0`..`b0` metres along its outer edge, `a1`..`b1` along its inner. */
+const rafterSurface = (a0: number, b0: number, a1: number, b1: number): Surface | undefined =>
+  BUILD_KNOB.rafter ? { kind: 0, seed: RAFTERS, uv: [[a0, 0], [b0, 0], [b1, 1], [a1, 1]] } : undefined;
+
+/**
+ * A hipped roof's eaves (B272): the row of drip tiles round all four sides and the underside from it back to the walls,
+ * mitred at the corners; without them the slopes ended in an edge of no thickness, and under them one saw the tiles'
+ * own backs.
+ */
+function addHipEaves(detail: MeshBuilder, P: (u: number, v: number, y: number) => THREE.Vector3, L: number, W: number, hl: number, hw: number, eaveY: number, base: number, axisU: THREE.Vector3, axisV: THREE.Vector3): void {
+  if (!BUILD_KNOB.verge) return;
+  const t = 0.11, down = UP.clone().negate(), st = BUILD_KNOB.drip ? DRIP_SOFFIT : t;
+  for (const sv of [1, -1]) {
+    detail.quad(P(-L, sv * W, eaveY - t), P(L, sv * W, eaveY - t), P(L, sv * W, eaveY + 0.02), P(-L, sv * W, eaveY + 0.02), COLOR.dripTile, sv > 0 ? axisV : axisV.clone().negate(), dripSurface(-L, L, t + 0.02));
+    detail.quad(P(-L, sv * W, eaveY - st), P(L, sv * W, eaveY - st), P(hl, sv * hw, base - 0.05), P(-hl, sv * hw, base - 0.05), COLOR.soffit, down, rafterSurface(-L, L, -hl, hl));
+  }
+  for (const su of [1, -1]) {
+    detail.quad(P(su * L, -W, eaveY - t), P(su * L, W, eaveY - t), P(su * L, W, eaveY + 0.02), P(su * L, -W, eaveY + 0.02), COLOR.dripTile, su > 0 ? axisU : axisU.clone().negate(), dripSurface(-W, W, t + 0.02));
+    detail.quad(P(su * L, -W, eaveY - st), P(su * L, W, eaveY - st), P(su * hl, hw, base - 0.05), P(su * hl, -hw, base - 0.05), COLOR.soffit, down, rafterSurface(-W, W, -hw, hw));
+  }
 }
 
 /** The lower roof of a double-eaved hall (重檐): a band of eaves round the walls at height ys, dropping `drop` over 1.8 m. */
@@ -1471,15 +1539,32 @@ function forEdges(ring: number[], fn: (i: number, ax: number, ay: number, bx: nu
   }
 }
 
+/** The plinths' cement greys (B272), one a house. */
+const PLINTH_GREYS = [new THREE.Color('#77746c'), new THREE.Color('#6b6a65'), new THREE.Color('#858278')];
+
 /** Stone base course (勒脚) standing just proud of the walls, broken by the shop openings; not on the edges `skip` says. */
-function addPlinth(builder: MeshBuilder, ring: number[], height: number, shopsOn?: (edge: number) => Shop[] | undefined, skip?: (edge: number) => boolean): void {
+function addPlinth(builder: MeshBuilder, ring: number[], height: number, shopsOn?: (edge: number) => Shop[] | undefined, skip?: (edge: number) => boolean, index?: number): void {
+  // (B272, structure 0.7: one height, one grey and 4 cm proud on every house, a flat band meeting the wall in a hard
+  // line. Now each house its own, by its position (dice-by-position): up to 6 cm higher (more would cover the doors painted over it), 4–7 cm proud, one of three
+  // cement greys, and a sloped top back to the wall, which catches the sky; the shader puts damp, moss and patching on it.)
+  const vary = BUILD_KNOB.plinth && index !== undefined;
+  if (vary) height += 0.06 * rand(index, 951);
+  const o = vary ? 0.04 + 0.03 * rand(index, 952) : 0.04;
+  const color = vary ? PLINTH_GREYS[Math.floor(rand(index, 953) * PLINTH_GREYS.length)] : COLOR.baseStone;
+  // (aFUV.y the height over the plinth's foot on its face, 0 at its outer edge to 1 at the wall on its top: the damp
+  // measured from the ground the house stands on, not from the world's zero; B272 评审.)
+  const mark = (y0: number, y1: number): Surface | undefined => (vary ? { kind: 0, seed: PLINTH_FACE, uv: [[0, y0], [0, y0], [0, y1], [0, y1]] } : undefined);
   forEdges(ring, (i, ax, ay, _bx, _by, len, ux, uy, nx, ny) => {
     if (skip?.(i)) return;
-    const o = 0.04;
     const run = (t0: number, t1: number) => {
       if (t1 - t0 < 0.02) return;
       const x0 = ax + ux * t0 + nx * o, y0 = ay + uy * t0 + ny * o, x1 = ax + ux * t1 + nx * o, y1 = ay + uy * t1 + ny * o;
-      builder.quad(v3(x0, y0, 0), v3(x1, y1, 0), v3(x1, y1, height), v3(x0, y0, height), COLOR.baseStone, v3(nx, ny));
+      builder.quad(v3(x0, y0, 0), v3(x1, y1, 0), v3(x1, y1, height), v3(x0, y0, height), color, v3(nx, ny), mark(0, height));
+      if (vary) {
+        // The top, sloped back up to the wall (wall side 3 cm higher), so the rain runs off it.
+        const wx0 = ax + ux * t0, wy0 = ay + uy * t0, wx1 = ax + ux * t1, wy1 = ay + uy * t1;
+        builder.quad(v3(x0, y0, height), v3(x1, y1, height), v3(wx1, wy1, height + 0.03), v3(wx0, wy0, height + 0.03), color, v3(nx * 0.6, ny * 0.6).add(UP), mark(0, 1));
+      }
     };
     let t = 0;
     for (const s of shopsOn?.(i) ?? []) {
@@ -1528,6 +1613,14 @@ const THIN: Surface = { kind: 0, seed: NO_SHADOW, uv: [[0, 0], [0, 0], [0, 0], [
  * their washing in one after another as the rain comes on, and put it out again one after another as the town dries.
  */
 const WASHING = 40002;
+/** The washing moves in the wind (wind.ts, B273; ?rwind=0 or ?rwashwind=0: still, as before). */
+const WASHING_WIND = REAL_LAUNDRY && WIND_ON !== 0 && new URLSearchParams(location.search).get('rwashwind') !== '0';
+/** The sway on a washing face's vertex at begin_vertex (`nrm`: the shader's name for the face's normal). */
+const WASHING_SWAY_LINE = (nrm: string) => `
+  if ( aFacade.x < 0.5 && abs( aFacade.y - ${WASHING.toFixed(1)} ) < 0.5 && aFUV.y > 0.001 ) {
+    vec3 washW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+    transformed += washingSway( washW, ( mat3( modelMatrix ) * ${nrm} ).xz, aFUV.y, fract( aFUV.x * 91.7 ) * 6.283 );
+  }`;
 const FADE_WASHING = REAL_LAUNDRY && new URLSearchParams(location.search).get('rlaundryfade') !== '0';
 // Player x/z and the tier's streaming radius, shared by the colour and sun passes.
 const washingView = { value: new THREE.Vector3() };
@@ -1556,10 +1649,12 @@ function detailDepth(): THREE.MeshDepthMaterial {
   thinDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
   thinDepth.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aFacade;\nattribute vec2 aFUV;\nuniform float uWet;')
+      .replace('#include <common>', `#include <common>\nattribute vec3 aFacade;\nattribute vec2 aFUV;\nuniform float uWet;${WASHING_WIND ? WIND_GLSL + WASHING_SWAY_GLSL : ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>${WASHING_WIND ? WASHING_SWAY_LINE('normal') : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>\n  if ( aFacade.x < 0.5 && ( abs( aFacade.y - ${NO_SHADOW.toFixed(1)} ) < 0.5 || ( abs( aFacade.y - ${WASHING.toFixed(1)} ) < 0.5 && uWet > aFUV.x ) ) ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );`);
     fadeWashing(shader);
     shader.uniforms.uWet = WET;
+    if (WASHING_WIND) Object.assign(shader.uniforms, windUniforms());
   };
   return thinDepth;
 }
@@ -1624,8 +1719,10 @@ function addCopingEave(builder: MeshBuilder, ring: number[], top: number, tint: 
     const a = -depth, b = len + depth;
     const P = (t: number, d: number, z: number) => v3(ax + ux * t + nx * d, ay + uy * t + ny * d, z);
     builder.quad(P(a, 0, y1), P(b, 0, y1), P(b, depth, y0), P(a, depth, y0), tint, v3(nx, ny).add(UP), { kind: Facade.Roof, seed, uv: [[a / bay, slant], [b / bay, slant], [b / bay, 0], [a / bay, 0]] });
-    builder.quad(P(a, depth, y0 - 0.07), P(b, depth, y0 - 0.07), P(b, depth, y0 + 0.02), P(a, depth, y0 + 0.02), COLOR.dripTile, v3(nx, ny));
-    builder.quad(P(a, 0, top - 0.02), P(b, 0, top - 0.02), P(b, depth, y0 - 0.07), P(a, depth, y0 - 0.07), COLOR.eaveShade, UP.clone().negate());
+    builder.quad(P(a, depth, y0 - 0.07), P(b, depth, y0 - 0.07), P(b, depth, y0 + 0.02), P(a, depth, y0 + 0.02), COLOR.dripTile, v3(nx, ny), dripSurface(a, b, 0.09));
+    const sy = BUILD_KNOB.drip ? y0 - DRIP_SOFFIT : y0 - 0.07;
+    builder.quad(P(a, 0, top - 0.02), P(b, 0, top - 0.02), P(b, depth, sy), P(a, depth, sy), COLOR.eaveShade, UP.clone().negate(),
+      BUILD_KNOB.rafter ? { kind: 0, seed: RAFTERS, uv: [[a, 1], [b, 1], [b, 0], [a, 0]] } : undefined);
   });
 }
 
@@ -1644,7 +1741,8 @@ function addPentRoof(builder: MeshBuilder, ax: number, ay: number, ux: number, u
   // fascia's lower edge, plain by day, lit by the facade shader where it finds TRIM_SEED on an untextured face.
   builder.quad(P(a, depth + 0.015, y - drop - 0.16), P(b, depth + 0.015, y - drop - 0.16), P(b, depth + 0.015, y - drop - 0.1), P(a, depth + 0.015, y - drop - 0.1), COLOR.fascia, v3(nx, ny),
     { kind: 0, seed: TRIM_SEED, uv: [[0, 0], [0, 0], [0, 0], [0, 0]] });
-  builder.quad(P(a, 0, y - 0.2), P(b, 0, y - 0.2), P(b, depth, y - drop - 0.16), P(a, depth, y - drop - 0.16), COLOR.soffit, UP.clone().negate());
+  builder.quad(P(a, 0, y - 0.2), P(b, 0, y - 0.2), P(b, depth, y - drop - 0.16), P(a, depth, y - drop - 0.16), COLOR.soffit, UP.clone().negate(),
+    BUILD_KNOB.rafter ? { kind: 0, seed: RAFTERS, uv: [[a, 1], [b, 1], [b, 0], [a, 0]] } : undefined);
   // Ends.
   for (const t of [a, b]) builder.tri(P(t, 0, y), P(t, depth, y - drop), P(t, 0, y - 0.2), COLOR.fascia, v3(t === a ? -ux : ux, t === a ? -uy : uy));
   shadeBand(ax, ay, ux, uy, nx, ny, a, b, y - 0.2, 0.35 + depth * 1.0, 0.7);
@@ -1839,7 +1937,13 @@ function addDryingRack(builder: MeshBuilder, ax: number, ay: number, ux: number,
       const tc = t + wide / 2, o = P(tc, d, g.hanger ? z : top);
       const a = v3(ux * c + nx * s, uy * c + ny * s), m = v3(nx * c - ux * s, ny * c - uy * s);
       const at = ([x, y, e]: [number, number, number]) => o.clone().addScaledVector(a, x - g.w / 2).addScaledVector(m, e).addScaledVector(UP, -y);
-      for (const piece of g.pieces) builder.quad(at(piece.p[0]), at(piece.p[1]), at(piece.p[2]), at(piece.p[3]), piece.wire ? LAUNDRY_WIRE : g.color.clone().multiplyScalar(piece.k), m, CLOTH);
+      // (aFUV.y: how far below the pole each corner hangs, for the wind, wind.ts WASHING_SWAY_GLSL; B273. A hanger's
+      // hook is 0 there, so it stays on the pole.)
+      const drop0 = g.hanger ? 0 : top - z;
+      for (const piece of g.pieces) {
+        const cloth: Surface = WASHING_WIND ? { ...CLOTH, uv: piece.p.map(([, y]) => [takenIn, Math.max(0, y + drop0)]) as Surface['uv'] } : CLOTH;
+        builder.quad(at(piece.p[0]), at(piece.p[1]), at(piece.p[2]), at(piece.p[3]), piece.wire ? LAUNDRY_WIRE : g.color.clone().multiplyScalar(piece.k), m, cloth);
+      }
       LAUNDRY_STATS.items++;
       t += wide + 0.03 + r(base + 8) * 0.22;
     }
@@ -2341,7 +2445,7 @@ function addBuilding(builder: MeshBuilder, b: BuildingData, _slot: number, base:
       }
     }
   });
-  if (traditional || (modern && whiteFlats)) addPlinth(detail, b.p, traditional ? 0.45 : 0.6, shopsOn, faces.size ? bare : undefined);
+  if (traditional || (modern && whiteFlats)) addPlinth(detail, b.p, traditional ? 0.45 : 0.6, shopsOn, faces.size ? bare : undefined, index);
 
   if (roofG) {
     addRing(builder, b.p, 0, b.h, ringTint, outerKind, ringSeed, shopsOn, eavesOver(b.p, roofG, b.h), trial);
@@ -2939,8 +3043,12 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
     // The street's reflection in the glass (shading.ts StreetCube, B102).
     uStreet: STREET.map,
     uStreetK: STREET.k,
+    uFxWet: FX.wetcube,
+    uBuildFx: BUILD_FX,
     uNight: NIGHT,
     uWindows: WINDOWS,
+    uRealT: REAL_T,
+    uTvOn: TV_ON,
     uShops: SHOPS_OPEN,
     uWet: WET,
     uLamps: LAMPS,
@@ -2964,6 +3072,16 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
   };
   // (?real=1 windows, realWalls.ts REAL_WINDOWS.) The relief read at `uv`, the footprint `dx`, `dy`.
   const WIN = REAL_WINDOWS;
+  /**
+   * Lit windows by night (ISSUES B270, 12-18): no ring of dots round them, each room a little brighter or dimmer, and
+   * nothing of the street's mirror over a lit pane (it laid a blue-white sheen over it). `?rwinlit=0` as before;
+   * `?rwinvar=` how much dimmer the dimmest room is (0.45).
+   */
+  const LIT_WIN = new URLSearchParams(location.search).get('rwinlit') !== '0';
+  /** B273: televisions flickering in a few lit windows, a failing tube in fewer (?rflicker=0 none; ?rtv the share). */
+  const TV_FLICKER = new URLSearchParams(location.search).get('rflicker') !== '0';
+  const TV_SHARE = Number(new URLSearchParams(location.search).get('rtv') ?? 0.035), TUBE_SHARE = 0.006;
+  const LIT_WIN_VAR = Number(new URLSearchParams(location.search).get('rwinvar') ?? 0.45);
   const rel = (uv: string, dx = 'gx', dy = 'gy') => `(page2 ? textureGrad(uReliefMap2, ${uv}, ${dx}, ${dy}).r : textureGrad(uReliefMap, ${uv}, ${dx}, ${dy}).r)`;
   const HOME_KINDS = [Facade.TradHouse, Facade.TradShop, Facade.Residential, Facade.ResidentialShop, Facade.TradTimber, Facade.ResidentialNew, Facade.ShutterShop, Facade.ShutterShut, Facade.Xincun, Facade.XincunSide, Facade.TradShopWhite]
     .map((k) => `facadeKind == ${k}`).join(' || ');
@@ -2977,10 +3095,12 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFacade = aFacade;\nvFUV = aFUV;\nvLampW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvLampN = normalize(mat3(modelMatrix) * objectNormal);')
     // (laundry.ts: the washing is taken in when it rains.)
     if (REAL_LAUNDRY) shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uWet;')
+      .replace('#include <common>', `#include <common>\nuniform float uWet;${WASHING_WIND ? WIND_GLSL + WASHING_SWAY_GLSL : ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>${WASHING_WIND ? WASHING_SWAY_LINE('objectNormal') : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>\n  if ( aFacade.x < 0.5 && abs( aFacade.y - ${WASHING.toFixed(1)} ) < 0.5 && uWet > aFUV.x ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );`);
     fadeWashing(shader);
-    shader.fragmentShader = shader.fragmentShader
+    // (REAL_ENV_GLOSS_KEEP, realLook.ts shadeFill: the facades' glass keeps the sky's sheen it was judged with, B192 第十三轮.)
+    shader.fragmentShader = ('#define REAL_ENV_GLOSS_KEEP\n' + shader.fragmentShader)
       .replace(
         '#include <common>',
         `#include <common>
@@ -3007,8 +3127,12 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         uniform float uPom;
         uniform samplerCube uStreet;
         uniform float uStreetK;
+        uniform float uFxWet;
+        uniform float uBuildFx;
         uniform float uNight;
         uniform float uWindows;
+        uniform float uRealT;
+        uniform float uTvOn;
         uniform float uShops;
         uniform float uWet;
         uniform vec4 uFacadeLayout[${FACADE_KINDS}];
@@ -3048,6 +3172,8 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         vec3 trimGlow = vec3(0.0);
         float streetLampK = 1.0;   // 0 indoors (苏州博物馆's lobby, B203: the street lamps' light would come through its walls)
         float facadeGloss = 0.0;
+        // (B271 ⑥: 1 on the paving laid from this atlas (平江路's slabs, 观前街's granite, the pavements), for its wet sheen.)
+        float facadePave = 0.0;
         // The relief's tilt of the normal (normal_fragment_maps) and the sun's self-shadow in its hollows (lights_fragment_begin).
         vec3 facadeDN = vec3(0.0);
         float facadeSun = 1.0;
@@ -3351,24 +3477,83 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
             bool shopFloor = storey < 0.5 && (facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.ResidentialShop}
               || facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.TradShopWhite} || facadeKind == ${Facade.Renheng}
               || facadeKind == ${Facade.StoneClad} || facadeKind == ${Facade.MetalClad});
-            float windowId = floor(255.0 * (page2 ? textureGrad(uGlossMap2, rUv, dFdx(cont) / grid, dFdy(cont) / grid).g
-              : textureGrad(uGlossMap, rUv, dFdx(cont) / grid, dFdy(cont) / grid).g) + 0.5);
+            ${LIT_WIN ? `// (The window's number from the texel it falls in, not filtered (ISSUES B270): blended with the wall's 0 along a
+            // window's edge it gave every pixel there a number of its own, lit or dark at random, a ring of dots round the panes.)
+            float windowId = floor(255.0 * (page2 ? texelFetch(uGlossMap2, ivec2(fract(rUv) * vec2(textureSize(uGlossMap2, 0))), 0).g
+              : texelFetch(uGlossMap, ivec2(fract(rUv) * vec2(textureSize(uGlossMap, 0))), 0).g) + 0.5);` : `float windowId = floor(255.0 * (page2 ? textureGrad(uGlossMap2, rUv, dFdx(cont) / grid, dFdy(cont) / grid).g
+              : textureGrad(uGlossMap, rUv, dFdx(cont) / grid, dFdy(cont) / grid).g) + 0.5);`}
             float lit = shopFloor ? step(facadeHash(vec3(floor(bay / 3.0), 0.0, fseed + 91.0)), uShops)
               : step(facadeHash(vec3(bay + windowId * 0.613, storey, fseed + 57.0)), uWindows);
             // (A shopfront's glass at 0.55 of its glow by night since B182: in full, under the night's exposure, it was a
             // flat white pane; the windows upstairs as they were.)
             facadeGlow = lightTex * lit * (shopFloor ? 0.55 : 1.0);
+            ${LIT_WIN ? `// (B270: each lit room its own brightness, and brighter towards the ceiling light than at the sill: lit all
+            // alike, the windows upstairs were flat white cards.)
+            if (!shopFloor) {
+              float roomK = facadeHash(vec3(bay + windowId * 0.613, storey, fseed + 13.0));
+              facadeGlow *= mix(${(1 - LIT_WIN_VAR).toFixed(2)}, 1.1, roomK) * mix(0.78, 1.08, smoothstep(0.15, 0.85, (rUv * grid - cell).y));
+            }` : ''}
+            ${TV_FLICKER ? `// (B273: a few rooms with the television on, the window a cool blue-white that jumps as the picture cuts, a
+            // shot every second or two; and one window in a couple of hundred with a tube going, a stutter of dark now and
+            // then. Real seconds, by the window's own number, so no two keep time together.)
+            if (!shopFloor && lit > 0.5 && uTvOn > 0.5 && vViewPosition.z < 220.0) {
+              float tvK = facadeHash(vec3(bay + windowId * 0.613, storey, fseed + 23.0));
+              if (tvK < ${TV_SHARE.toFixed(3)}) {
+                float tvT = uRealT * (0.6 + tvK * 12.0) + tvK * 97.0;
+                float cut = facadeHash(vec3(floor(tvT), tvK * 31.0, fseed + 29.0));
+                // (B273 复修: only the screen lights the room, the ceiling light off: about half a lit room's light and
+                // plainly blue. At a lit room's brightness and a pale tint it came out the same white as the rooms beside
+                // it under the night's exposure, and at ?rtv=0.5 not one window could be told apart, gq, spawn, flats.)
+                float glow = mix(0.7, 1.0, cut) * (0.93 + 0.07 * sin(uRealT * 17.0 + tvK * 50.0));
+                facadeGlow = vec3(dot(facadeGlow, vec3(0.3, 0.5, 0.2))) * mix(vec3(0.24, 0.36, 0.72), vec3(0.4, 0.46, 0.66), cut) * glow;
+              } else if (tvK > ${(1 - TUBE_SHARE).toFixed(4)}) {
+                float tb = uRealT * 9.0 + tvK * 400.0;
+                float stutter = step(0.88, facadeHash(vec3(floor(tb), tvK * 7.0, fseed + 31.0))) * step(0.5, fract(tb * 3.0));
+                facadeGlow *= 1.0 - 0.85 * stutter;
+              }
+            }` : ''}
           }
           // Wet from the rain (world/weather.ts): the paving three tenths darker, the roofs a little.
           // An ordinary house's tiles (RoofStyle.house; TAR_FOOT marks them on a roof): fired clay, matte. Seen at a
           // glancing angle from the street the sky's sheen otherwise turns the dark grey slope pale beige and it reads
           // as a flat top (桃花坞大街 全景 2022-09, ISSUES B133); wet, they shine again.
           if (facadeKind == ${Facade.Roof} && tarFoot) facadeSheen = mix(0.25, 1.0, uWet);
+          // (B271 复修: not the stone of a bench's seat, a parapet's coping or a wall's top: the street's sky came out on
+          // those narrow tops as pale blocks on dark wet stone, each block one piece of the top, rain-pj1's canal-side
+          // bench. The streets, squares and bridges are laid in the paving kinds, never in this one. ?rpavetop=0 as first made.)
+          if (paving && vLampN.y >= 0.5 && facadeKind != ${Facade.Roof} && facadeKind != ${Facade.MetalRoof} && facadeKind != ${Facade.Hedge}${PAVE_TOPS ? ` && facadeKind != ${Facade.Stone}` : ''}) facadePave = 1.0;
           if (paving) diffuseColor.rgb *= 1.0 - (facadeKind == ${Facade.Hedge} ? 0.1 : facadeKind == ${Facade.Roof} || facadeKind == ${Facade.MetalRoof} ? 0.15 : 0.3) * uWet;
           facadeRough = facadeKind == ${Facade.Residential} || facadeKind == ${Facade.ResidentialNew} || facadeKind == ${Facade.ShutterShop} || facadeKind == ${Facade.ShutterShut} || facadeKind == ${Facade.ResidentialShop} ? 0.66
             : facadeKind == ${Facade.Commercial} || facadeKind == ${Facade.CivicStone} || facadeKind == ${Facade.SilkStone} || facadeKind == ${Facade.Renheng} || facadeKind == ${Facade.GlassBrick} || facadeKind == ${Facade.GlassWall} || facadeKind == ${Facade.StoneClad} || facadeKind == ${Facade.StoneCladSide} ? 0.74
             : facadeKind == ${Facade.Sidewalk} || facadeKind == ${Facade.PedTiles} || facadeKind == ${Facade.Paving} || facadeKind == ${Facade.Granite} ? 0.8
             : facadeKind == ${Facade.MetalRoof} || facadeKind == ${Facade.MetalClad} || facadeKind == ${Facade.MetalCladSide} ? 0.55 : 0.92;
+          ${BUILD_KNOB.tileVar ? `// (B272 ④: the tiles one by one, by their column and course on the slope: one in twenty a newer, paler tile, one in
+          // twenty-five broken or sunk and dark, stretches re-laid paler, and moss in the pans, most near the eaves, as
+          // pj_commons_12 / _26 show; gone where a tile is under a couple of pixels, so the far roofs keep their grey.)
+          if (facadeKind == ${Facade.Roof} && uBuildFx > 0.5) {
+            float txm = vFUV.x * uFacadeBay[facadeKind];
+            vec2 tc = vec2(floor(txm / 0.25), floor(fy / 0.125));
+            float tfar = 1.0 - smoothstep(0.06, 0.16, max(fwidth(txm), fwidth(fy)));
+            float th = facadeHash(vec3(tc, fseed + 61.0));
+            float tv = th < 0.05 ? 1.3 : th < 0.09 ? 0.6 : 0.9 + 0.2 * facadeHash(vec3(tc, fseed + 63.0));
+            float relaid = smoothstep(0.72, 0.8, facadeNoise(vec2(txm, fy) * 0.3, fseed + 65.0));
+            diffuseColor.rgb *= mix(1.0, tv, tfar) * (1.0 + 0.16 * relaid);
+            float tpan = 1.0 - smoothstep(0.5, 0.6, fract(txm / 0.25));
+            float mossN = facadeNoise(vec2(txm * 0.7, fy * 0.45), fseed + 67.0) + 0.5 * facadeNoise(vec2(txm, fy) * 2.3, fseed + 69.0);
+            float moss = smoothstep(0.95, 1.3, mossN + 0.4 * (1.0 - smoothstep(0.0, 2.0, fy))) * mix(0.45, 1.0, tpan) * (1.0 - 0.7 * relaid);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.0, 1.32, 0.62) + vec3(0.004, 0.008, 0.0), moss * 0.75);
+          }` : ''}
+          ${BUILD_KNOB.paveWear ? `// (B272 ⑤: the paving's tops dirtied and worn smooth in broad patches by world position, across the slabs' joints,
+          // so the street reads as one worn floor and not as a board of tiles each its own shade.)
+          if (paving && uBuildFx > 0.5 && vLampN.y > 0.5 && facadeKind != ${Facade.Roof} && facadeKind != ${Facade.MetalRoof} && facadeKind != ${Facade.Hedge}) {
+            // (One fetch of the walls' scanned blotches, 7 m and 2.3 m a picture, a soft mip: cheaper than two noises over
+            // the whole street, timed in pj1, ISSUES B272.)
+            float pw = ${SCANS ? 'texture(uWallDetail, vec3(vLampW.xz / 7.0 + 0.31, 1.0), 2.0).g * 0.6 + texture(uWallDetail, vec3(vLampW.xz / 2.3, 1.0), 1.0).g * 0.4' : 'texture2D(uWallDetail, vLampW.xz / 7.0).r'};
+            // (Half as strong on the pedestrian streets' granite (观前街): over their slabs the full dirt hid the joints, B272 评审.)
+            float pwk = facadeKind == ${Facade.PedTiles} ? 0.5 : 1.0;
+            diffuseColor.rgb *= 1.0 + pwk * (${SCANS ? '0.34 * pw - 0.28' : '0.24 * pw - 0.16'});
+            facadeRough *= mix(1.0, 0.72, smoothstep(${SCANS ? '0.86, 0.97' : '0.55, 0.8'}, pw));
+          }` : ''}
           if (!paving) {
             float xm = vFUV.x * uFacadeBay[facadeKind];
             float seed = fseed;
@@ -3385,6 +3570,20 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
               float wd = ${SCANS ? `texture(uWallDetail, vec3(gp / ${FACADE_SCAN.render.toFixed(1)}, 0.0))` : 'texture2D(uWallDetail, gp)'}.r * 2.0;
               diffuseColor.rgb *= 1.0 + (wd - 1.0) * ga * 4.0 * gfade;
             }
+            ${BUILD_KNOB.wood ? `// (B272 ⑨: the timber fronts, where the picture is brown wood: a vertical grain, oil paint's sheen (roughness 0.55),
+            // and at the foot, where the rain splashes, gone silver-grey and matte; pj_commons_26 / _07.)
+            if (facadeKind == ${Facade.TradShop} || facadeKind == ${Facade.TradTimber} || facadeKind == ${Facade.TradHouse} || facadeKind == ${Facade.TradShopWhite}) {
+              vec3 ft = facadeTex.rgb;
+              float woodK = smoothstep(0.03, 0.09, ft.r - ft.b) * (1.0 - smoothstep(0.45, 0.7, dot(ft, vec3(0.333)))) * (1.0 - smoothstep(0.2, 0.5, facadeGloss));
+              if (woodK > 0.01 && uBuildFx > 0.5) {
+                float gfar = 1.0 - smoothstep(0.25, 0.7, fwidth(xm * 55.0));
+                float grain = facadeNoise(vec2(xm * 55.0, fy * 2.2), seed + 81.0) * 0.6 + facadeNoise(vec2(xm * 150.0, fy * 7.0), seed + 83.0) * 0.4;
+                diffuseColor.rgb *= mix(1.0, 0.8 + 0.4 * grain, woodK * gfar);
+                float wfoot = 1.0 - smoothstep(0.25, 0.85, fy + 0.3 * facadeNoise(vec2(xm * 1.3, 0.0), seed + 85.0));
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.45, 0.25))) * 1.3 + 0.008, wfoot * woodK * 0.65);
+                facadeRough = mix(facadeRough, 0.55, woodK * (1.0 - wfoot));
+              }
+            }` : ''}
             // Joints drawn here rather than in the atlas (ISSUES B101; gap 6B): hard lines however near, on the
             // atlas's own grid, so they never fight the picture; fading out where a course is under two pixels.
             // The grey bricks' lime joints, 15 bricks and 50 courses a tile (facadeAtlas.ts BRICK_GRID), staggered
@@ -3550,7 +3749,85 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
           trimGlow += diffuseColor.rgb * (skylight ? vec3(0.25, 0.22, 0.18) : vec3(1.0, 0.82, 0.6) * ${MUSEUM_NIGHTFILL.toFixed(2)} * backHalf) * uLamps;
           // (Indoors the night sky's ambient doesn't reach: the unlit front of the lobby darker than the plaster outside.)
           if (!skylight) diffuseColor.rgb *= 1.0 - 0.75 * uLamps * (1.0 - backHalf);
-        }${realFootShade()}`,
+        }${realFootShade()}
+        // B272 (buildLook.ts): the roofs' edges, the eaves' undersides and the plinths, untextured faces marked by seed.
+        if (vFacade.x < 0.5 && abs(vFacade.y - ${EAVE_DRIP.toFixed(1)}) < 0.5 && uBuildFx > 0.5) {
+          // The drip tiles (滴水) hanging under the pans, each a rounded point, and the round ends (勾头) of the cover tiles
+          // between them a little higher: the strip cut to their shape against the sky or the wall behind; whole where a
+          // tile is under a couple of pixels, so the far eaves don't crawl.
+          // (B272 评审: laid out in metres down from the strip's top (aFUV.y −h..0). The tile ends a solid band 5 cm deep,
+          // the round cover-tile ends (勾头) in it as discs; under it, one pointed 滴水 a pan, 13 cm wide and 5 cm deep at
+          // most, hanging free below the eave's underside (DRIP_SOFFIT); below the drips nothing. In the roof tiles' own
+          // shade, none lighter: lobes a strip deep and 1.35× bright read as a pale lace pelmet under the garden's
+          // eaves and as black saw teeth against a dusk sky.)
+          float dt = -vFUV.y;
+          float dcol = vFUV.x / 0.25, dph = fract(dcol), dfw = fwidth(dcol);
+          float dcut = 1.0 - smoothstep(0.3, 0.6, dfw);
+          float dband = 0.05, dD = 0.05;
+          float dd = abs(dph - 0.5) / 0.26;
+          // (A point at the tip, its shoulders rounding into the band: depth D·(1 − d)(1 + 0.6 d).)
+          float dripDepth = dd < 1.0 ? dD * (1.0 - dd) * (1.0 + 0.6 * dd) : 0.0;
+          if (dt > dband + mix(dD * 0.4, dripDepth, dcut)) discard;
+          float dh = facadeHash(vec3(floor(dcol), 5.0, 0.0));
+          float dshade;
+          if (dt <= dband) {
+            // The band: each cover tile's round end, a disc 9 cm across with its rim catching a little light, a dark
+            // line under the band where the drips start.
+            vec2 cq = vec2(min(dph, 1.0 - dph) * 0.25, dt - 0.026);
+            float cr = length(cq) / 0.045;
+            dshade = cr < 1.0 ? 0.95 + 0.08 * smoothstep(0.7, 0.95, cr) - 0.12 * smoothstep(0.95, 1.0, cr) : 0.88;
+            dshade *= 1.0 - 0.25 * smoothstep(dband - 0.008, dband, dt);
+          } else {
+            // A drip's face: a touch darker toward its point, turned a little down from the light.
+            dshade = 0.9 - 0.15 * (dt - dband) / dD;
+          }
+          dshade *= 0.94 + 0.12 * dh;
+          diffuseColor.rgb *= mix(0.95, dshade, dcut);
+        }
+        if (vFacade.x < 0.5 && abs(vFacade.y - ${VERGE.toFixed(1)}) < 0.5 && uBuildFx > 0.5) {
+          // A gable's rake: the courses' lips every 12.5 cm up it, a little light catching each, the joints dark.
+          float vc = fract(vFUV.x / 0.125), vfar = 1.0 - smoothstep(0.3, 0.6, fwidth(vFUV.x / 0.125));
+          diffuseColor.rgb *= mix(1.25, (0.95 + 0.4 * smoothstep(0.0, 0.25, vc) * (1.0 - smoothstep(0.7, 0.92, vc))) * mix(1.0, 0.6, smoothstep(0.92, 1.0, vc)), vfar)
+            * (0.85 + 0.25 * vFUV.y);
+        }
+        if (vFacade.x < 0.5 && abs(vFacade.y - ${RAFTERS.toFixed(1)}) < 0.5 && uBuildFx > 0.5) {
+          // Under the eaves (pj_commons_07): round rafters 23 cm apart, dark wood, over the grey-white 望砖 laid on them,
+          // darker deeper in; more of the sky's light kept than under a balcony (realFootShade's soffit share, times rafterLift).
+          float rp = vFUV.x / 0.23, rw = fwidth(rp);
+          float rnear = 1.0 - smoothstep(0.3, 0.6, rw);
+          float rd = abs(fract(rp) - 0.5) / 0.16;
+          float rafter = 1.0 - smoothstep(1.0 - min(rw * 3.0, 0.5), 1.0 + min(rw * 3.0, 0.5), rd);
+          vec3 wood = vec3(0.105, 0.072, 0.046) * (0.8 + 0.35 * facadeHash(vec3(floor(rp), 3.0, 1.0))) * (0.55 + 0.45 * sqrt(max(0.0, 1.0 - rd * rd)));
+          vec3 brick = vec3(0.29, 0.28, 0.255) * (1.0 - 0.3 * smoothstep(0.9, 0.97, fract(vFUV.y * 3.0 + 0.5 * mod(floor(rp), 2.0))));
+          vec3 rc = mix(brick, wood, rafter * rnear);
+          diffuseColor.rgb = mix(rc, mix(brick, vec3(0.105, 0.072, 0.046), 0.32), 1.0 - rnear);
+          facadeCavity *= ${BUILD_KNOB.rafterLift.toFixed(3)} * mix(1.0, 0.6, smoothstep(0.1, 1.0, vFUV.y));
+        }
+        if (vFacade.x < 0.5 && abs(vFacade.y - ${PLINTH_FACE.toFixed(1)}) < 0.5 && uBuildFx > 0.5) {
+          // A plinth (勒脚): cement, uneven, patched lighter here and there, the damp rising in a wandering band from the
+          // ground, darker and green-grey, moss in it and on the sloped top (仓街-2, pj_commons_26).
+          // (B272 评审: the height from the plinth's foot (aFUV.y, 0 at the house's base, under the street: the lanes' surface
+          // stands 0.11–0.13 over it, the pavements' 0.27, so what shows starts there). The damp one continuous band up
+          // from the ground with a wavering top 0.22–0.40 m over the base (some 10–28 cm over a lane, a few to 13 over a
+          // pavement), a faint pale salt line along it, not dark blots floating halfway up; no pale repair ellipses; the
+          // moss fine and only low down (under 0.26–0.32 m) and in the top's inner angle, multiplied into the cement at
+          // about a quarter, not near-black paint.)
+          bool ptop = vLampN.y > 0.3;
+          vec2 ptn = normalize(vec2(-vLampN.z, vLampN.x) + 1e-5);
+          float pa = dot(vLampW.xz, ptn), ph = ptop ? 0.3 : vFUV.y;
+          float pfar = 1.0 - smoothstep(0.02, 0.08, fwidth(pa));
+          float p1 = facadeNoise(vec2(pa * 0.9, ph * 2.0), 41.0), p2 = facadeNoise(vec2(pa * 3.1, ph * 5.0), 43.0);
+          float dampH = 0.24 + 0.14 * facadeNoise(vec2(pa * 0.5, 0.0), 47.0) + 0.035 * (facadeNoise(vec2(pa * 3.7, 0.0), 48.0) - 0.5);
+          float pdamp = ptop ? 0.0 : 1.0 - smoothstep(dampH - 0.025, dampH + 0.025, ph);
+          vec3 pc = diffuseColor.rgb * (0.88 + 0.22 * mix(0.5, p1, pfar));
+          pc *= mix(vec3(1.0), vec3(0.74, 0.76, 0.71), pdamp * (0.75 + 0.25 * p2));
+          float psalt = ptop ? 0.0 : exp(-pow((ph - dampH - 0.02) / 0.012, 2.0)) * pfar;
+          pc *= 1.0 + 0.07 * psalt;
+          float p3 = facadeNoise(vec2(pa * 22.0, ph * 26.0), 45.0);
+          float pzone = ptop ? smoothstep(0.6, 0.95, vFUV.y) : 1.0 - smoothstep(0.26, 0.32, ph);
+          float pmoss = smoothstep(0.55, 0.8, p3 * 0.75 + p2 * 0.25) * pzone * pfar;
+          diffuseColor.rgb = mix(pc, pc * vec3(0.62, 0.7, 0.5), pmoss * 0.6);
+        }`,
       )
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += facadeGlow * uNight;
@@ -3688,12 +3965,26 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         if (uLamps > 0.01 && vFacade.x < 0.5 && abs(vFacade.y - ${LANTERN_GLOW.toFixed(1)}) < 0.5) totalEmissiveRadiance += (diffuseColor.rgb * vec3(2.4, 1.5, 1.2) + vec3(0.35, 0.12, 0.05)) * uLamps;
         // The street lamps' light on the walls round them (lampLight.ts, ISSUES B124), and on the pavements and paving
         // drawn from this atlas (B125: the pools alone left the ground between them black); roofs are above its reach.
-        if (uLamps > 0.01) totalEmissiveRadiance += streetLampK * diffuseColor.rgb * uLampTint * uLamps * (abs(vLampN.y) < 0.5 ? lampLightAt(vLampW, vLampN) * (1.0 - smoothstep(${LAMP_WALL_FULL.toFixed(1)}, ${LAMP_WALL_GONE.toFixed(1)}, vLampW.y)) * ${LAMP_WALL.toFixed(2)} : (LAMP_SCATTER + lampGroundAt(vLampW.xz)) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${LAMP_GROUND.toFixed(2)});
+        if (uLamps > 0.01) totalEmissiveRadiance += streetLampK * diffuseColor.rgb * uLampTint * uLamps * (abs(vLampN.y) < 0.5 ? lampLightAt(vLampW, vLampN) * (1.0 - smoothstep(${LAMP_WALL_FULL.toFixed(1)}, ${LAMP_WALL_GONE.toFixed(1)}, vLampW.y)) * ${LAMP_WALL.toFixed(2)} : (LAMP_SCATTER + lampGroundAt(vLampW.xz) * ${LAMP_DUSK_GLSL}) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${LAMP_GROUND.toFixed(3)});
         // The lit shopfronts' light on the paving before them (lampLight.ts SHOP_LIGHT, ISSUES B173).
-        if (abs(vLampN.y) >= 0.5) totalEmissiveRadiance += streetLampK * diffuseColor.rgb * uShopTint * shopGroundAt(vLampW.xz) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${SHOP_GROUND.toFixed(2)};`)
+        if (abs(vLampN.y) >= 0.5) totalEmissiveRadiance += streetLampK * diffuseColor.rgb * uShopTint * shopGroundAt(vLampW.xz) * (1.0 - smoothstep(1.0, 4.0, vLampW.y)) * ${SHOP_GROUND.toFixed(3)};`)
       // The street in the glass (B102): where the facade is glass, the street cube's reflection replaces a share of
       // the lit colour, more at grazing angles; the sky's own sheen (the environment map) stays for the rest.
       .replace('#include <opaque_fragment>', `
+      // (B271 ⑥: wet paving mirrors the street, blurred (the street cube along the reflected ray, lod 3.5; a joint's
+      // low relief a little sharper), by Fresnel, over the environment's even grey sky: a lit shop or a car's lamps
+      // come out as soft light on the stones in front of them.)
+      if (facadePave > 0.5 && uWet > 0.01 && uFxWet > 0.5 && uStreetK > 0.0) {
+        vec3 Nw = inverseTransformDirection( normal, viewMatrix );
+        vec3 Vw = inverseTransformDirection( normalize( vViewPosition ), viewMatrix );
+        vec3 Rw = reflect( -Vw, Nw );
+        // (Turned up by the eye's height over the point, as on the asphalt: surfaceDetail.ts wetMirrorGlsl.)
+        float eyeUp = -( vec4( -vViewPosition, 0.0 ) * viewMatrix ).y;
+        Rw = normalize( vec3( Rw.x, abs( Rw.y ) + max( eyeUp, 0.0 ) * ${WATER_KNOB.eyeUp.toFixed(4)}, Rw.z ) );
+        float F = 0.03 + 0.97 * pow( 1.0 - clamp( dot( Vw, Nw ), 0.0, 1.0 ), 5.0 );
+        vec3 street = textureLod( uStreet, Rw, 4.0 ).rgb;
+        outgoingLight = mix( outgoingLight, street, F * uWet * ${(WATER_KNOB.wet * 0.75).toFixed(3)} * uStreetK );
+      }
       if (facadeGloss > 0.02 && uStreetK > 0.0) {
         vec3 Nw = inverseTransformDirection( normal, viewMatrix );
         ${WIN ? 'Nw = normalize( Nw + winTilt );' : ''}
@@ -3709,7 +4000,7 @@ function applyFacadeShader(material: THREE.MeshLambertMaterial, atlas: THREE.Tex
         float chroma = mix(0.15, 0.72, skyBlue);
         street = mix(vec3(streetY), street, chroma);` : ''}
         float winLit = clamp( max( facadeGlow.r, max( facadeGlow.g, facadeGlow.b ) ) * uNight * 2.0, 0.0, 1.0 );
-        outgoingLight = mix( outgoingLight, street, facadeGloss * ( 0.16 + 0.55 * fres ) * uStreetK * ${WIN_KNOB.mirror.toFixed(2)} * winMirror * ( 1.0 - 0.85 * winLit ) );`
+        outgoingLight = mix( outgoingLight, street, facadeGloss * ( 0.16 + 0.55 * fres ) * uStreetK * ${WIN_KNOB.mirror.toFixed(2)} * winMirror * ( 1.0 - ${LIT_WIN ? '1.0' : '0.85'} * winLit ) );`
         : `vec3 street = textureLod( uStreet, Rw, 1.0 ).rgb;
         outgoingLight = mix( outgoingLight, street, facadeGloss * ( 0.3 + 0.5 * fres ) * uStreetK );`}
       }

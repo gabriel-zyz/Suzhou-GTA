@@ -26,7 +26,10 @@ import { join } from 'node:path';
 import { openTopDown, ROOT } from './lib/topDown.mjs';
 import { AREA, CACHE, codeHash, DRAWN, interior, isKnown, knownSpots, MEANT, MPP, patches, STEP, TILE, tileData, tilesOf } from './lib/surfaceDiff.mjs';
 
-const OUT = join(ROOT, 'data/cache/surface-diff');
+// MAP=<file>: another compact map than public/data's (scripts/lib/topDown.mjs serves it to the game); its own cache and
+// output folder, so the public map's tiles stay as they were.
+const MAP = process.env.MAP;
+const OUT = MAP ? join(ROOT, 'data/cache/surface-diff', `map-${MAP.replace(/[^a-z0-9]+/gi, '_').slice(-60)}`) : join(ROOT, 'data/cache/surface-diff');
 mkdirSync(OUT, { recursive: true });
 const args = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -77,6 +80,14 @@ const PAGE = `(() => {
   const deadEnds = g.paved.graph.nodes.filter((n) => n.edges.length === 1);
   const deadEndBy = (x, y) => deadEnds.some((n) => Math.abs(n.x - x) < 6 && Math.abs(n.y - y) < 6);
   const inBuilding = gridOf(W.buildings), inPlaza = gridOf(W.plazas), inGreen = gridOf(W.green), B = W.boundary;
+  // (vergeFill's cover behind the pavements and along the lanes, q in decimetres from the first point: a lawn is meant
+  // green, the asphalt corner at a lane's mouth asphalt, the rest paved.)
+  // (Where two overlap, the one drawn on top: the higher, k 0 raised paving down to k 2 lawn at the ground; not in a hole.)
+  const unq = (q) => { const p = [q[0] / 10, q[1] / 10]; for (let i = 2; i < q.length; i += 2) p.push(p[i - 2] + q[i] / 10, p[i - 1] + q[i + 1] / 10); return p; };
+  const vergeList = (W.verges ?? []).map((v) => ({ p: unq(v.q), hl: (v.h ?? []).map(unq), m: v.k === 1 || v.k === 2 ? 7 : v.k === 3 && v.a ? 2 : 5, top: [5, 3, 0, v.a ? 2 : 1, 4][v.k] }));
+  const vergeGrid = new Map();
+  for (const q of vergeList) { const xs = q.p.filter((_, i) => i % 2 === 0), ys = q.p.filter((_, i) => i % 2); for (let cx = Math.floor(Math.min(...xs) / 10); cx <= Math.floor(Math.max(...xs) / 10); cx++) for (let cy = Math.floor(Math.min(...ys) / 10); cy <= Math.floor(Math.max(...ys) / 10); cy++) { const k = cx + ',' + cy; if (!vergeGrid.has(k)) vergeGrid.set(k, []); vergeGrid.get(k).push(q); } }
+  const inVerge = (x, y) => (vergeGrid.get(Math.floor(x / 10) + ',' + Math.floor(y / 10)) ?? []).filter((q) => inRing(q.p, x, y) && !q.hl.some((h) => inRing(h, x, y))).sort((a, b) => b.top - a.top)[0];
   // 0 outside the moat; 9 not judged (a building, a sports ground, a bridge, a landing, anything raised, a shop's
   // room), but its edge is an edge;
   // else MEANT's index.
@@ -99,6 +110,8 @@ const PAGE = `(() => {
     // water by applying the normal paved-plaza test to the drawn pixels.
     if (inPlaza(x, y) || g.metro?.floors.at(x, y) != null) return 5;
     if (inGreen(x, y)) return 7;
+    const v = inVerge(x, y);
+    if (v) return v.m;
     return 8;
   };
   // Every STEP m over the tile: the meant kind and the drawn colour, as flat [kind, r, g, b, …] row by row from the
@@ -211,9 +224,9 @@ try {
     console.log(file);
   }
   if (!['calibrate', 'probe', 'at', 'sheet', 'what', 'who'].includes(args[0])) {
-    const m = JSON.parse(readFileSync(join(ROOT, 'public/data/suzhou-mini.json'), 'utf8'));
+    const m = JSON.parse(readFileSync(MAP ?? join(ROOT, 'public/data/suzhou-mini.json'), 'utf8'));
     const tiles = tilesOf(m, args.filter((a) => /^[A-H]\d+$/i.test(a)));
-    const cacheFile = CACHE(ROOT), cache = existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, 'utf8')) : {};
+    const cacheFile = MAP ? join(OUT, 'tiles.json') : CACHE(ROOT), cache = existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, 'utf8')) : {};
     const code = codeHash(ROOT), ALL = args.includes('--all');
     let ran = 0;
     const t0 = Date.now();

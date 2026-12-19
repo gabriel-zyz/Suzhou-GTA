@@ -98,6 +98,17 @@ await run(serialise);
 await run(stationSquareAndRoadTables);
 await run(finishMap);
 const { lap, world, log, R9, OUT, bounds, buildingsOut, infill, kept, pois, spawn, FRONTAGE_TABLES } = soFar;
+// 沿街不留裸地 (scripts/lib/vergeFill.mjs, 用户 12-19): the bare ground in sight of the streets paved, planted or given
+// a bench, last, on the map as it is written (as try-step ran it: on a copy through JSON, its verges, trees and
+// amenities taken back). It starts a vite child for the pavements' true outline and ramps (paveFootprint.mjs; no
+// Chrome, no lock), about a minute and a half in all. VERGE_FILL=0 leaves it out.
+if (process.env.VERGE_FILL !== '0') {
+  lap('沿街不留裸地');
+  const { vergeFill } = await import('./lib/vergeFill.mjs');
+  const copy = JSON.parse(JSON.stringify(world));
+  vergeFill(copy, { log });
+  world.verges = copy.verges; world.trees = copy.trees; world.amenities = copy.amenities;
+}
 lap('序列化写盘');
 const json = JSON.stringify(world);
 log(`[mini] R9 各类改动计数: ${JSON.stringify(R9)}`);

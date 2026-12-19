@@ -4,11 +4,12 @@ import { reserveEntrances } from './metro/sites';
 import * as THREE from 'three';
 import './style.css';
 import { ColourGrade } from './grade';
-import { Environment, PBR, StreetCube } from './world/shading';
+import { Environment, PBR, SKY_BAKE, STREET_LAYER, StreetCube, surface as shadedSurface, swapKit } from './world/shading';
 import { hedgeSample } from './world/realGreens';
 import { installCascades, nearCascadeLight } from './world/cascades';
-import { KNOB as REAL_KNOB, REAL, installReal, realEnv, realLight, softRadius } from './world/realLook';
-import { batchStatic } from './world/meshBuilder';
+import { CLOUD_SHADE, CLOUD_SHADE_ON, HAZE_NEW, KNOB as REAL_KNOB, REAL, installReal, realEnv, realLight, softRadius } from './world/realLook';
+import { MeshBuilder, batchStatic } from './world/meshBuilder';
+import { groundDetail } from './world/surfaceDetail';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { buildBuildings, setDarkHalls } from './world/buildings';
 import { loadBeisi, loadFangta, loadMuseum, loadPanmen, loadRuiguang, loadSanqing, loadShizilinGarden, loadShizilinRockery, loadShuangta, loadZhuozhengGarden, loadZhuozhengGate, museumModel } from './world/beisiModel';
@@ -17,7 +18,7 @@ import { zhuozhengLedgeBank, zhuozhengVisit } from './world/zhuozhengVisit';
 import { museumHallOf, museumOpenAt, museumShutDoors } from './world/museumHall';
 import { RuiguangLegend } from './world/ruiguangLegend';
 import { buildGround } from './world/ground';
-import { PJ_BENCH_TOP, WaterReflection, addBankWorks, buildCanals, pjBenchSpots, type BankLadder, type RiverStep } from './world/canals';
+import { PJ_BENCH_TOP, WaterReflection, addBankWorks, buildCanals, collectDeckTarmac, pjBenchSpots, type BankLadder, type RiverStep } from './world/canals';
 import { addViaducts } from './world/viaducts';
 import { buildSkyline, CBD_LIT, CBD_SHOW, cbdAt, loadSkylineData, SHOW_ON, SHOW_TIME, showOnAt, SKY_HORIZON, SKY_TOP } from './world/skyline';
 const SHOW_T0 = Number(new URLSearchParams(location.search).get('showt') ?? -1);
@@ -26,11 +27,13 @@ import { Pavements } from './world/pavements';
 import { PAVEMENT_TOP } from './world/surfaceLevels';
 import { Boats } from './world/boats';
 import { DistanceCull } from './world/distanceCull';
+import { HorizonCull } from './world/horizonCull';
+import { gridCell, splitInstanced } from './world/splitMesh';
 import { Terrain, WATER_LEVEL } from './world/terrain';
 import { TREE_DETAIL_DISTANCE, buildProps, lanternsAshore } from './world/props';
 import { Signs, signGlows } from './world/signs';
 import { ShopFronts, STEP } from './world/shopfronts';
-import { buildLanternGlow } from './world/frontKit';
+import { LANTERN_SWAY, buildLanternCaps, buildLanternGlow } from './world/frontKit';
 import { buildBusStops } from './world/busStops';
 import { buildAmenities } from './world/amenities';
 import { keepWalkwaysClear } from './world/walkways';
@@ -40,6 +43,7 @@ import { TurnLanes } from './world/turnLanes';
 import { buildLaneSigns } from './world/laneSigns';
 import { buildSites } from './world/sites';
 import { buildStreetFinds } from './world/streetFinds';
+import { GUSTS, TV_ON, updateGusts } from './world/wind';
 import { buildDutySites } from './world/dutySites';
 import { addCompoundGates, addGardenWalls, addStreetWalls, addYardWalls, buildGardenDetails } from './world/gardenWalls';
 import { addEstateGates, buildEstateGatePlaques } from './world/estateGates';
@@ -102,12 +106,17 @@ import { Shops } from './world/shops';
 import { Interiors } from './world/interiors';
 import { HEADLAMPS, LAMPS, NIGHT, SHOPS_OPEN, WINDOWS, setNight } from './world/night';
 import { CLOUD, FOG, MIST, PUDDLE, RAIN, Weather, mistAt, parseWeather, weatherName } from './world/weather';
+import { FX_ON, WATER_KNOB, WIND, updateWind } from './world/waterFx';
+import { CarShadows } from './vehicles/carShadow';
 import { L, place as placeName, route as routeName } from './lang';
 import { RainStreaks } from './world/rain';
 import { RainCover } from './world/rainCover';
 import { Clock, Daylight, MINUTES_PER_SECOND, dayOfYear, parseTime } from './world/clock';
 import { LampPools, SignStreaks } from './world/lampPools';
-import { LampLight, ShopLight } from './world/lampLight';
+import { LampLight, ShopLight, withLampLight } from './world/lampLight';
+import { buildClutterShadows, buildLaneClutter, planLaneClutter } from './world/laneClutter';
+import { Steam } from './world/steam';
+import { FallingLeaves } from './world/fallingLeaves';
 import { NightTrim } from './world/nightTrim';
 import { CruiseBoats } from './world/cruise';
 import { Fleet, addKick, contact, plateLamp, sizeOf, type Mover, type Vehicle } from './vehicles/fleet';
@@ -136,7 +145,7 @@ import type { WaterExits } from './people/swim';
 import { StreetPosts } from './world/posts';
 import { Hud } from './hud';
 import { TitleCamera, TitleScreen } from './title';
-import { BUS_STOP_STRIDE, RoadClass } from './world/types';
+import { BUS_STOP_STRIDE, BuildingStyle, RoadClass } from './world/types';
 
 /** The compact old town, the only map the game loads (docs/ROADMAP.md). */
 const REGION = 'suzhou-mini';
@@ -224,12 +233,26 @@ const MIST_AT = { near: 25, far: 800 };
 /** Parked vehicles nearer than this show in full detail, further off as plain stand-ins. */
 const VEHICLE_DETAIL_DISTANCE = 240;
 
+/** How much the night's clouds show (B125 0.75; B274 fainter, ?rncloud; ?rnight=0 as before). */
+const NIGHT_CLOUD = Number(new URLSearchParams(location.search).get('rncloud') ?? (new URLSearchParams(location.search).get('rnight') === '0' ? 0.75 : 0.4));
+/** The day the cloud shadows' layer was placed for (B274). */
+let cloudShadeDay = -1;
+/** The sky's sun, small clouds and evening band (createSky, ISSUES B270); `?rsky2=0` as before. */
+const SKY2 = new URLSearchParams(location.search).get('rsky2') !== '0';
+/** How much of a clear sky the small clouds take: where their noise starts (?rcloudat: 0.62, lower more cloud) and how opaque (?rcloud). */
+const SKY_CLOUD_AT = Number(new URLSearchParams(location.search).get('rcloudat') ?? 0.64);
+const SKY_CLOUD = Number(new URLSearchParams(location.search).get('rcloud') ?? 0.85);
+/** The sun's disc and glow, a multiplier (?rsunvis). */
+const SKY_SUN = Number(new URLSearchParams(location.search).get('rsunvis') ?? 1);
+
 function createSky(): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       top: { value: new THREE.Color(SKY.top) }, horizon: { value: new THREE.Color(SKY.horizon) }, cloud: { value: new THREE.Color('#ffffff') }, cover: { value: 0 },
       night: { value: 0 }, drift: { value: new THREE.Vector2() },
       moonDir: { value: new THREE.Vector3(0, -1, 0) }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, moonVis: { value: 0 },
+      sky2: { value: SKY2 ? 1 : 0 }, skyBake: SKY_BAKE, sunVis: { value: 0 }, sunCol: { value: new THREE.Color() }, twi: { value: 0 },
+      drift2: { value: new THREE.Vector2() }, cumulus: { value: new THREE.Vector2(SKY_CLOUD_AT, 0) },
     },
     vertexShader: `varying vec3 vDir;
       void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -239,6 +262,7 @@ function createSky(): THREE.Mesh {
     // moon where it is that night, its phase drawn from where the sun is, behind the clouds.
     fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 cloud; uniform float cover; varying vec3 vDir;
       uniform float night; uniform vec2 drift; uniform vec3 moonDir; uniform vec3 sunDir; uniform float moonVis;
+      uniform float sky2; uniform float skyBake; uniform float sunVis; uniform vec3 sunCol; uniform float twi; uniform vec2 drift2; uniform vec2 cumulus;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
         vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
@@ -247,12 +271,38 @@ function createSky(): THREE.Mesh {
       void main() {
         float up = clamp(vDir.y, 0.0, 1.0);
         vec3 c = mix(horizon, top, pow(up, 0.45));
-        vec2 p = vDir.xz / (vDir.y + 0.08) * vec2(0.6, 1.9);
+        vec2 p = vDir.xz / (vDir.y + 0.08) * vec2(0.6, 1.9) + drift2 * vec2(1.7, 4.0) * sky2;
         float n = noise(p) * 0.5 + noise(p * 2.1) * 0.3 + noise(p * 4.3) * 0.2;
         // Kept low over the horizon and thin (ISSUES B95): a clear day mustn't read as overcast.
         float streak = smoothstep(0.55, 0.85, n) * smoothstep(0.0, 0.06, up) * (1.0 - smoothstep(0.10, 0.28, up));
         c = mix(c, cloud, streak * 0.2);
         vec3 d = normalize(vDir);
+        // The sky since 12-18 (ISSUES B270; ?rsky2=0 as before): the sun's disc and its glow, a few small clouds drifting
+        // with the wind on a clear day, and the warm band over where the sun is at sunset and in the blue hour after.
+        // None of it in the environment map's bake (skyBake 2), the sun not in the street cube's (1): the shade's light
+        // and the windows' sheen as they were judged.
+        float cum = 0.0;
+        if (sky2 > 0.5) {
+          vec2 hz = normalize(sunDir.xz + vec2(1e-4)), dz = normalize(d.xz + vec2(1e-4));
+          float az = max(dot(dz, hz), 0.0);
+          c += vec3(0.85, 0.36, 0.12) * twi * pow(az, 3.0) * exp(-max(d.y, 0.0) * 6.0) * 0.6;
+          float dayK = (1.0 - night) * (1.0 - cover) * step(skyBake, 1.5);
+          if (dayK > 0.0 && d.y > 0.0) {
+            vec2 cp = d.xz / (d.y + 0.1) * 1.1 + drift2;
+            float cn = noise(cp) * 0.5 + noise(cp * 2.03 + 1.7) * 0.25 + noise(cp * 4.1 + 3.1) * 0.15 + noise(cp * 8.3 + 5.3) * 0.1;
+            cum = smoothstep(cumulus.x, cumulus.x + 0.09, cn) * smoothstep(0.03, 0.16, d.y) * cumulus.y * dayK;
+            float towardSun = 0.5 + 0.5 * dot(d, sunDir);
+            // (Brighter than the pale sky round them, most on the side toward the sun; grey where thickest, underneath.)
+            vec3 cc = cloud * mix(0.95, 1.4, towardSun) * mix(1.0, 0.8, smoothstep(0.08, 0.25, cn - cumulus.x));
+            c = mix(c, cc, cum);
+          }
+          float sunK = sunVis * step(skyBake, 0.5);
+          if (sunK > 0.0) {
+            float ang = acos(clamp(dot(d, sunDir), -1.0, 1.0));
+            float disc = 1.0 - smoothstep(0.0085, 0.011, ang);
+            c += sunCol * sunK * ((exp(-ang / 0.045) * 0.5 + exp(-ang / 0.3) * 0.12) + disc * 8.0) * (1.0 - 0.85 * cum);
+          }
+        }
         // The moon: a disc about twice its real size (as games draw it), its lit side towards the sun, grey seas
         // on it, a soft halo round it; warmer and dimmer low down in the haze.
         float toMoon = dot(d, moonDir);
@@ -277,8 +327,8 @@ function createSky(): THREE.Mesh {
         float k = noise(r) * 0.5 + noise(r * 2.2) * 0.3 + noise(r * 4.7) * 0.2;
         float lump = smoothstep(0.42, 0.72, k) * smoothstep(-0.02, 0.1, d.y);
         vec3 lit = cloud * (0.7 + 0.45 * k) * (0.8 + 0.4 * (1.0 - up)) + vec3(0.6, 0.6, 0.62) * 0.6 * glowAt;
-        c = mix(c, lit, night * lump * 0.75 * (1.0 - cover));
-        vec2 q = vDir.xz / (vDir.y + 0.15) * 0.9;
+        c = mix(c, lit, night * lump * ${NIGHT_CLOUD.toFixed(3)} * (1.0 - cover));
+        vec2 q = vDir.xz / (vDir.y + 0.15) * 0.9 + drift2 * 1.5 * sky2;
         float m = noise(q) * 0.55 + noise(q * 2.3) * 0.3 + noise(q * 5.1) * 0.15;
         c = mix(c, cloud * (0.82 + 0.25 * m), cover * smoothstep(-0.05, 0.08, vDir.y));
         gl_FragColor = vec4(c, 1.0);
@@ -308,6 +358,8 @@ function isHandheld(): boolean {
 }
 
 async function main(): Promise<void> {
+  // Where the loading's time goes, ms from the page's start (scripts/load-profile.mjs prints them; ISSUES F25).
+  const loadMarks: Record<string, number> = ((window as unknown as { __loadMarks: Record<string, number> }).__loadMarks = { main: Math.round(performance.now()) });
   const hud = new Hud();
   const title = new TitleScreen();
   const params = new URLSearchParams(location.search);
@@ -384,6 +436,7 @@ async function main(): Promise<void> {
   await zhuozhengGarden;
   await shizilinRockery;
   await shizilinGarden;
+  loadMarks.data = Math.round(performance.now());
   // 苏州博物馆's forecourt open paving, as photographed (ISSUES B202).
   clearMuseumForecourt(world);
   clearShizilinGateFront(world);
@@ -405,9 +458,67 @@ async function main(): Promise<void> {
   // What the PBR surfaces mirror (world/shading.ts, ISSUES B94): the sky over a plain ground, re-baked as the sky changes.
   const environment = PBR ? new Environment(renderer, sky) : null;
   // The street in the glass (ISSUES B102): a small cube map of the town round the camera, a face a frame.
+  const SHARE_PIPES = params.has('sharepipes');
   const streetCube = PBR ? new StreetCube() : null;
   scene.add(sky);
 
+  // Soft daylight: a strong sky light and a warm sun (docs/art-style.html, 全局参数).
+  const skyLight = new THREE.HemisphereLight('#c9d6e2', '#8a826f', 1.5);
+  // Late-afternoon sun from the south-west.
+  const sunOffset = new THREE.Vector3(-0.55, 0.62, 0.56).normalize().multiplyScalar(400);
+  const shadowAhead = new THREE.Vector3(), shadowAt = new THREE.Vector3(), shadowU = new THREE.Vector3(), shadowV = new THREE.Vector3(), UP_Y = new THREE.Vector3(0, 1, 0);
+  /** Half the near cascade's box (m). */
+  const NEAR_SHADOW_REACH = 25;
+  const sun = new THREE.DirectionalLight('#fff0d6', 4.2);
+  sun.castShadow = true;
+  // The map's size and reach go with the picture tier (applyQuality).
+  sun.shadow.mapSize.set(2048, 2048);
+  // (The light stands 400 m off along sunOffset: a slab 220 m either side of the target holds every caster that can
+  // shade the box, instead of a 900 m column of the town through it; ISSUES B102.)
+  Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 180, far: 620 });
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.08;
+  // Dark shadows with a soft edge (the sun is most of the light now; the pass's tone mapping keeps the lit side).
+  sun.shadow.intensity = 0.9;
+  sun.shadow.radius = 2;
+  // The near cascade of the sun's shadow (world/cascades.ts, ISSUES B102): a second map over the 50 m round the camera.
+  installCascades();
+  installReal();
+  const sunNear = nearCascadeLight(quality.settings.shadowNear, NEAR_SHADOW_REACH);
+  // The picture's buffer and pass (grade.ts), made before the town: the early compiles below are into its kind of buffer.
+  const grade = gradeParam === '0' ? null : new ColourGrade(gradeParam ? Number(gradeParam) / 100 : GRADE, quality.settings.samples, quality.settings.post);
+  // The town's shader programs asked of the graphics driver while the town is still being built (ISSUES F27): group by
+  // group as each is made, so the driver's own threads compile them during the seconds the main thread spends on the
+  // rest, instead of all at the end with the loading waiting on them (F25). Everything a program depends on has to be
+  // as it will be when the picture is drawn, or another set is compiled and this one wasted: the patched chunks
+  // (installCascades, installReal, above), the three lights (in the scene only for the call: their place among its
+  // children is further down), the fog, the environment map's kind (a first bake, baked over by lightByClock), the
+  // picture's buffer. scripts/load-fingerprint.mjs's programs and programSources say whether it was the same set.
+  // Not on the tiers without shadows, which load as before (?noearly: so everywhere).
+  const earlyDone = new Set<THREE.Object3D>();
+  /** Groups folded into batched meshes further down (batchStatic): compiled after that, or their unbatched programs would be compiled for nothing. */
+  const earlyHold = new Set<THREE.Object3D>();
+  const EARLY = params.has('early') && !params.has('noprecompile') && quality.settings.shadows; // 试验（F27 未完成：程序数会变），默认关
+  // (?check's fixed day never bakes the environment map: the programs there are the ones without it.)
+  const earlyEnv = !(params.has('check') && parseTime(params.get('time')) === null && params.get('night') !== '1');
+  const earlyCamera = new THREE.PerspectiveCamera();
+  const earlyCompile = (...extra: THREE.Object3D[]) => {
+    if (!EARLY) return;
+    const fresh = [...scene.children, ...extra].filter((o) => !earlyDone.has(o) && !earlyHold.has(o));
+    if (!fresh.length) return;
+    const began = performance.now();
+    if (environment && earlyEnv && !scene.environment) environment.update(renderer, scene, '(early)', (scene.fog as THREE.Fog).color, 1);
+    const lights = [skyLight, sun, sun.target, sunNear, sunNear.target];
+    scene.add(...lights);
+    const out = renderer.getRenderTarget();
+    if (grade) renderer.setRenderTarget(grade.target);
+    for (const o of fresh) { earlyDone.add(o); renderer.compile(o, earlyCamera, scene); }
+    renderer.setRenderTarget(out);
+    scene.remove(...lights);
+    // (Sent now: the commands would otherwise wait in the page's buffer until the main thread next comes up for air.)
+    renderer.getContext().flush();
+    loadMarks.early = (loadMarks.early ?? 0) + Math.round(performance.now() - began);
+  };
   const t0 = performance.now();
   canglangAprons(world); // 沧浪亭街's herringbone on to the water, before anything reads the strips (canglang.ts, B247)
   canglangWestEnd(world); // the houses west of 沧浪亭: no doors on the water, windows only (canglang.ts, B247 第二批)
@@ -463,6 +574,7 @@ async function main(): Promise<void> {
   const atStation = (x: number, y: number) => !!station && !inTown(x, y) && station.contains(x, y);
   // Raised pavements first: everything standing on them takes its height from the terrain.
   const pavements = new Pavements(graph, terrain);
+  pavements.setVerges(world.verges); // the ground behind them paved or planted (沿街不留裸地, vergeFill.mjs)
   // (And the public bike docks' pads, flush with the pavement: ISSUES V39.)
   const pads = dockPads(world);
   terrain.setPavements({ contains: (x, y) => pavements.contains(x, y) || pads.contains(x, y) }, PAVEMENT_TOP);
@@ -533,8 +645,39 @@ async function main(): Promise<void> {
   const beiju = buildBeiju(world, (x, y) => terrain.heightAt(x, y), walls);
   const fronts = new ShopFronts(world, shops, graph, walls);
   walls.addSolid(fronts.colliders);
+  // What the lanes' people keep along their walls: pots, bikes, a bucket and mop (laneClutter.ts, B273; ?rclutter=0 none).
+  const clutter = planLaneClutter(world, { graph, terrain, pavements, belts, shops, solidNear: (x, y, r, skip) => walls.solidNear(x, y, r, skip) });
+  walls.addSolid(clutter.colliders);
+  // (Its e-bikes are parked ones, rideable, as the town's others: into the data before the fleet is made from it.)
+  world.vehicles = (world.vehicles ?? []).concat(clutter.parked);
+  console.info(`[clutter] ${clutter.items.length} things along the lanes' walls, ${clutter.parked.length / 5} e-bikes`);
+  const clutterMesh = buildLaneClutter(clutter.items, (shader) => withLampLight(shader, 0.9));
+  if (clutterMesh) scene.add(clutterMesh);
+  // (Their soft dark on the ground, B273 review; ?rclutterao=0 none. A mesh a 300 m cell, hidden past 150 m.)
+  let clutterShade: THREE.InstancedMesh[] = [];
+  {
+    const shade = buildClutterShadows(clutter.items);
+    if (shade) { scene.add(shade); clutterShade = splitInstanced(shade, gridCell(300)); }
+  }
+  // Steam off the steamers out front, smoke off the grills (steam.ts, B273; ?rsteam=0 none).
+  const steam = new Steam(fronts.steamers);
+  scene.add(steam.mesh);
   // The shopfront lanterns glowing after dark (B238).
-  scene.add(buildLanternGlow(fronts.lanterns));
+  let lanternCaps: THREE.InstancedMesh[] = [];
+  {
+    // (A mesh a 300 m cell, ISSUES F24: the whole town's lanterns were drawn every frame as one.)
+    const glow = buildLanternGlow(fronts.lanterns);
+    scene.add(glow);
+    splitInstanced(glow, gridCell(300));
+    // (Swinging, B273: the lanterns' caps, tassels and cords out of the shops' kits; the globe is the glow's shell.)
+    if (LANTERN_SWAY && fronts.lanterns.length) {
+      // (A mesh a 300 m cell as the glow's, hidden past 200 m: 1777 lanterns' caps drawn all together cost 0.4 ms at pj1,
+      // in 100 m cells the draws cost as much, B273.)
+      const caps = buildLanternCaps(fronts.lanterns);
+      scene.add(caps);
+      lanternCaps = splitInstanced(caps, gridCell(300));
+    }
+  }
   console.info(`[fronts] lanterns ${fronts.lanterns.length / 3}`);
   const ground = buildGround(world, terrain.elevated, anisotropy);
   const canals = buildCanals(world, terrain);
@@ -542,13 +685,18 @@ async function main(): Promise<void> {
   let ladders: BankLadder[] = [];
   const gardenStones = await zhuozhengRocks;
   const roughBankAt = gardenStones?.ledge.length ? zhuozhengLedgeBank(world) : undefined;
+  const replacedHouses = new Set([...(gardenVisit?.replaced ?? []), ...(lionVisit?.open ?? []), ...(yyHouse >= 0 ? [yyHouse] : []), ...clReplaced]);
+  // (B271 复修: the road bridges' tarmac in the street's asphalt material, wet as the street is; canals.ts collectDeckTarmac.)
+  const deckTarmac = new MeshBuilder();
   const { group: buildings, details: buildingDetails, streamer: houseDetails } = buildBuildings(world, anisotropy, {
     shops,
-    replaced: new Set([...(gardenVisit?.replaced ?? []), ...(lionVisit?.open ?? []), ...(yyHouse >= 0 ? [yyHouse] : []), ...clReplaced]),
+    replaced: replacedHouses,
     inWater: (x, y) => terrain.inWater(x, y),
     extra: (chunkAt, detailAt) => {
       // River steps, ladders, embankments, railings, benches and bridges, laid out as the checks lay them (nodeWorld.ts).
+      collectDeckTarmac(deckTarmac);
       ({ riverSteps, ladders } = addBankWorks(world, terrain, chunkAt, detailAt, stationBanks?.railed, roughBankAt));
+      collectDeckTarmac(null);
       addViaducts(terrain, chunkAt);
       addGardenWalls(world, chunkAt);
       addYiyuan(world, chunkAt);
@@ -571,6 +719,14 @@ async function main(): Promise<void> {
       belts.addTo(chunkAt);
     },
   });
+  if (deckTarmac.triangleCount) {
+    const deck = new THREE.Mesh(deckTarmac.build(), groundDetail(shadedSurface({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }, { roughness: 0.88 }), 'asphalt', anisotropy));
+    deck.name = 'deck-tarmac';
+    deck.receiveShadow = true;
+    deck.matrixAutoUpdate = false;
+    ground.add(deck);
+  }
+  earlyCompile(ground, canals, buildings, buildingDetails);
   const { group: landmarks, rocks } = buildLandmarks(world, terrain, gardenStones, lionVisit ?? undefined);
   // (平江路: one kind of sign to a shop, B237; before the signs are drawn.)
   const pjBanners = pingjiangSigns(world, shops);
@@ -591,6 +747,7 @@ async function main(): Promise<void> {
   // On a wet street at night, the shop signs' reflections too (ISSUES B82).
   const shopFronts = signGlows(world);
   const signStreaks = new SignStreaks(shopFronts, (x, y) => terrain.heightAt(x, y));
+  signStreaks.lit = (ex, ey, r, fn) => signals.forEachLit(ex, ey, r, fn);
   // The lit shopfronts' light on the ground before them, from a map baked from the same signs (ISSUES B173).
   const shopLight = new ShopLight(shopFronts);
   // The light strips outlining the city walls and gate towers after dark (ISSUES B179).
@@ -605,6 +762,9 @@ async function main(): Promise<void> {
   const fringes = belts.fringes();
   // Fallen ginkgo leaves left lying along 道前街 by 饮马桥, also in the trees' material.
   const litter = new LeafLitter(graph, terrain, world);
+  // The gold ginkgos' leaves, lying a few under each and coming down in the wind (fallingLeaves.ts, B273; ?rleaffall=0).
+  const leafFall = new FallingLeaves(world, graph, terrain);
+  scene.add(leafFall.group);
   const groundBits = new GroundBits(graph, terrain, world, signals);
   {
     // The buses' adverts (ISSUES V27): chains with shops in town, as their screens and light boxes show them.
@@ -667,6 +827,8 @@ async function main(): Promise<void> {
     // Towers beyond the moat, faded by their own haze rather than the city fog.
     buildSkyline(world, (scene.fog as THREE.Fog).color, await park),
   );
+  for (const g of [poles.poles, poles.cables, amenities.group]) earlyHold.add(g);
+  earlyCompile();
   // Graffiti, tags and small ads on the walls (art-style「街头和破旧」, ISSUES B46).
   const marks = buildStreetMarks(world, anisotropy);
   if (marks) scene.add(marks);
@@ -675,7 +837,7 @@ async function main(): Promise<void> {
   if (billboards) scene.add(billboards.group);
   // Wires strung across the lanes and along their walls, meter boxes (art-style「街头和破旧」, ISSUES B50).
   const wires = buildWires(world);
-  if (wires) scene.add(wires);
+  if (wires) { earlyHold.add(wires); scene.add(wires); }
   if (boundary) scene.add(buildBarricades(boundary, world, terrain));
   // No parking within a few car lengths of a junction (as on real streets): cars parked there
   // block the lane where traffic queues and turns.
@@ -743,6 +905,7 @@ async function main(): Promise<void> {
   guanqianSitters.addStanders(xuanmiaoWorship(world, terrain));
   const ruiguangAt = RuiguangLegend.at(world), ruiguangLegend = ruiguangAt ? new RuiguangLegend(scene, terrain, ruiguangAt[0], ruiguangAt[1], params) : null;
   const interiors = new Interiors(shops, anisotropy, fronts);
+  earlyHold.add(interiors.far);
   scene.add(interiors.far, interiors.near);
   // 精气旺座舞厅's front after the user's photo, its lights from seven to ten (ISSUES B121).
   const danceHall = buildDanceHall(shops, anisotropy);
@@ -751,6 +914,8 @@ async function main(): Promise<void> {
   scene.add(markings);
   const fences = new LaneFences(graph, terrain, world.busStops ?? [], (x, y) => signals.onCrosswalk(x, y), world.roads, world.paintMarks ?? []);
   scene.add(fences.group);
+  earlyCompile();
+  const carShadows = new CarShadows(scene, terrain);
   const traffic = new Traffic(graph, walls, terrain, fleet, figures, signals, turns, world.busStops ?? [], world.names);
   // What traffic steers round (it doesn't collide with walls): the stone balls, the archways' posts, what stands outside the shops.
   const obstacles: number[] = [];
@@ -800,6 +965,7 @@ async function main(): Promise<void> {
   traffic.posts = posts;
   posts.traffic = traffic;
   const animals = new Animals(figures.animals, crowd, terrain, walls);
+  animals.perches = poles.perches;
   const boats = new Boats(world, terrain, figures, riverSteps, stationBanks?.mooring);
   scene.add(boats.group);
   // The ferry between 南广场码头 and 平门码头, its landings (ISSUES B74).
@@ -817,6 +983,7 @@ async function main(): Promise<void> {
   // (The amenities' tiles too: what's knocked down is hidden by the shader, batching-aware, ISSUES F21; the
   // pieces that fall are built apart. The signs' far tiles are batched in signs.ts.)
   for (const g of [poles.poles, poles.cables, interiors.far, amenities.group, ...(wires ? [wires] : [])]) batchStatic(g);
+  earlyHold.clear();
   cull.add(buildings, FOG_FAR + 200);
   cull.add(interiors.far, FOG_FAR + 200);
   cull.add(buildingDetails, 220);
@@ -826,6 +993,9 @@ async function main(): Promise<void> {
   cull.add(fringes, 160);
   cull.add(litter.group, 260);
   cull.add(groundBits.group, 150);
+  for (const c of lanternCaps) cull.add(c, 200);
+  if (clutterMesh) cull.add(clutterMesh, 110);
+  for (const c of clutterShade) cull.add(c, 150);
   cull.add(landmarks, 1000);
   cull.add(rocks, 450);
   // The dense relief inside the Lion Grove follows the other garden stones.
@@ -840,6 +1010,14 @@ async function main(): Promise<void> {
   if (wires) cull.add(wires, 160);
   cull.add(poles.cables, 220);
   cull.add(poles.poles, 600);
+  // What the houses by the camera hide of the town behind them is left out of the main view (world/horizonCull.ts,
+  // ISSUES F24; ?nohorizon draws it all, for before-and-after pictures). The plain houses and blocks hide: walls from
+  // the ground to their height all round, not the halls, pagodas, pavilions, blocks over lanes or modelled landmarks.
+  const horizon = new HorizonCull(world.buildings, (b, i) => !replacedHouses.has(i) && (b.s === BuildingStyle.Traditional || b.s === BuildingStyle.Modern || b.s === BuildingStyle.Commercial)
+    && !b.lm && !b.pg && !b.lf && !b.rh && !b.tg && !b.rp && !b.arcade);
+  horizon.enabled = !params.has('nohorizon');
+  for (const g of [buildings, interiors.far, poles.poles, amenities.group]) horizon.add(g);
+  { const far = scene.getObjectByName('skyline'); if (far) horizon.add(far, true); }
   // Puffs from the tailpipes of the cars that burn petrol.
   const exhaust = new Exhaust();
   traffic.exhaust = exhaust;
@@ -857,35 +1035,18 @@ async function main(): Promise<void> {
   const bits = new Bits();
   const wrecks = new Wrecks(() => fleet.standalone, terrain, walls, flames, bits);
   scene.add(traffic.group, figures.group, signals.group, exhaust.mesh, headlights.mesh, headlights.tails, headlights.streaks, flames.group, bits.mesh, wrecks.group);
+  earlyCompile();
+  loadMarks.built = Math.round(performance.now());
   console.info(`[world] generated in ${Math.round(performance.now() - t0)} ms (${fleet.count} parked vehicles, road graph ${graph.nodes.length} nodes / ${graph.edges.length} edges)`);
 
-  // Soft daylight: a strong sky light and a warm sun (docs/art-style.html, 全局参数).
-  const skyLight = new THREE.HemisphereLight('#c9d6e2', '#8a826f', 1.5);
+  // (The lights themselves are made before the town, for the early compiles; into the scene here, where they always were.)
   scene.add(skyLight);
   // What the street's reflection shows: the walls and roofs, the ground, the sky, the far trees' stand-ins.
   streetCube?.include(buildings, ground, sky, props.far, props.near, traffic.group, fleet.group, figures.group, signs.group);
-  // Late-afternoon sun from the south-west.
-  const sunOffset = new THREE.Vector3(-0.55, 0.62, 0.56).normalize().multiplyScalar(400);
-  const shadowAhead = new THREE.Vector3(), shadowAt = new THREE.Vector3(), shadowU = new THREE.Vector3(), shadowV = new THREE.Vector3(), UP_Y = new THREE.Vector3(0, 1, 0);
-  /** Half the near cascade's box (m). */
-  const NEAR_SHADOW_REACH = 25;
-  const sun = new THREE.DirectionalLight('#fff0d6', 4.2);
-  sun.castShadow = true;
-  // The map's size and reach go with the picture tier (applyQuality).
-  sun.shadow.mapSize.set(2048, 2048);
-  // (The light stands 400 m off along sunOffset: a slab 220 m either side of the target holds every caster that can
-  // shade the box, instead of a 900 m column of the town through it; ISSUES B102.)
-  Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 180, far: 620 });
-  sun.shadow.bias = -0.0005;
-  sun.shadow.normalBias = 0.08;
-  // Dark shadows with a soft edge (the sun is most of the light now; the pass's tone mapping keeps the lit side).
-  sun.shadow.intensity = 0.9;
-  sun.shadow.radius = 2;
+  // (Not the towers' searchlights, ISSUES B276 ⑨: each beam turns to face whichever camera draws it, so the cube's six
+  // drew it broadside across a face and the balcony glass and wet road mirrored a broad white smear, not a thin beam.)
+  scene.getObjectByName('skyline-beams')?.layers.disable(STREET_LAYER);
   scene.add(sun, sun.target);
-  // The near cascade of the sun's shadow (world/cascades.ts, ISSUES B102): a second map over the 50 m round the camera.
-  installCascades();
-  installReal();
-  const sunNear = nearCascadeLight(quality.settings.shadowNear, NEAR_SHADOW_REACH);
   scene.add(sunNear, sunNear.target);
   // The game's clock (ROADMAP phase 8, art-style「昼夜」): a game minute a second, from ten in the morning of
   // today's date, or ?time=HH:MM (?night=1 is ten at night; ?timestop holds it there). The checks keep the
@@ -935,10 +1096,19 @@ async function main(): Promise<void> {
     // headlamps on early.
     const c = CLOUD.value, r = RAIN.value, f = FOG.value;
     overcast.copy(GREY).lerp(L.fog, 0.15 * (1 - L.night)).lerp(NIGHT_OVERCAST, 0.9 * L.night);
-    sun.intensity = L.sunI * (1 - 0.62 * c - 0.1 * r);
+    // (B271 ⑧: in rain the sun is gone behind the cloud; at 28 % of its light, with the shadows already gone, it still
+    // laid a white glare on the wet paving and walls against the light (base2 rain-river1, (253,250,245)). Now 5 %
+    // (WATER_KNOB.rainSun) in full rain, and the sky light a quarter stronger to make up the walls' light. ?rrainsun=0
+    // as before; B81's「太阳强度降到四成以下」still holds.)
+    const rainSunCut = FX_ON.rainSun ? 0.28 - WATER_KNOB.rainSun : 0;
+    sun.intensity = L.sunI * Math.max(0, 1 - 0.62 * c - (0.1 + rainSunCut) * r);
+    // (B274: the night's darker sky, moon, env and exposure come in on night², so the blue hour just after sunset keeps
+    // most of its sky light and the street is not black under a still-bright sky.)
+    if (REAL) sun.intensity *= THREE.MathUtils.lerp(1, REAL_KNOB.nightMoon, L.night * L.night);
     sun.shadow.intensity = L.shadow * (1 - 0.92 * c);
     // (On the PBR tiers the environment map lights the surfaces too, so the sky light does less of it, ISSUES B94.)
-    skyLight.intensity = L.skyI * (1 + 0.1 * c) * (environment ? 0.55 : 1);
+    skyLight.intensity = L.skyI * (1 + 0.1 * c) * (environment ? 0.55 : 1) * (1 + (FX_ON.rainSun ? 0.25 : 0) * r)
+      * (REAL ? THREE.MathUtils.lerp(1, REAL_KNOB.nightSky, L.night * L.night) : 1);
     skyLight.color.lerp(overcast, 0.35 * c);
     const fog = scene.fog as THREE.Fog;
     fog.color.lerp(overcast, 0.6 * c * (1 - 0.6 * L.night));
@@ -953,6 +1123,19 @@ async function main(): Promise<void> {
     skyUniforms.moonDir.value.copy(L.moonDir);
     skyUniforms.sunDir.value.copy(L.sunDir);
     skyUniforms.moonVis.value = THREE.MathUtils.smoothstep(L.moonEl, -1, 4) * (0.25 + 0.75 * L.night) * (1 - c) * (1 - f) * Math.min(1, L.moonLit * 6);
+    // (createSky's sun, clouds and evening band, B270: the clouds drift with the game's clock as the night's do, so a
+    // stopped clock's pictures match.)
+    {
+      const sunEl = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(L.sunDir.y, -1, 1)));
+      // (Counted on across midnight, B270 第二轮: on the minutes alone every cloud jumped at 24:00, and each day had the
+      // same sky at the same hour; the day of the year carries on, so a new day brings new clouds.)
+      const skyT = clock.day * 1440 + clock.minutes;
+      skyUniforms.drift2.value.set(skyT * 0.0032, skyT * 0.0012);
+      skyUniforms.sunCol.value.copy(L.sun);
+      skyUniforms.sunVis.value = SKY_SUN * THREE.MathUtils.smoothstep(sunEl, -1, 1.5) * (1 - c) * (1 - f) * (1 - 0.5 * MIST.value);
+      skyUniforms.twi.value = (1 - THREE.MathUtils.smoothstep(sunEl, 1, 10)) * THREE.MathUtils.smoothstep(sunEl, -11, -3) * (1 - c) * (1 - f);
+      skyUniforms.cumulus.value.y = SKY_CLOUD;
+    }
     // In fog the sky is the fog.
     skyUniforms.top.value.lerp(fog.color, f);
     skyUniforms.horizon.value.lerp(fog.color, f);
@@ -982,7 +1165,7 @@ async function main(): Promise<void> {
     // The reflections' sky, to a shade (16 steps a channel), so a dusk re-bakes every so often, not every frame.
     if (environment) {
       const q = (c: THREE.Color) => (c.getHex() >> 4) & 0x0f0f0f;
-      environment.update(renderer, scene, `${q(skyUniforms.top.value)}|${q(skyUniforms.horizon.value)}|${c.toFixed(1)}|${f.toFixed(1)}`, fog.color, 0.55 * (1 - 0.2 * L.night) * realEnv());
+      environment.update(renderer, scene, `${q(skyUniforms.top.value)}|${q(skyUniforms.horizon.value)}|${c.toFixed(1)}|${f.toFixed(1)}`, fog.color, 0.55 * (1 - 0.2 * L.night) * realEnv() * (REAL ? THREE.MathUtils.lerp(1, REAL_KNOB.nightEnv, L.night * L.night) : 1));
     }
     WINDOWS.value = L.windows;
     SHOPS_OPEN.value = L.shops;
@@ -1025,9 +1208,10 @@ async function main(): Promise<void> {
     signs.group, amenities.group, poles.poles, poles.cables, sites.group, finds.group, dutySites.group, bits.mesh, wrecks.group, ...(wires ? [wires] : []),
     ...['busStops', 'landmarkGateSigns', 'barricades'].map((n) => scene.getObjectByName(n)).filter((o): o is THREE.Object3D => !!o),
   ]);
-  const drawSize = new THREE.Vector2();
-  reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
-  const grade = gradeParam === '0' ? null : new ColourGrade(gradeParam ? Number(gradeParam) / 100 : GRADE, quality.settings.samples, quality.settings.post);
+  // (Read on its own line, ISSUES F24: inside `reflection?.setSize(...)` it was never read with ?noreflect, the picture
+  // pass was then sized 0 x 0 and drew nothing, and the game looked 2.4 times faster for it.)
+  const drawSize = renderer.getDrawingBufferSize(new THREE.Vector2());
+  reflection?.setSize(drawSize.x, drawSize.y);
   // ?ao=0..1, ?exposure= for trying the pass's settings (ISSUES B93).
   if (grade && params.has('ao')) grade.setPost({ ...quality.settings.post, ao: Number(params.get('ao')) });
   if (grade && params.has('exposure')) grade.exposure = Number(params.get('exposure'));
@@ -1112,7 +1296,7 @@ async function main(): Promise<void> {
     return best;
   };
   // Rain round the camera (ISSUES B81), not under the roofs, eaves, bridges and gateways (B82).
-  const rain = new RainStreaks(new RainCover(world, overhead));
+  const rain = new RainStreaks(new RainCover(world, overhead), terrain);
   scene.add(rain.mesh);
   const minimap = new Minimap(world, hud.minimapCanvas, station ? stationMap(station) : undefined);
 
@@ -2160,7 +2344,8 @@ async function main(): Promise<void> {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
-    reflection?.setSize(...(renderer.getDrawingBufferSize(drawSize).toArray() as [number, number]));
+    renderer.getDrawingBufferSize(drawSize);
+    reflection?.setSize(drawSize.x, drawSize.y);
     grade?.setSize(drawSize.x, drawSize.y);
   };
   window.addEventListener('resize', fit);
@@ -2186,6 +2371,9 @@ async function main(): Promise<void> {
     const q = quality.settings;
     resolution.configure(q.res, quality.fps);
     grade?.setSamples(q.samples);
+    // (?sharepipes, a trial, ISSUES F26: the mirror image and the street cube drawn into buffers of the same make as
+    // the picture's, so the three passes share their Metal pipelines.)
+    if (grade && SHARE_PIPES) { reflection?.setSamples(q.samples); streetCube?.setSamples(q.samples); }
     grade?.setPost(q.post);
     // No shadow pass on the low tier (F21): the soft spots under people and vehicles stand in.
     renderer.shadowMap.enabled = q.shadows;
@@ -2371,9 +2559,10 @@ async function main(): Promise<void> {
     return swimTime < 6 ? L('在水里：游到河埠头或岸边的爬梯，就能上岸', 'In the water: swim to waterside steps or a ladder to climb out') : '';
   };
   /** For measuring (scripts/fps-compare.mjs): leave out the water's reflection or the colour grade. */
-  const tweaks = { noReflection: false, noGrade: false };
+  const tweaks = { noReflection: false, noGrade: false, noWaterCull: params.has('nowatercull') };
   hud.setLoading(L('正在准备地铁站和列车…', 'Preparing metro stations and trains…'));
   await Promise.all([nextFrame(), cruise.ready]);
+  loadMarks.set = Math.round(performance.now());
   traffic.prepareRoutes();
   cull.apply(player.position);
   for (const light of [sun, sunNear]) {
@@ -2398,6 +2587,15 @@ async function main(): Promise<void> {
     scene.add(sample);
     streetDetails.push(sample);
   }
+  // Every program the scene's materials need asked of the graphics driver at once, before the drawings below ask for
+  // them one by one and wait on each (ISSUES F25): with KHR_parallel_shader_compile the driver builds them side by
+  // side on its own threads. Into the picture's own kind of buffer: the programs differ by it. (?noprecompile: as before.)
+  if (!params.has('noprecompile')) {
+    const out = renderer.getRenderTarget();
+    if (grade) renderer.setRenderTarget(grade.target);
+    renderer.compile(scene, camera);
+    renderer.setRenderTarget(out);
+  }
   try {
     metro.prepare(renderer, streetCube, grade?.target.samples ?? 0, streetDetails, square?.railway);
   } finally {
@@ -2406,17 +2604,21 @@ async function main(): Promise<void> {
       sample?.geometry.dispose();
     }
   }
+  loadMarks.ready = Math.round(performance.now());
+  // (How many shader programs the loading made: scripts/load-fingerprint.mjs holds the next change to this, ISSUES F27.)
+  loadMarks.programs = renderer.info.programs?.length ?? 0;
   (window as unknown as { __game: unknown }).__game = {
-    metro, world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, props, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, ruiguangLegend, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
+    metro, world, player, view, renderer, scene, camera, grade, resolution, tweaks, reflection, streetCube, props, horizon, teleportTo, tour, fleet, enter, exit, hijack, board, alight, terrain, walls, graph, traffic, crowd, signals, turns, laneSigns, markings, figures, ruiguangLegend, animals, boats, cull, boundary, fences, input, shops, interiors, belts, paved, litter, leaves, riverSteps, ladders, ferry, station, boardFerry, alightFerry,
     pavements, fronts, signs, posts, danceHall, amenities, finds, sites, ragdolls, loose, exhaust, ragWorld, ragNear, wrecks, flames, bits, rescue, rescueFoot,
     getIn, seatedIn, stepBoarding, abortBoarding, pickUp,
     minimap, bigMap, router, planRoute, pause, hud, controlMode, swimPrompt, startBus, leaveBus, hailTaxi, busPlace,
-    quality, halved, houseDetails, clock, daylight, lightByClock, resetLight, lampPools, lampLight, shopLight, nightTrim, cruise, sun, skyLight, weather, sky, rain, signStreaks, overhead,
+    quality, halved, houseDetails, clock, daylight, lightByClock, resetLight, lampPools, lampLight, shopLight, nightTrim, cruise, sun, skyLight, weather, sky, rain, signStreaks, overhead, gusts: GUSTS, tvOn: TV_ON, cloudShade: CLOUD_SHADE, kitSwap: (on: boolean) => swapKit(scene, on), steam, clutterMesh, leafFall,
     get ridingPlace() { return ridingPlace; },
     get boarding() { return boarding; },
     get driver() { return driver; },
     get riding() { return riding; },
     get boundaryPulls() { return boundaryPulls; },
+    get waterInView() { return waterInView; },
   };
   // The regression checks (npm run check): run once the town is built and before the game starts
   // moving, so every run starts from the same state; results left on window.__checks.
@@ -2564,7 +2766,7 @@ async function main(): Promise<void> {
     if (grade) grade.amount = gradeAmount * (1 - 0.3 * CLOUD.value);
     // The eye getting used to the dark (ISSUES B125): by night the picture is exposed brighter, so the roads
     // and walls between the lamps read as they do to someone walking the street, not as black.
-    if (grade) grade.exposure = gradeExposure * (1 + NIGHT_EXPOSURE * NIGHT.value) * (REAL ? REAL_KNOB.exposure : 1);
+    if (grade) grade.exposure = gradeExposure * (1 + (REAL ? THREE.MathUtils.lerp(NIGHT_EXPOSURE, REAL_KNOB.nightExp, NIGHT.value * NIGHT.value) : NIGHT_EXPOSURE) * NIGHT.value) * (REAL ? REAL_KNOB.exposure : 1);
     // (?showt=<seconds>: the lakeside screens' clock set, so a shot can catch one of the Gate's pictures; ISSUES B260.)
     SHOW_TIME.value = SHOW_T0 >= 0 ? SHOW_T0 : performance.now() / 1000;
     SHOW_ON.value = showOnAt(clock.minutes);
@@ -2908,7 +3110,7 @@ async function main(): Promise<void> {
     signals.update(dt);
     figures.begin(camera.position, timer.getElapsed());
     ruiguangLegend?.frame(dt, clock, figures);
-    guanqianSitters.frame(camera.position, clock.minutes, timer.getElapsed(), figures);
+    guanqianSitters.frame(camera.position, clock.minutes, timer.getElapsed(), figures, camera);
     const who = underground ? { x: mapX, y: mapY, z: p.y - 14, speed: 0, vehicle: null } : ridden && riding
       ? { x: ridden.x, y: ridden.y, z: ridden.z, speed: ridden.speed, vehicle: null, riding }
       : { x: mapX, y: mapY, z: driver ? driver.vehicle.z : player.position.y, speed: driver ? driver.speed : player.speed, vehicle: driver ? driver.vehicle : null };
@@ -2969,10 +3171,26 @@ async function main(): Promise<void> {
     lampPools.update(camera.position);
     nightTrim.update();
     cruise.update(dt);
+    updateWind(dt, RAIN.value);
+    if (CLOUD_SHADE_ON) {
+      // (B274: the clouds' shadows drift with the wind aloft, some 8 m/s, by the real second; still under ?timestop.
+      // A clear day's alone: overcast has no sun to take, the night none.)
+      const A = CLOUD_SHADE.a, B = CLOUD_SHADE.b, sd = sunOffset, up = Math.max(sd.y / sd.length(), 0.12);
+      if (cloudShadeDay !== clock.day) { cloudShadeDay = clock.day; A[0] = (clock.day * 7919) % 40000; A[1] = (clock.day * 3571) % 40000; }
+      if (!clock.stopped) { A[0] -= WIND.dir.x * 8 * dt; A[1] -= WIND.dir.y * 8 * dt; }
+      B[0] = sd.x / sd.length() / up; B[1] = -sd.z / sd.length() / up; B[2] = CLOUD_SHADE.at;
+      A[3] = CLOUD_SHADE.on ? CLOUD_SHADE.k * (1 - NIGHT.value) * (1 - CLOUD.value) * (1 - FOG.value) * THREE.MathUtils.smoothstep(sd.y / sd.length(), 0.02, 0.12) : 0;
+    }
     rain.update(dt, camera.position);
+    rain.viewHeight(renderer.domElement.height);
     signStreaks.update(camera.position);
     fleet.update(dt, walls);
     fleet.lodUpdate(dt, camera.position);
+    // (B271 复修: the soft dark under every car and rider, carShadow.ts.)
+    carShadows.begin(sun.shadow.intensity, camera.position);
+    traffic.bodies(carShadows.put);
+    fleet.bodies(mapX, mapY, 90, carShadows.put);
+    carShadows.end();
     // Loose panels swinging and torn off, fires, cars going up (ISSUES V16).
     wrecks.update(dt, mapX, mapY);
     if (player.swim) playerBurn = 0;
@@ -3094,6 +3312,10 @@ async function main(): Promise<void> {
     houseDetails.update(camera.position.x, -camera.position.z, houseDetails.count ? undefined : Infinity);
     prof?.lap('cull');
     props.updateFar(camera);
+    // The town's wind (B273): its gusts on by this frame, round the camera.
+    updateGusts(dt, camera.position, clock.stopped);
+    steam.update(dt, camera, camera.position.x, -camera.position.z);
+    leafFall.update(dt, camera.position.x, -camera.position.z);
     prof?.lap('far trees');
     signs.update(dt, camera);
     prof?.lap('signs');
@@ -3127,7 +3349,12 @@ async function main(): Promise<void> {
     // The canals' mirror image every other frame on the middle tier (it keeps the last one; the ripples hide
     // a frame's lag): a whole second pass of the town, ISSUES F19.
     const streetReflections = !tweaks.noReflection && metro.streetReflections;
-    if (streetReflections) reflection?.render(renderer, scene, camera, waterInView && (quality.settings.reflectEvery === 1 || (frameNo & 1) === 0));
+    // (And only while some of the water is on screen, as the graphics card last answered: ISSUES F26, ?nowatercull.
+    // With water ahead and none of it on screen, still every thirtieth frame: the answer comes some four frames
+    // late, and water coming round a corner then shows a mirror image half a second old at most, not one from the
+    // last canal.)
+    const waterSeen = !reflection || tweaks.noWaterCull || reflection.seen(renderer, camera);
+    if (streetReflections) reflection?.render(renderer, scene, camera, waterInView && (waterSeen ? quality.settings.reflectEvery === 1 || (frameNo & 1) === 0 : frameNo % 30 === 0));
     // (A face every third frame: the whole street again every 18 frames, a third of a second; the traversal of a
     // face costs the main thread as much as a tenth of the main pass, ISSUES B102.)
     // (A face every sixth frame on the middle tier, the ordinary computer, every third on the high: the whole street
@@ -3142,7 +3369,14 @@ async function main(): Promise<void> {
       sun.shadow.radius = softRadius(sun); sunNear.shadow.radius = softRadius(sunNear);
       const night = NIGHT.value, cloud = CLOUD.value;
       realGlow.copy(sun.color).multiplyScalar((sun.intensity / 4.2) * 0.3 * (1 - cloud) * (1 - night));
-      grade.setAir(REAL_KNOB.airK * (1 + 0.6 * cloud + 1.3 * RAIN.value) * (1 - 0.6 * night) * (1 - FOG.value), REAL_KNOB.airH, REAL_KNOB.airMax, (scene.fog as THREE.Fog).color, realGlow, realSun, camera, REAL_KNOB.sat,
+      // (B274: thinner by default, from a photograph; the morning's damp air and the evening's smoke thicker, and rain far
+      // thicker than before (1 + 1.3·rain gave rain a visibility of four clear days' worth; real rain is a kilometre or two).)
+      // (B275: the morning's share rising from 04:30 and the evening's gone by midnight; as first written the morning's held
+      // from 00:00, and the air jumped from ×1.3 to ×1.8 at midnight.)
+      const sm = THREE.MathUtils.smoothstep, mins = clock.minutes;
+      const hourAir = HAZE_NEW ? 1 + 0.8 * sm(mins, 4.5 * 60, 6 * 60) * (1 - sm(mins, 7.5 * 60, 10.5 * 60)) + 0.3 * sm(mins, 16 * 60, 19 * 60) * (1 - sm(mins, 22 * 60, 24 * 60)) : 1;
+      const weatherAir = HAZE_NEW ? 1 + 1.0 * cloud + 3.5 * RAIN.value : 1 + 0.6 * cloud + 1.3 * RAIN.value;
+      grade.setAir(REAL_KNOB.airK * weatherAir * hourAir * (1 - 0.6 * night) * (1 - FOG.value), REAL_KNOB.airH, REAL_KNOB.airMax, (scene.fog as THREE.Fog).color, realGlow, realSun, camera, REAL_KNOB.sat,
         // (Far out the air goes to the sky's colour by day only: at night, even at half, the far towers' bodies went the
         // sky's colour and left their windows hanging as ghosts; the dark land under the glowing sky is as at night;
         // grade.ts hazeAt, blind review 12-16.)
@@ -3153,8 +3387,12 @@ async function main(): Promise<void> {
     // (?rblur: the blur's own vehicle, which goes along with the camera, ColourGrade.setMotion.)
     grade?.setMotion(!!driver, driver?.vehicle.object ?? null);
     if (metro.visible) metro.render(renderer, camera, tweaks.noGrade ? null : grade);
-    else if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
-    else renderer.render(scene, camera);
+    else {
+      horizon.begin(camera, buildings.visible);
+      if (grade && !tweaks.noGrade) grade.render(renderer, scene, camera);
+      else renderer.render(scene, camera);
+      horizon.end();
+    }
     prof?.gpuEnd();
     prof?.lap('render');
     hud.tick(dt, `${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · ${quality.settings.label}${quality.saver ? ' 30fps' : ''} ${resolution.scale.toFixed(2)}x · (${mapX.toFixed(0)}, ${mapY.toFixed(0)})`);

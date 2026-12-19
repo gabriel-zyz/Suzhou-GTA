@@ -844,7 +844,7 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
   }
   const hasKit = data.some((_, i) => i % S === 3 && data[i] >= Amenity.Bins);
   const kitFaces = hasKit ? kitAtlas(world, kitTexts, kitUsed, anisotropy) : null;
-  let kit = new Merger();
+  let kit = new Merger(), kitLit = new Merger();
   /**
    * Little flowers over a planter's top: `count` clumps within hx × hz at about height y, each a tuft of leaves with a
    * few small flat petal heads in it (ISSUES B167: one big faceted head each read as a gem).
@@ -908,7 +908,9 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       add(box(0.86, 0.12, 0.3), at(0, 0.06, 0), C('#2c2e30'));
       add(box(0.8, 1.72, 0.24), at(0, 0.98, 0), frame);
       add(box(0.94, 0.32, 0.1), at(0, 2.0, 0), frame);
-      face2(0.92, 0.3, 2.0, 0.052, cell);
+      // (The name strip is the light box's top, lit after dark like the faces below: in the kit it was unlit and read
+      // black at night, ISSUES B276 ⑥.)
+      for (const sz of [1, -1]) kitLit.add(plane(0.92, 0.3).rotateY(sz > 0 ? 0 : Math.PI), at(0, 2.0, sz * 0.052), COLOR.white, cell);
       if (litFaces) {
         const ad = litFaces.ad(i / S + 3);
         for (const sz of [1, -1]) lit.add(plane(0.66, 1.46).rotateY(sz > 0 ? 0 : Math.PI), at(0, 1.0, sz * 0.122), COLOR.white, ad);
@@ -1576,12 +1578,16 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
     const litMat = new THREE.MeshLambertMaterial({ map, emissiveMap: map, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.35 });
     // Lit up properly after dark (ISSUES B55).
     onNight((night) => { litMat.emissiveIntensity = 0.35 + 0.55 * night; });
+    // The road-name strips (B276 ⑥): dark by day like the rest of the kit, lit from inside after dark.
+    const kitLit = new THREE.MeshLambertMaterial({ map: kitFaces?.texture, emissiveMap: kitFaces?.texture, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0 });
+    onNight((night) => { kitLit.emissiveIntensity = 0.6 * night; });
     return {
       paint: new THREE.MeshLambertMaterial({ vertexColors: true, map: paintMap, side: THREE.DoubleSide }),
       gold: new THREE.MeshLambertMaterial({ map: goldMap, alphaTest: 0.5, side: THREE.DoubleSide }),
       glow: glowMat,
       lit: litMat,
       kit: new THREE.MeshLambertMaterial({ map: kitFaces?.texture, side: THREE.DoubleSide }),
+      kitLit,
     };
   };
   type Mats = ReturnType<typeof materials>;
@@ -1606,28 +1612,30 @@ export function buildAmenities(world: WorldData, terrain: Terrain, anisotropy: n
       kitMesh.receiveShadow = true;
       into.add(kitMesh);
     }
+    if (kitFaces && !kitLit.empty) into.add(new THREE.Mesh(kitLit.build(), mats.kitLit));
   };
   meshes(group, tiles.values(), town);
   // Built: let go of the vertices gathered for it (a knocked-down fixture is built again on its own).
   const tileCount = tiles.size;
   tiles.clear();
-  merger = gold = glow = lit = kit = new Merger();
+  merger = gold = glow = lit = kit = kitLit = new Merger();
   const debris = (b: Breakable): THREE.Group => {
     const piece = new THREE.Group();
     loose ??= materials();
-    const keep = [merger, gold, glow, lit, kit] as const;
+    const keep = [merger, gold, glow, lit, kit, kitLit] as const;
     merger = new Merger();
     gold = new Merger();
     glow = new Merger();
     lit = new Merger();
     kit = new Merger();
+    kitLit = new Merger();
     local = true;
     try {
       one(b.start);
       meshes(piece, [merger], loose);
     } finally {
       local = false;
-      [merger, gold, glow, lit, kit] = keep;
+      [merger, gold, glow, lit, kit, kitLit] = keep;
     }
     return piece;
   };

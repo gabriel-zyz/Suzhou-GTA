@@ -5,7 +5,7 @@
 // Run outside the sandbox (Chrome's debugging port, ISSUES T12).
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
@@ -59,7 +59,12 @@ export const topDownPage = (clip = 2, shadows = true) => `(() => {
 
 /** The game open in headless Chrome with window.__td in it: { evaluate(expr), close() }. */
 export async function openTopDown({ clip = 2, shadows = true, query = '', port = 5194 } = {}) {
-  const server = await createServer({ root: ROOT, server: { port, strictPort: false, hmr: false }, logLevel: 'error', clearScreen: false });
+  // MAP (env): this copy of the map answers for public/data/suzhou-mini.json, as in shot.mjs.
+  const MAP = process.env.MAP ? resolve(process.env.MAP) : null;
+  const server = await createServer({ root: ROOT, server: { port, strictPort: false, hmr: false }, logLevel: 'error', clearScreen: false,
+    plugins: MAP ? [{ name: 'td-map', configureServer(s) { s.middlewares.use((req, res, next) => {
+      if ((req.url ?? '').split('?')[0].endsWith('/data/suzhou-mini.json')) { res.setHeader('content-type', 'application/json'); res.setHeader('content-length', statSync(MAP).size); createReadStream(MAP).pipe(res); } else next();
+    }); } }] : [] });
   await server.listen();
   const { profile, close: closeChrome } = launchChrome('suzhou-scan-', [
     '--headless=new', '--remote-debugging-port=0', '--no-first-run',

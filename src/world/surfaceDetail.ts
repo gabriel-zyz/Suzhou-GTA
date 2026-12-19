@@ -1,6 +1,9 @@
 import * as THREE from 'three';
-import { PUDDLE, WET } from './weather';
+import { PUDDLE, RAIN, WET } from './weather';
+import { PBR, STREET } from './shading';
+import { FX, FX_TIME, RAIN_RIPPLE_GLSL, WATER_KNOB } from './waterFx';
 import { LAMP_GROUND_HEAD, lampGroundLine, lampGroundUniforms } from './lampLight';
+import { BUILD_FX, BUILD_KNOB } from './buildLook';
 import { SCAN, SCANS, SCAN_GLSL, scan } from './realScans';
 import { LAWN_GLSL, REAL_GREENS } from './realGreens';
 
@@ -433,11 +436,15 @@ export function groundDetail<T extends THREE.MeshLambertMaterial>(material: T, k
     shader.uniforms.uWet = WET;
     shader.uniforms.uPuddle = PUDDLE;
     Object.assign(shader.uniforms, lampGroundUniforms());
+    Object.assign(shader.uniforms, { uStreet: STREET.map, uStreetK: STREET.k, uFxPuddle: FX.puddle, uFxWet: FX.wetcube, uFxRings: FX.rings, uRain: RAIN, uFxTime: FX_TIME, uBuildFx: BUILD_FX });
     withGroundXZ(shader, `${LAMP_GROUND_HEAD}
 uniform sampler2D uDetail;
 uniform sampler2D uMottle;
 uniform float uWet;
-uniform vec3 uPuddle;${scanned ? SCAN_GLSL : ''}${scanned === 'grass' && REAL_GREENS ? LAWN_GLSL : ''}
+uniform vec3 uPuddle;
+uniform samplerCube uStreet;
+uniform float uStreetK, uFxPuddle, uFxWet, uFxRings, uRain, uFxTime, uBuildFx;
+${RAIN_RIPPLE_GLSL}${scanned ? SCAN_GLSL : ''}${scanned === 'grass' && REAL_GREENS ? LAWN_GLSL : ''}
 float puddleHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 // The grain tile laid with a random turn and shift in every cell, the cells blended across a band
 // either side of their edges (ISSUES B95): the cracks and stones no longer repeat every tile.
@@ -485,7 +492,8 @@ float puddleNoise(vec2 p) {
         float t = min(abs(lx - (c - 0.8)), abs(lx - (c + 0.8)));
         trackK = exp(-t * t / 0.07) * (vLane.y < 0.0 && ax > laneW ? 0.0 : 1.0);
         trackK *= clamp(texture2D(uMottle, vGroundXZ / 23.0 + 0.37).g * 2.0 - 0.2, 0.3, 1.2);
-        diffuseColor.rgb *= 1.0 - 0.11 * trackK * (1.0 + 0.6 * uWet);
+        // (0.11 until B272: the tyre paths hardly showed; ?rroadwear=0 as before.)
+        diffuseColor.rgb *= 1.0 - ${(0.11 * (1 + 0.8 * Math.min(BUILD_KNOB.roadWear, 1.5))).toFixed(3)} * trackK * (1.0 + 0.6 * uWet);
       }`;
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
@@ -513,6 +521,7 @@ float puddleNoise(vec2 p) {
       float groundH = dot(grainRgb, vec3(0.333)) * ${scanned === 'grass' ? '0.004' : kind === 'grass' ? '0.012' : '0.006'};
       float groundBump = 1.0 - smoothstep(0.02, 0.09, fwidth(vGroundXZ.x) + fwidth(vGroundXZ.y));
       diffuseColor.rgb *= grainRgb;
+      ${(kind === 'asphalt' || kind === 'concrete') && BUILD_KNOB.roadWear > 0 ? roadWearGlsl(kind) : ''}
       ${kind === 'asphalt' ? 'diffuseColor.rgb *= texture2D(uMottle, vGroundXZ / 61.0).rgb * 2.0;' + tracks : ''}
       ${kind === 'lot' ? 'diffuseColor.rgb *= mix(vec3(1.0), texture2D(uMottle, vGroundXZ / 37.0).rgb * 2.0, lotFar);' : ''}
       ${scanned === 'sand' ? `{
@@ -526,13 +535,45 @@ float puddleNoise(vec2 p) {
       // Wet (world/weather.ts, art-style「下雨」): three tenths darker; on the asphalt, standing water in the
       // low patches, a flat of the sky's colour (no highlight).
       float puddle = ${kind === 'asphalt' ? 'uWet * smoothstep(0.72, 0.78, puddleNoise(vGroundXZ / 5.0) * 0.65 + puddleNoise(vGroundXZ / 1.7 + 9.1) * 0.35)' : kind === 'lot' ? 'uWet * lotFar * smoothstep(0.7, 0.86, puddleNoise(vGroundXZ / 2.6) * 0.65 + puddleNoise(vGroundXZ / 0.9 + 5.7) * 0.35)' : '0.0'};
+      ${kind === 'asphalt' ? `// (B271 ⑦: smaller pools in the dips with broken, softer edges, and a darker wet ring round each, as standing
+      // water has; one even patch ten metres across with a 0.06 edge read as a pale sheet laid on the road.)
+      float puddleHalo = 0.0;
+      if (uFxPuddle > 0.5) {
+        // (B276 ⑤, B271 复发: far off the pools came back as pale flat sheets with hard edges, rain-moat, rain-river1. The
+        // finest octave (0.42 m) and the 0.1-wide edge went below a pixel there and aliased into hard shapes, and every
+        // pool showed the bright haze on the horizon at full Fresnel. Now the finest octave fades out as a pixel grows past
+        // a few centimetres, the edge widens with the noise's own change across a pixel, and from some 25 m off a pool is
+        // a darker, glossier patch of the wet road (wetMirrorGlsl caps its mirror) rather than a sheet of sky.)
+        float pfar = smoothstep(0.03, 0.12, fwidth(vGroundXZ.x) + fwidth(vGroundXZ.y));
+        float pn = puddleNoise(vGroundXZ / 3.6) * 0.5 + puddleNoise(vGroundXZ / 1.3 + 9.1) * 0.32 + mix(puddleNoise(vGroundXZ / 0.42 + 3.3), 0.5, pfar) * 0.18;
+        float pfw = fwidth(pn);
+        puddle = uWet * smoothstep(0.65 - pfw, 0.77 + pfw, pn) * (1.0 - 0.45 * pfar);
+        puddleHalo = uWet * smoothstep(0.55 - pfw, 0.68 + pfw, pn) * (1.0 - puddle);
+      }
+      diffuseColor.rgb *= 1.0 - 0.25 * puddleHalo;` : ''}
       // (On the light bare lot the puddles are small and muddy, darker than the ground and only a little of the sky:
       // a full flat of sky there read as pale ice bands, ISSUES B168; their edges fade out over the ground, and the
       // sky in them is a touch, not a pale blue sheet, B169.)
-      diffuseColor.rgb *= (1.0 - 0.3 * uWet) * (1.0 - ${kind === 'lot' ? '0.45' : '0.8'} * puddle);`,
-    ).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n// (A puddle shows the sky most where it is seen at a slant and little straight down, as water does: flat at 0.55 it read as pale paint on the road, ISSUES B183.)\nfloat puddleSlant = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 3.0);\ntotalEmissiveRadiance += uPuddle * puddle * ${kind === 'lot' ? '0.06' : '0.55'} * (0.2 + 0.8 * puddleSlant);\n${lampGroundLine(kind === 'grass' ? 0.3 : undefined)}`)
+      diffuseColor.rgb *= (1.0 - 0.3 * uWet) * (1.0 - ${kind === 'lot' ? '0.45' : '0.8'} * puddle);
+      ${kind === 'asphalt' ? `// (B271 复修: under standing water the ground's own shade is all but gone, one dark body whatever the tarmac under
+      // it: scaled, not replaced, the step between two roads' greys (a 大马路 ribbon over a 小马路's at a junction) ran on
+      // through the middle of a puddle as a hard edge, rain-sq.)
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.032, 0.031, 0.029), uFxPuddle * smoothstep(0.25, 0.9, puddle));` : ''}`,
+    ).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n// (A puddle shows the sky most where it is seen at a slant and little straight down, as water does: flat at 0.55 it read as pale paint on the road, ISSUES B183.)\nfloat puddleSlant = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 3.0);\ntotalEmissiveRadiance += uPuddle * puddle * ${kind === 'lot' ? '0.06' : '0.55'} * (0.2 + 0.8 * puddleSlant) * ${WET_MIRROR ? '(1.0 - uFxPuddle * step(0.001, uStreetK))' : '1.0'};\n${lampGroundLine(kind === 'grass' ? 0.3 : undefined, kind === 'asphalt')}`)
       // (The height's screen derivatives tilt the normal, as three's bump maps do, without tangents; off under water.)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      ${kind === 'asphalt' || kind === 'lot' ? `// (B271 ⑩: the rings where the drops land in the standing water, as on the canals.)
+      if (uFxRings > 0.5 && puddle > 0.05 && uRain > 0.01) {
+        vec2 rp = vGroundXZ;
+        float rc = ${WATER_KNOB.ringCell.toFixed(3)}, rm = ${WATER_KNOB.ringMax.toFixed(3)};
+        // (Three layers of cells offset from one another; faded out where a pixel covers more than a ring is wide, far
+        // off, so they don't shimmer into a grey sheen.)
+        float ringFar = 1.0 - smoothstep(0.02, 0.08, fwidth(rp.x) + fwidth(rp.y));
+        vec2 rr = (dropRing(rp, uFxTime, rc, rm) + dropRing(rp + rc * vec2(0.37, 0.61), uFxTime + 0.41, rc, rm) + dropRing(rp * 1.17 + 2.1, uFxTime * 1.07 + 0.2, rc, rm)) * uRain * puddle * ringFar;
+        normal = normalize(normal + (viewMatrix * vec4(rr.x * 0.18, 0.0, rr.y * 0.18, 0.0)).xyz);
+        // (The ring's crest catching the sky, faintly: under an even grey sky the tilt alone hardly shows.)
+        totalEmissiveRadiance += uPuddle * 0.1 * min(1.0, length(rr));
+      }` : ''}
       {
         vec2 dH = vec2(dFdx(groundH), dFdy(groundH)) * groundBump * (1.0 - puddle) * (1.0 - 0.5 * uWet);
         vec3 sp = -vViewPosition;
@@ -544,11 +585,146 @@ float puddleNoise(vec2 p) {
       }`)
       // (PBR tiers, ISSUES B94.) Dry asphalt matte; wet it shines, the standing water a mirror.
       // Dry it has the faint sheen of worn asphalt (0.78; ISSUES B95), wet it shines.
+      .replace('#include <lights_fragment_end>', WET_MIRROR && kind !== 'grass' ? `#include <lights_fragment_end>
+      ${wetMirrorGlsl(kind === 'lot' ? '0.35' : '1.0')}` : '#include <lights_fragment_end>')
       .replace('#include <roughnessmap_fragment>', kind === 'grass' ? 'float roughnessFactor = 0.95;' : kind === 'lot' ? 'float roughnessFactor = mix(0.95, 0.45, uWet) * (1.0 - 0.35 * puddle);' : kind === 'asphalt' ? 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle) * (1.0 - 0.12 * trackK);' : 'float roughnessFactor = mix(0.78, 0.35, uWet) * (1.0 - 0.75 * puddle);');
   };
   material.customProgramCacheKey = () => `ground-detail-${kind}${scanned ? '-scan' : ''}${scanned === 'grass' && REAL_GREENS ? '-greens' : ''}`;
   return material;
 }
+
+/**
+ * B272 ⑥ (materials 1.5, overall 4.5): the asphalt and the lanes' concrete one even colour, its standard deviation 3 of
+ * 255 across a road. By world position, no texture: saw-cut patches of newer surface 1.5–5 m across in about one 9 m
+ * square in six (asphalt) or one 7 m square in five (concrete), squared to the old town's grid give or take, each with
+ * its dark sealed edge; hairline cracks in some stretches; broad stains; on a laned road drips of oil down the lanes'
+ * middles. All gone where a pixel covers more than a few centimetres (no shimmer), the stains kept. BUILD_KNOB.roadWear
+ * scales the lot (0: none, as before). GLSL, with `vGroundXZ`, puddleHash and puddleNoise in scope.
+ */
+const roadWearGlsl = (kind: 'asphalt' | 'concrete'): string => {
+  const k = BUILD_KNOB.roadWear.toFixed(3), asphalt = kind === 'asphalt';
+  return `if (uBuildFx > 0.5) {
+        vec2 wp = vGroundXZ;
+        float wfw = fwidth(wp.x) + fwidth(wp.y);
+        float wnear = 1.0 - smoothstep(0.04, 0.14, wfw);
+        float cellM = ${asphalt ? '9.0' : '7.0'};
+        vec2 wc = floor(wp / cellM);
+        float wh = puddleHash(wc + 17.3);
+        float wm = 1.0;
+        if (wh < ${asphalt ? '0.17' : '0.2'} * min(${k}, 2.0)) {
+          vec2 ctr = (wc + 0.3 + 0.4 * vec2(puddleHash(wc + 3.7), puddleHash(wc + 9.1))) * cellM;
+          float wa = (puddleHash(wc + 5.5) < 0.5 ? 0.0 : 1.5708) + (puddleHash(wc + 6.6) - 0.5) * 0.12;
+          vec2 hs = vec2(0.8 + 1.7 * puddleHash(wc + 7.7), 0.6 + 1.0 * puddleHash(wc + 8.8));
+          vec2 d = wp - ctr;
+          d = vec2(d.x * cos(wa) + d.y * sin(wa), -d.x * sin(wa) + d.y * cos(wa));
+          vec2 e = hs - abs(d);
+          float inside = min(e.x, e.y);
+          float aa = max(wfw, 0.01);
+          float pin = smoothstep(-aa, aa, inside);
+          float seal = (1.0 - smoothstep(0.02, 0.02 + aa * 1.5, abs(inside))) * wnear;
+          // (Newer surface darker on asphalt, paler cement on concrete; its own grain smoother.)
+          wm *= mix(1.0, ${asphalt ? '0.8' : '1.12'} + 0.06 * puddleHash(wc + 2.2), pin) * (1.0 - 0.42 * seal);
+        }
+        // Hairline cracks wandering through some stretches.
+        // (The line where a warped noise crosses its middle, long and wandering; faded in and out along it by a broad
+        // zone so the cracks come and go in stretches, not as short dashes.)
+        vec2 cq = wp / 3.3 + 0.35 * vec2(puddleNoise(wp * 0.9 + 2.0), puddleNoise(wp * 0.9 + 5.0));
+        // (B276 ③: fewer stretches (0.45–0.72 until then), each crack broken into runs of half a metre to a metre and a
+        // half, a fifth darker than the road at most (0.45 until then) and gone by some 15–25 m off (a pixel of 1.2–3.5 cm;
+        // 4–14 cm until then): a long black snake across the whole road read as paint, day-river1, day-bridge.)
+        float cz = smoothstep(0.55, 0.78, puddleNoise(wp / 17.0 + 4.1)) * smoothstep(0.38, 0.56, puddleNoise(wp * 1.3 + 11.0));
+        float cnear = 1.0 - smoothstep(0.012, 0.035, wfw);
+        // (The distance to that line in metres, not in the noise's value: |n − 0.5| over the noise's own gradient per
+        // metre. Thresholding the value, the line widened to half a metre where the noise was flat, a soft black band
+        // across 人民路, B272 评审. Now 6 mm either side, smoothed over one pixel, its darkness scaled by how much of the
+        // pixel it covers, so far off it fades out instead of growing.)
+        float cn = puddleNoise(cq + 7.0);
+        float cpx = max(wfw * 0.5, 1e-4);
+        float cg = max(fwidth(cn) / cpx, 1e-3);
+        float cdm = abs(cn - 0.5) / cg;
+        float chw = 0.004;
+        float crack = (1.0 - smoothstep(chw, chw + cpx, cdm)) * min(1.0, 2.0 * chw / cpx) * cz * cnear;
+        wm *= 1.0 - 0.2 * crack * min(${k}, 1.5);
+        ${asphalt ? `// (B276 ③: on a laned road the commonest crack, the longitudinal joint between two lanes' passes of the paver,
+        // a hand's breadth beside the painted line, in stretches sealed with a band of darker binder a couple of centimetres
+        // wide, wandering a little.)
+        if (abs(vLane.y) > 2.4) {
+          float jw = abs(vLane.y), jx = vLane.y < 0.0 ? abs(vLane.x) : mod(abs(vLane.x), jw);
+          float jd = jx - 0.32 + 0.06 * (puddleNoise(wp * 0.6 + 3.0) - 0.5);
+          float jseal = (1.0 - smoothstep(0.011, 0.011 + cpx, abs(jd))) * min(1.0, 0.022 / cpx);
+          jseal *= smoothstep(0.48, 0.6, puddleNoise(wp / 11.0 + 1.3)) * (1.0 - smoothstep(0.02, 0.06, wfw));
+          wm *= 1.0 - 0.13 * jseal * min(${k}, 1.5);
+        }` : ''}
+        // Broad stains, a few metres across: some darker, some sun-bleached.
+        float ws = puddleNoise(wp / 6.3 + 2.7) * 0.65 + puddleNoise(wp / 2.2 + 8.1) * 0.35;
+        wm *= 1.0 + ${asphalt ? '0.16' : '0.2'} * (ws - 0.5) * min(${k}, 1.5);
+        ${asphalt ? `// Oil dripped down the lanes' middles where cars wait and park.
+        if (abs(vLane.y) > 2.4) {
+          float olx = vLane.y < 0.0 ? abs(vLane.x) : mod(abs(vLane.x), abs(vLane.y));
+          float omid = exp(-pow(olx - abs(vLane.y) * 0.5, 2.0) / 0.18);
+          float oil = smoothstep(0.6, 0.82, puddleNoise(wp * 0.8 + 3.3) * 0.7 + puddleNoise(wp * 2.6 + 1.1) * 0.3) * omid;
+          wm *= 1.0 - 0.22 * oil * min(${k}, 1.5);
+        }` : ''}
+        diffuseColor.rgb *= wm;
+      }`;
+};
+
+/** The wet ground mirroring the street (B271 ⑥ ⑦), on the PBR tiers where the street cube is drawn (shading.ts StreetCube). */
+const WET_MIRROR = PBR;
+/**
+ * GLSL after lights_fragment_end, with `puddle` (0–1) and `uWet` in scope: the wet ground's mirror image of the
+ * street, sampled from the street cube along the reflected ray and blurred (lod 3.5 on wet paving, a sharper
+ * WATER_KNOB.puddleLod in standing water) in place of the environment map's empty sky, by Schlick's Fresnel. The cube
+ * is drawn from the camera, so the image is a little off in place near the eye: blurred, the bright and dark of it
+ * (a lit shop, the dark under a tree, the open sky) still land where they should. `puddleK`: how much of a mirror
+ * this ground's standing water is (the bare lot's muddy pools less).
+ */
+const wetMirrorGlsl = (puddleK: string) => `
+      {
+        float wetOn = uWet * step(0.001, uStreetK);
+        float wetK = wetOn * uFxWet * ${WATER_KNOB.wet.toFixed(3)} * (1.0 - puddle);
+        float poolK = wetOn * uFxPuddle * min(1.0, puddle * 1.6) * ${puddleK};
+        if (wetK + poolK > 0.002) {
+          vec3 Nw = inverseTransformDirection(normal, viewMatrix);
+          vec3 Vw = inverseTransformDirection(normalize(vViewPosition), viewMatrix);
+          vec3 Rw = reflect(-Vw, Nw);
+          // (The cube is drawn from the eye, some way above this point: what the ray meets some 15 m off is seen from
+          // up there lower down than from here; turned up by that much, a puddle shows the walls and sky over the
+          // street, not the street itself blurred into them.)
+          float eyeUp = -(vec4(-vViewPosition, 0.0) * viewMatrix).y;
+          Rw = normalize(vec3(Rw.x, abs(Rw.y) + max(eyeUp, 0.0) * ${WATER_KNOB.eyeUp.toFixed(4)}, Rw.z));
+          float cosV = clamp(dot(Vw, Nw), 0.0, 1.0);
+          float F = 0.03 + 0.97 * pow(1.0 - cosV, 5.0);
+          // (B276 ⑤: a pool's mirror at a grazing look capped near half: the rain's rings break its surface, and at full
+          // Fresnel every far pool was a sheet of the horizon's haze, brighter than anything on the street round it.)
+          F = mix(F, min(F, ${WATER_KNOB.poolF.toFixed(3)}), poolK / max(wetK + poolK, 1e-3));
+          vec3 st = textureLod(uStreet, Rw, mix(3.5, ${WATER_KNOB.puddleLod.toFixed(2)}, poolK / max(wetK + poolK, 1e-3))).rgb;
+          // (B271 复修: never darker than a share of the sky's light. Overhead canopy and unlit faces come out near black in
+          // the cube (rain-river2, a plane-tree street's kerb lane at (3,4,3)); a puddle under trees still shows their
+          // leaves lit by the overcast, some tenth or two of the sky, and the sky between them.)
+          st = max(st, uPuddle * ${WATER_KNOB.mirrorFloor.toFixed(3)});
+          // (Wet paving: a share of the street over the environment's sky; standing water: the street in full by Fresnel,
+          // over a body that shows next to nothing of the ground under it.)
+          reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, st * F, clamp(wetK + poolK, 0.0, 1.0));
+          reflectedLight.directDiffuse *= 1.0 - 0.6 * poolK;
+          reflectedLight.indirectDiffuse *= 1.0 - 0.6 * poolK;
+        }
+      }`;
+
+/** The asphalt's standing water as groundDetail lays it (B271 ⑦), for the paint on it (wornPaint). */
+const PUDDLE_MASK_GLSL = `
+float pmHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float pmNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(pmHash(i), pmHash(i + vec2(1.0, 0.0)), u.x), mix(pmHash(i + vec2(0.0, 1.0)), pmHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float puddleMask(vec2 xz) {
+  // (As groundDetail lays the pools, B276 ⑤.)
+  float pfar = smoothstep(0.03, 0.12, fwidth(xz.x) + fwidth(xz.y));
+  float pn = pmNoise(xz / 3.6) * 0.5 + pmNoise(xz / 1.3 + 9.1) * 0.32 + mix(pmNoise(xz / 0.42 + 3.3), 0.5, pfar) * 0.18;
+  float pfw = fwidth(pn);
+  return smoothstep(0.65 - pfw, 0.77 + pfw, pn) * (1.0 - 0.45 * pfar);
+}`;
 
 /** Road lines worn thin in patches, the asphalt showing through (the material becomes transparent). */
 export function wornPaint<T extends THREE.MeshLambertMaterial>(material: T, anisotropy: number): T {
@@ -559,15 +735,23 @@ export function wornPaint<T extends THREE.MeshLambertMaterial>(material: T, anis
     shader.uniforms.uPaint = { value: t.paint };
     shader.uniforms.uWet = WET;
     Object.assign(shader.uniforms, lampGroundUniforms());
-    withGroundXZ(shader, `${LAMP_GROUND_HEAD}\nuniform sampler2D uPaint;\nuniform float uWet;`);
+    shader.uniforms.uFxPuddle = FX.puddle;
+    withGroundXZ(shader, `${LAMP_GROUND_HEAD}\nuniform sampler2D uPaint;\nuniform float uWet;\nuniform float uFxPuddle;\n${PUDDLE_MASK_GLSL}`);
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
       vec4 paintWear = texture2D(uPaint, vGroundXZ);
       diffuseColor.rgb *= paintWear.rgb;
       diffuseColor.rgb *= 1.0 - 0.2 * uWet;
-      diffuseColor.a *= paintWear.a;`,
-    ).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${lampGroundLine()}`)
+      diffuseColor.a *= paintWear.a;
+      // (B271 复修: a line under a puddle seen through the water, dim, the puddle's mirror over it, not white paint lying
+      // on top of the water, rain-road.)
+      if (uFxPuddle > 0.5 && uWet > 0.01) {
+        float pd = uWet * puddleMask(vGroundXZ);
+        diffuseColor.rgb *= 1.0 - 0.55 * pd;
+        diffuseColor.a *= 1.0 - 0.6 * pd;
+      }`,
+    ).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${lampGroundLine(undefined, true)}`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.7, 0.3, uWet);');
   };
   material.customProgramCacheKey = () => 'worn-paint';

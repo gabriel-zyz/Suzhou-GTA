@@ -9,6 +9,7 @@ import { DECK_BASE, DECK_SKIN, sampleAt, type Terrain } from './terrain';
 import type { GraphEdge, Leg, RoadGraph } from './roadGraph';
 import type { Signals } from '../vehicles/signals';
 import { ARROW, BAY_LENGTH, BIKE_LANE, PARKING_BAY, arrowGlyph, laneCount, paintsBikeLanes, type TurnLanes } from './turnLanes';
+import { BoxGrid } from './boxGrid';
 
 // Lane markings on the 大马路 and 小马路 (yellow centre lines, dashed white
 // lane lines, edge lines, the line marking off a 小马路's non-motor lanes);
@@ -267,7 +268,11 @@ export function paintedZebraTest(marks: number[]): (x: number, y: number) => boo
     const [, x, y, ang, len, wid] = marks.slice(i, i + 6);
     zebras.push([x, y, Math.cos(ang), Math.sin(ang), len / 2 + 0.3, wid / 2 + 0.6]);
   }
-  return (x, y) => zebras.some(([cx, cy, ux, uy, hl, hw]) => {
+  // (Only the zebras whose box the point is in, ISSUES F25: every metre of every yellow line asked this of all of them.)
+  const grid = new BoxGrid(40);
+  for (const [cx, cy, , , hl, hw] of zebras) grid.add(cx - hl - hw - 0.5, cy - hl - hw - 0.5, cx + hl + hw + 0.5, cy + hl + hw + 0.5);
+  return (x, y) => grid.within(x, y, x, y).some((id) => {
+    const [cx, cy, ux, uy, hl, hw] = zebras[id];
     const dx = x - cx, dy = y - cy;
     return Math.abs(dx * ux + dy * uy) < hl && Math.abs(-dx * uy + dy * ux) < hw;
   });

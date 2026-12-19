@@ -4,6 +4,8 @@ import type { Crowd } from './crowd';
 import type { PlayerState } from '../vehicles/traffic';
 import type { WallCollider } from '../world/collision';
 import type { Terrain } from '../world/terrain';
+import { NIGHT } from '../world/night';
+import { RAIN } from '../world/weather';
 import { contact, type Mover } from '../vehicles/fleet';
 
 // A few animals about town: stray cats on the pavements, dogs out with their
@@ -12,7 +14,7 @@ import { contact, type Mover } from '../vehicles/fleet';
 // each body part is one InstancedMesh shared by every animal of a kind.
 
 export type QuadKind = 'shiba' | 'bichon' | 'catOrange' | 'catBlack' | 'catCalico';
-export type BirdKind = 'pigeon' | 'swallow' | 'egret';
+export type BirdKind = 'pigeon' | 'swallow' | 'egret' | 'sparrow';
 export type QuadState = 'walk' | 'sit' | 'loaf';
 
 const sphere = (r: number, a = 10, b = 7) => new THREE.SphereGeometry(r, a, b);
@@ -139,6 +141,24 @@ const BIRDS: Record<BirdKind, BirdModel> = {
     ]),
     wing: blob(0.13, 0.006, 0.03, 0.12, 0, -0.01, '#1d2230', 8, 4),
     shoulder: [0.02, 0.01, 0.01],
+  },
+  // 麻雀 (the tree sparrow, the town's all-year bird on the wires): plump, brown above and buff below, a chestnut cap, a
+  // white cheek with its black spot and a black bib, a short square tail.
+  sparrow: {
+    body: merge([
+      blob(0.034, 0.033, 0.058, 0, 0, 0, '#86684a'),
+      blob(0.028, 0.026, 0.044, 0, -0.01, 0.012, '#cfc3ae'),
+      blob(0.025, 0.025, 0.026, 0, 0.018, 0.05, '#7a4a2c'),
+      blob(0.012, 0.014, 0.012, 0.016, 0.012, 0.056, '#ebe5d9', 6, 4),
+      blob(0.012, 0.014, 0.012, -0.016, 0.012, 0.056, '#ebe5d9', 6, 4),
+      blob(0.004, 0.004, 0.004, 0.024, 0.012, 0.058, '#1b1b1b', 5, 3),
+      blob(0.004, 0.004, 0.004, -0.024, 0.012, 0.058, '#1b1b1b', 5, 3),
+      blob(0.012, 0.01, 0.008, 0, 0.0, 0.07, '#1d1a18', 6, 4),
+      cone(0.006, 0.016, 0, 0.016, 0.078, '#3a3430', Math.PI / 2),
+      paint(new THREE.BoxGeometry(0.03, 0.006, 0.05).translate(0, 0.004, -0.075), '#5a4630'),
+    ]),
+    wing: merge([blob(0.07, 0.007, 0.03, 0.065, 0, -0.005, '#7d5d3e', 8, 4), blob(0.03, 0.008, 0.012, 0.04, 0.002, 0.012, '#efe8da', 6, 3)]),
+    shoulder: [0.026, 0.01, 0.01],
   },
   egret: {
     body: merge([
@@ -308,11 +328,30 @@ interface SkyFlock {
   height: number;
   birds: { a: number; r: number; h: number; phase: number }[];
 }
+/**
+ * A bird in the air flying by itself (B273, `?rbirds=0` the old circling flocks): a point with a velocity, steered by a
+ * capped acceleration toward where it means to go, so it carves its turns, banks by its sideways pull, climbs and dives.
+ * A swallow hawks insects: a new aim every second or two somewhere round its patch of sky (above the player), quick, low,
+ * jinking. An egret crosses the sky on a long straight line, slow beats and glides, and is replaced on the far side.
+ */
+interface SkyBird {
+  kind: BirdKind;
+  x: number; y: number; h: number;
+  vx: number; vy: number; vh: number;
+  tx: number; ty: number; th: number;
+  /** Gone to roost (after dark, in a downpour): not drawn, until it comes back out of sight. */
+  off?: boolean;
+  timer: number; phase: number; bank: number;
+}
+const SKY_BIRDS = typeof location === 'undefined' || new URLSearchParams(location.search).get('rbirds') !== '0';
 
 export class Animals {
   private readonly cats: Cat[] = [];
   private readonly flocks: Flock[] = [];
   private readonly sky: SkyFlock[] = [];
+  private readonly flyers: SkyBird[] = [];
+  /** poles.ts's perches: x, y, height, the wire's heading (map angle), each. */
+  perches: number[] = [];
   private spawnTimer = 0;
   private pigeonCooldown = 0;
   private time = 0;
@@ -338,6 +377,7 @@ export class Animals {
     this.cats.length = 0;
     this.flocks.length = 0;
     this.sky.length = 0;
+    this.flyers.length = 0;
   }
 
   /**
@@ -496,6 +536,7 @@ export class Animals {
       }
     }
 
+    if (SKY_BIRDS) this.fly(dt, px, py);
     for (const f of this.sky) {
       // The flock drifts along to stay over the player.
       if (Math.hypot(f.x - px, f.y - py) > 50) {
@@ -519,12 +560,100 @@ export class Animals {
     }
   }
 
+  /** The free-flying birds and those sat on the wires (B273). */
+  private fly(dt: number, px: number, py: number): void {
+    if (!this.flyers.length) {
+      for (let i = 0; i < 6; i++) this.flyers.push(this.newBird('swallow', px, py));
+      for (let i = 0; i < 2; i++) this.flyers.push(this.newBird('egret', px, py, i));
+    }
+    // Swallows and egrets fly by day, the swallows busiest in the dusk's insects, and go to roost with the dark and in a
+    // heavy rain (B273 review): as it gets darker or wetter one after another drops out, each only while out of sight,
+    // and comes back the same way (from where the player is now, so out of sight again).
+    const aloft = Math.min(1, Math.max(0, (0.85 - NIGHT.value) / 0.3)) * Math.min(1, Math.max(0, (0.65 - RAIN.value) / 0.3));
+    for (let idx = 0; idx < this.flyers.length; idx++) {
+      const b = this.flyers[idx];
+      const want = aloft > (idx % 6 + 0.5) / 6;
+      if (!want && !b.off && (Math.hypot(b.x - px, b.y - py) > 150 || !this.frustum.containsPoint(this.v.set(b.x, b.h, -b.y)))) b.off = true;
+      else if (want && b.off) {
+        const nb = this.newBird(b.kind, px, py, idx - 6);
+        if (!this.frustum.containsPoint(this.v.set(nb.x, nb.h, -nb.y))) Object.assign(b, nb, { off: false });
+      }
+      if (b.off) continue;
+      b.phase += dt;
+      const ground = this.terrain.heightAt(b.x, b.y);
+      if (b.kind === 'swallow') {
+        b.timer -= dt;
+        // Its patch of sky follows the player; a new aim when it gets there or tires of it.
+        if (b.timer <= 0 || Math.hypot(b.tx - b.x, b.ty - b.y) < 3) {
+          const a = Math.random() * Math.PI * 2, r = 6 + Math.random() * 30;
+          b.tx = px + Math.cos(a) * r; b.ty = py + Math.sin(a) * r;
+          b.th = 5 + Math.random() * 16;
+          b.timer = 0.8 + Math.random() * 1.8;
+        }
+      } else if (Math.hypot(b.x - px, b.y - py) > 260) Object.assign(b, this.newBird('egret', px, py));
+      // Toward the aim at its cruising speed; the acceleration capped (a swallow pulls about 2 g, an egret a fraction).
+      const cruise = b.kind === 'swallow' ? 9 : 7, pull = b.kind === 'swallow' ? 20 : 2.5;
+      const dx = b.tx - b.x, dy = b.ty - b.y, dz = ground + b.th - b.h, d = Math.hypot(dx, dy, dz) || 1;
+      let ax = (dx / d * cruise - b.vx) * 2.5, ay = (dy / d * cruise - b.vy) * 2.5, az = (dz / d * cruise - b.vh) * 2.5;
+      const am = Math.hypot(ax, ay, az);
+      if (am > pull) { ax *= pull / am; ay *= pull / am; az *= pull / am; }
+      b.vx += ax * dt; b.vy += ay * dt; b.vh += az * dt;
+      // (A swallow trades height for speed, swooping; it never goes below the eaves, nor the egret below the roofs.)
+      b.x += b.vx * dt; b.y += b.vy * dt; b.h = Math.max(ground + (b.kind === 'swallow' ? 4 : 18), b.h + b.vh * dt);
+      const sp = Math.hypot(b.vx, b.vy) || 1;
+      // Banked by its sideways pull (left positive), eased.
+      const lat = (b.vx * ay - b.vy * ax) / sp;
+      b.bank += (-Math.atan(lat / 9.8) - b.bank) * Math.min(1, dt * 6);
+      const heading = Math.atan2(b.vx, -b.vy), pitch = -Math.atan2(b.vh, sp) * 0.6;
+      this.e.set(pitch, heading, b.bank);
+      let flap: number;
+      if (b.kind === 'swallow') {
+        // Bursts of quick beats and short glides, wings half-shut in a hard turn.
+        const glide = Math.sin(b.phase * 1.3 + b.tx) < -0.3;
+        flap = glide ? 0.15 - Math.min(0.5, Math.abs(lat) * 0.03) : Math.sin(b.phase * 22) * 0.8;
+      } else flap = Math.sin(b.phase * 0.5) < -0.5 ? 0.05 : Math.sin(b.phase * 3.2) * 0.55;
+      this.batch.bird(b.kind, this.m.compose(this.p.set(b.x, b.h, -b.y), this.q.setFromEuler(this.e), this.one), flap, false);
+    }
+    // Sat on the wires near the player (poles.ts's perches), facing across the wire, turning now and then.
+    const pp = this.perches;
+    for (let i = 0, k = 0; i + 3 < pp.length; i += 4, k++) {
+      const x = pp[i], y = pp[i + 1];
+      if (Math.abs(x - px) > 60 || Math.abs(y - py) > 60) continue;
+      const h = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453, seed = h - Math.floor(h);
+      // Facing across the wire one way or the other, the head (the whole bird here) looking about: a new way every second
+      // or so (its own pace), turned to in a quick tenth of a second, not snapped (B273 review).
+      const t = (this.time + seed * 50) * (0.55 + seed * 0.4), n = Math.floor(t), f = t - n;
+      const way = (j: number) => { const v = Math.sin((j + seed * 97) * 91.7) * 4375.85; return Math.floor((v - Math.floor(v)) * 3) - 1; };
+      const e = Math.min(1, f / 0.14), look = (way(n - 1) + (way(n) - way(n - 1)) * e * e * (3 - 2 * e)) * 0.35;
+      const heading = pp[i + 3] + (seed > 0.5 ? Math.PI : 0) + look;
+      // (Sat up, the body tipped head-up, the tail hanging past the wire. Sparrows, not swallows: the town has no seasons
+      // and its ginkgos are gold, when the swallows are long gone; the sparrows sit the wires all year.)
+      this.e.set(-0.45, heading, 0);
+      this.batch.bird('sparrow', this.m.compose(this.p.set(x, pp[i + 2] + 0.035, -y), this.q.setFromEuler(this.e), this.one), 0, true);
+    }
+  }
+
+  private newBird(kind: BirdKind, px: number, py: number, i = 0): SkyBird {
+    const a = Math.random() * Math.PI * 2;
+    if (kind === 'egret') {
+      // From far off on one side, across over the player's way to the far side; high, a long straight line.
+      const r = 200 + i * 40, off = (Math.random() - 0.5) * 120;
+      const x = px + Math.cos(a) * r - Math.sin(a) * off, y = py + Math.sin(a) * r + Math.cos(a) * off;
+      const tx = px - Math.cos(a) * 400 - Math.sin(a) * off, ty = py - Math.sin(a) * 400 + Math.cos(a) * off;
+      const h = this.terrain.heightAt(x, y) + 28 + Math.random() * 12;
+      const d = Math.hypot(tx - x, ty - y);
+      return { kind, x, y, h, vx: (tx - x) / d * 7, vy: (ty - y) / d * 7, vh: 0, tx, ty, th: h - this.terrain.heightAt(x, y), timer: 0, phase: Math.random() * 10, bank: 0 };
+    }
+    const r = 10 + Math.random() * 25, x = px + Math.cos(a) * r, y = py + Math.sin(a) * r;
+    return { kind, x, y, h: this.terrain.heightAt(x, y) + 8 + Math.random() * 10, vx: -Math.sin(a) * 8, vy: Math.cos(a) * 8, vh: 0, tx: x, ty: y, th: 10, timer: 0, phase: Math.random() * 10, bank: 0 };
+  }
+
   private visible(x: number, y: number): boolean {
     return this.frustum.containsPoint(this.v.set(x, 1, -y));
   }
 
   private spawn(px: number, py: number): void {
-    if (!this.sky.length) {
+    if (!SKY_BIRDS && !this.sky.length) {
       for (let k = 0; k < 2; k++) {
         this.sky.push({
           kind: 'swallow', x: px, y: py, angle: Math.random() * 6, speed: (k ? -1 : 1) * (0.45 + Math.random() * 0.2), radius: 14 + k * 8, height: 17 + k * 5,

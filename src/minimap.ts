@@ -223,9 +223,12 @@ export class Minimap {
   private fillPolys(ctx: CanvasRenderingContext2D, polys: PolygonData[], color: string): void {
     ctx.fillStyle = color;
     ctx.beginPath();
+    // (The rings left open: a fill closes each of them itself, to the same pixels, and closePath on a path of thirty
+    // thousand rings goes through the whole path every time in Chrome: 2.5 s of the loading for the houses, 25 ms so.
+    // ISSUES F25.)
     for (const p of polys) {
-      this.tracePath(ctx, p.p, true);
-      for (const h of p.hl ?? []) this.tracePath(ctx, h, true);
+      this.tracePath(ctx, p.p, false);
+      for (const h of p.hl ?? []) this.tracePath(ctx, h, false);
     }
     ctx.fill('evenodd');
   }

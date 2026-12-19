@@ -36,18 +36,49 @@ export const unrollLights = (fs: string): string =>
   TREE_LIGHT ? fs.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin) : fs;
 
 const num = (name: string, d: number) => (params.has(name) ? Number(params.get(name)) : d);
+/** 背阴处不发深蓝的那组改动（KNOB.sky、env、envSat）；`?rshade=0` 回旧样。 */
+const SHADE_NEW = params.get('rshade') !== '0';
+/** 近处阴影边的台阶（ISSUES B270）：1（默认）两个提前返回改成连续过渡；0 旧样。 */
+const SHADOW_EDGE = Number(params.get('rshedge') ?? 1);
+/** 夜里像真实夜景的那组（ISSUES B274）：夜间曝光、夜里天光、灯光的匀底都压下去；`?rnight=0` 回旧样。 */
+export const NIGHT_NEW = params.get('rnight') !== '0';
+/**
+ * 空气透视照实拍定浓度（ISSUES B274）：人民路北望的照片（pano gq_commons_14，晴天下午）五百米外的树仍是 (37,40,29)，
+ * 天是 (214,223,223)，几乎没被冲淡；旧的 0.0027（B192 第七轮）三百米就盖掉四成多，街尾化成白色。新浓度 0.0007
+ * （能见度约 5.6 km，苏州常见的晴天），早晚湿、阴天雨天浓（main.ts setAir 的倍数）。`?rhaze=0` 回旧样。
+ */
+export const HAZE_NEW = params.get('rhaze') !== '0';
 /** 调参用的旋钮，都能用同名的 URL 参数改（?rsun=…）。 */
 export const KNOB = {
   /** 太阳强度的倍数、天光的倍数、环境贴图的倍数。 */
-  sun: num('rsun', 1.3), sky: num('rsky', 0.75), env: num('renv', 0.4),
+  sun: num('rsun', 1.3), sky: num('rsky', SHADE_NEW ? 1.2 : 0.75), env: num('renv', SHADE_NEW ? 0.7 : 0.4),
+  /**
+   * 环境贴图给漫反射的那一份留多少饱和度（1 原样）、光滑面映天的倍数（1 原样）。12-18（ISSUES B270）：背阴处的深蓝来自
+   * 环境贴图的天顶色（#3f96ff×1.45）直接当漫反射光用；漫反射那份去饱和（0.15），镜面反射里的天还是蓝的。天光 0.75→1.2、
+   * 环境 0.4→0.7 让背阴亮到晒到处的四分之一上下（照片约 3.4 倍）；立面玻璃（REAL_ENV_GLOSS_KEEP）的映天折回 0.4 时的强度。
+   * `?rshade=0` 这几项都回旧值。
+   */
+  envSat: num('renvsat', SHADE_NEW ? 0.15 : 1), envGloss: num('renvgloss', 1),
+  /**
+   * 夜里（B274）：曝光加多少（夜里画面 ×(1 + 它)，旧 0.8，B125）、夜里天光的倍数（旧 1，LOOKS.night skyI 1.9 照乘）。
+   * （夜里天光 B274 定 0.4，B276 ⑥ 改 0.7：0.4 时城门洞、三清殿屋面和暗墙压成死黑，night-gate 画面 59% 的像素亮度不到 4%。）
+   * `?rnexp`、`?rnsky`；灯光的匀底在 lampLight.ts `LAMP_KNOB.scatter`（`?rscatter`）。
+   */
+  nightExp: num('rnexp', NIGHT_NEW ? 0.4 : 0.8), nightSky: num('rnsky', NIGHT_NEW ? 0.7 : 1),
+  /** 夜里环境贴图（夜空和地面烤的光）的倍数、月光（夜里的太阳灯）的倍数，旧都是 1（`?rnenv`、`?rnmoon`）。 */
+  nightEnv: num('rnenv', NIGHT_NEW ? 0.5 : 1), nightMoon: num('rnmoon', NIGHT_NEW ? 0.6 : 1),
   /** 空气：贴地每米的浓度、往上变淡的高度（m）、最多盖掉多少。 */
-  airK: num('rair', 0.0027), airH: num('rairh', 60), airMax: num('rairmax', 0.72),
+  airK: num('rair', HAZE_NEW ? 0.0007 : 0.0027), airH: num('rairh', 60), airMax: num('rairmax', 0.72),
   /** 成像：饱和度、曝光倍数。 */
   sat: num('rsat', 0.86), exposure: num('rexp', 0.98),
   /** 接触阴影：环境遮蔽的强度和半径（m）。 */
   ao: num('rao', 1.1), aoRadius: num('raor', 1.5),
   /** 阴影：半影随遮挡物距离变宽的系数、半影最宽（m）。 */
   shadowK: num('rshk', 0.028), shadowMax: num('rshmax', 0.55),
+  /** 阴影边：7 个搜索点里挡住几个起开始并到全黑（?rshedgek；7 等于旧的硬跳变）。 */
+  shadowEdge: num('rshedgek', 5),
+  /** 阴影边：从全亮进影子的那一段（搜索点个数，?rshedgein，从它的四分之一到它；0 等于旧的硬跳变）。细东西的影子不被冲淡。 */
+  shadowIn: num('rshedgein', 1),
   /** 材质：底色饱和度、斑驳的幅度。 */
   albedoSat: num('rasat', 0.82), mottle: num('rmottle', 0.2),
   /** 店招降饱和和做旧的强度（signWear.ts）：0 关，1 默认，可以调大调小。 */
@@ -58,6 +89,8 @@ export const KNOB = {
 export function installReal(): void {
   if (!REAL) return;
   softShadows();
+  shadeFill();
+  cloudShadows();
   // (?rmottle=0&rasat=1 leaves the base colours alone: for measuring what the mottle costs.)
   if (REAL_LAYERS >= 2 && !(KNOB.mottle === 0 && KNOB.albedoSat === 1)) worn();
 }
@@ -109,13 +142,95 @@ function softShadows(): void {
 			float radius = halfM * uvPerM;
 			float shadow = 0.0;
 			for ( int i = 0; i < 20; i ++ ) shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, 20, phi + 1.3 ) * radius, shadowCoord.z ) );
-			return mix( 1.0, shadow / 20.0, shadowIntensity );
+			${SHADOW_EDGE === 1 ? `// (The two ways out above made continuous, ISSUES B270: where the last of the seven search taps came into shade the
+			// result jumped from the twenty taps' average to full shade along the map's texel grid, square steps and hard dark
+			// islands inside a wide penumbra; now it eases to full shade as the last taps go in, and from full light as the first do.)
+			// (Two edges of their own, B270 第二轮: the way in from full light shared the way out's width at first, 0 → 2 taps,
+			// and the shadow of a railing, a post or a leg, found by the middle tap alone (any ≈ 1), came out at two thirds of
+			// its depth. The way in is from a quarter of ?rshedgein taps to all of it now: a railing's shadow, any ≈ 1, at its
+			// full depth, and below a quarter of a tap nothing (0 → 0.3 at first: the ground's own faint acne along the map's
+			// texel rows, any of a few hundredths, came through as thin dark lines across 人民路).)
+			shadow = shadow / 20.0 * ${KNOB.shadowEdge < 6.99 ? `( 1.0 - smoothstep( ${KNOB.shadowEdge.toFixed(2)}, 7.0, any ) )` : '( any > 6.99 ? 0.0 : 1.0 )'};
+			shadow = mix( 1.0, shadow, ${KNOB.shadowIn > 0.01 ? `smoothstep( ${(KNOB.shadowIn * 0.25).toFixed(2)}, ${KNOB.shadowIn.toFixed(2)}, any )` : '1.0'} );
+			return mix( 1.0, shadow, shadowIntensity );` : 'return mix( 1.0, shadow / 20.0, shadowIntensity );'}
 		}
 
 	`;
   THREE.ShaderChunk.shadowmap_pars_fragment = chunk
     .replace(head, head.replace('getShadow(', 'getShadowHard('))
     .replace(vsm, soft + vsm);
+}
+
+/**
+ * The environment map's two shares apart (KNOB.envSat, envGloss): what it gives as diffuse light loses most of its
+ * blue (the shade under a clear sky is a cool grey, B/R about 1.1–1.3 in a photograph, not the zenith's own blue),
+ * and what glossy things mirror of it (glass, car paint: roughness under 0.3) is stronger; rough surfaces as before.
+ */
+function shadeFill(): void {
+  if (KNOB.envSat === 1 && KNOB.envGloss === 1 && KNOB.env === 0.4) return;
+  const chunk = THREE.ShaderChunk.envmap_physical_pars_fragment;
+  const diffuse = 'return PI * envMapColor.rgb * envMapIntensity;', mirror = 'return envMapColor.rgb * envMapIntensity;';
+  if (!chunk.includes(diffuse) || !chunk.includes(mirror)) throw new Error('realLook: three.js envmap_physical_pars_fragment has changed');
+  THREE.ShaderChunk.envmap_physical_pars_fragment = chunk
+    .replace(diffuse, `return PI * mix( vec3( dot( envMapColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ), envMapColor.rgb, ${KNOB.envSat.toFixed(3)} ) * envMapIntensity;`)
+    .replace(mirror, `#ifdef REAL_ENV_GLOSS_KEEP
+				return envMapColor.rgb * envMapIntensity * ${(0.4 / Math.max(KNOB.env, 0.01)).toFixed(3)};
+			#else
+				return envMapColor.rgb * envMapIntensity * mix( ${KNOB.envGloss.toFixed(3)}, 1.0, smoothstep( 0.12, 0.38, roughness ) );
+			#endif`);
+}
+
+/**
+ * Cloud shadows on the ground (ISSUES B274): the small clouds of a clear day pass between the sun and the town, and the
+ * sun's light (directional lights only: the sky light and the lamps as they were) drops under them. A layer of noise
+ * 1200 m up, seen along the sun from each point, drifting with the wind (main.ts moves `CLOUD_SHADE`). `?rcloudsh=0`:
+ * none (a constant in the shader, so no program is compiled for it); in a page `CLOUD_SHADE.on` turns it off for timing.
+ * The uniforms go into three's own lit materials (ShaderLib) by reference (a Float32Array is passed on uncloned), so every
+ * material shares them; a ShaderMaterial that pulls in the lights chunk without them gets zeros, which is no shade.
+ */
+export const CLOUD_SHADE_ON = params.get('rcloudsh') !== '0';
+export const CLOUD_SHADE = {
+  /** x, y: the layer's offset (m); z: 1 / the size of a cloud (m); w: how much of the sun a cloud takes (0 none). */
+  a: new Float32Array([0, 0, 1 / num('rcloudshm', 300), 0]),
+  /** x, z of the sun's direction over its height (to carry a point up to the layer); z: where the noise starts (coverage), w unused. */
+  b: new Float32Array([0, 0, 0.62, 0]),
+  /** Off: the shade to 0 in a page (main.ts writes `a[3]` from this each frame). */
+  on: true,
+  /** How dark under a cloud (?rcloudshk: 0.7 of the sun gone, a thin cumulus), where the noise starts (?rcloudshat, lower more cloud).
+   * (B276 ②: 0.78, 0.56 and 520 m clouds (?rcloudshm) until then: some 23% of the town under a cloud at once, each shadow
+   * a third of a mile across, so a street view was either all sun or all shade and six day shots in sixteen read as an
+   * overcast day. Now about 11% under cloud (0.64, 300 m), a shadow a couple of hundred metres across that passes.) */
+  k: num('rcloudshk', 0.7), at: num('rcloudshat', 0.64),
+};
+function cloudShadows(): void {
+  if (!CLOUD_SHADE_ON) return;
+  const pars = THREE.ShaderChunk.lights_pars_begin, begin = THREE.ShaderChunk.lights_fragment_begin;
+  const at = '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )', line = 'getDirectionalLightInfo( directionalLight, directLight );';
+  if (!begin.includes(at) || !begin.includes(line)) throw new Error('realLook: three.js lights_fragment_begin has changed (cloud shadows)');
+  THREE.ShaderChunk.lights_pars_begin = pars + `
+uniform vec4 uRealCloudA;
+uniform vec4 uRealCloudB;
+float realCloudHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+float realCloudNoise( vec2 p ) {
+	vec2 i = floor( p ), f = fract( p ), u = f * f * ( 3.0 - 2.0 * f );
+	return mix( mix( realCloudHash( i ), realCloudHash( i + vec2( 1.0, 0.0 ) ), u.x ), mix( realCloudHash( i + vec2( 0.0, 1.0 ) ), realCloudHash( i + vec2( 1.0, 1.0 ) ), u.x ), u.y );
+}
+float realCloudShade( vec3 viewPos ) {
+	if ( uRealCloudA.w <= 0.0 ) return 1.0;
+	vec3 w = cameraPosition + viewPos * mat3( viewMatrix );
+	// (Map x, y: the scene's x and -z. Carried along the sun up to the layer 1200 m over the town.)
+	vec2 q = ( vec2( w.x, - w.z ) + uRealCloudB.xy * ( 1200.0 - w.y ) + uRealCloudA.xy ) * uRealCloudA.z;
+	float n = realCloudNoise( q ) * 0.62 + realCloudNoise( q * 2.3 + 5.1 ) * 0.28 + realCloudNoise( q * 5.7 + 1.7 ) * 0.1;
+	return 1.0 - uRealCloudA.w * smoothstep( uRealCloudB.z, uRealCloudB.z + 0.12, n );
+}
+`;
+  THREE.ShaderChunk.lights_fragment_begin = begin.replace(at, `float realCloud = realCloudShade( geometryPosition );\n${at}`)
+    .replace(line, `${line}\n\t\tdirectLight.color *= realCloud;`);
+  for (const k of ['lambert', 'phong', 'standard', 'physical', 'toon'] as const) {
+    const lib = THREE.ShaderLib[k] as { uniforms: Record<string, THREE.IUniform> };
+    lib.uniforms.uRealCloudA = { value: CLOUD_SHADE.a };
+    lib.uniforms.uRealCloudB = { value: CLOUD_SHADE.b };
+  }
 }
 
 /** Every lit surface's base colour: a little saturation out, and a mottle by world position (3 m and 14 m patches). */

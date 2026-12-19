@@ -1,9 +1,18 @@
 import * as THREE from 'three';
 import { canglangBankKind, canglangPads, canglangRubbleAt, canglangUnderLanding, drawRubbleRun, canglangRail } from './canglang';
-import { RAIN } from './weather';
+import { CLOUD, RAIN } from './weather';
+import { FINE_RIPPLE_GLSL, FX, FX_ON, RAIN_RIPPLE_GLSL, WATER_KNOB, WIND } from './waterFx';
+import { PBR } from './shading';
+
+/** The boats' wakes for the water (boats.ts writes them): map x, y, heading, speed; at most WAKE_MAX. */
+export const WAKE_MAX = 8;
+export const WAKES = { value: Array.from({ length: WAKE_MAX }, () => new THREE.Vector4()) };
 import { BuildingStyle, Parapet, type WorldData } from './types';
 import { MeshBuilder, addFlatPolygon, addRibbon, v3, type Surface } from './meshBuilder';
+import { BoxGrid } from './boxGrid';
 import { FACADE_LAYOUT, Facade } from './facadeAtlas';
+import { BUILD_KNOB } from './buildLook';
+import { DECK_LIP } from './surfaceLevels';
 import {
   ARCH_SPRING, BANK_TOP, CUT_WALL, DECK_BASE, DECK_SKIN, DECK_SLAB, MOAT_KERB, MOAT_SLAB, PJ_RISERS, SKIRT, WATER_LEVEL, archUnderside, deckHeight, deckRamp, sampleAt, stoneDeck, type Arch, type BankRun, type Deck, type Terrain,
 } from './terrain';
@@ -92,16 +101,27 @@ function addGardenBank(b: MeshBuilder, r: BankRun): void {
   }
 }
 
+/** The bank's wet foot, its damp band over it, the waterline (B271 ④, ?rbank=0 the old single TINT.damp band). */
+const BANK_WET = new THREE.Color('#79806d'), BANK_DAMP = new THREE.Color('#b4b6a4'), BANK_LINE = new THREE.Color('#3c4035');
+
 /** Rim of a canal: the wall down to below the water, and coping stones along the top. */
 function addBank(b: MeshBuilder, r: BankRun, seed: number, u0: number): void {
   const len = Math.hypot(r.bx - r.ax, r.by - r.ay);
   const u1 = u0 + len / STONE_BAY;
   const facing = v3(r.nx, r.ny);
   const top = r.underDeck ? 0 : BANK_TOP;
-  const damp = WATER_LEVEL + 0.45, foot = WATER_LEVEL - 0.35;
+  const damp = WATER_LEVEL + (FX_ON.bank ? 0.6 : 0.45), foot = WATER_LEVEL - 0.35;
   const A = (y: number, o = 0) => v3(r.ax - r.nx * o, r.ay - r.ny * o, y);
   const B = (y: number, o = 0) => v3(r.bx - r.nx * o, r.by - r.ny * o, y);
-  b.quad(A(foot), B(foot), B(damp), A(damp), TINT.damp, facing, stone(u0, u1, foot, damp, seed));
+  if (FX_ON.bank) {
+    // (B271 ④: the stone wet and green with moss up to a hand or two over the water, fading up into the dry stone, and
+    // a dark line where the water laps (pj_commons_37, 平江河 by 胡厢使桥); the old band was a shade off the wall's.)
+    // (Bands of the one wall face, not a strip laid over it: no flicker between the two on a long view.)
+    const line = WATER_LEVEL + 0.07, mid = WATER_LEVEL + 0.28;
+    b.quad(A(foot), B(foot), B(line), A(line), BANK_LINE, facing, stone(u0, u1, foot, line, seed));
+    b.quad(A(line), B(line), B(mid), A(mid), BANK_WET, facing, stone(u0, u1, line, mid, seed));
+    b.quad(A(mid), B(mid), B(damp), A(damp), BANK_DAMP, facing, stone(u0, u1, mid, damp, seed));
+  } else b.quad(A(foot), B(foot), B(damp), A(damp), TINT.damp, facing, stone(u0, u1, foot, damp, seed));
   b.quad(A(damp), B(damp), B(top), A(top), TINT.wall, facing, stone(u0, u1, damp, top, seed));
   if (r.underDeck) return;
   // Coping stones, chamfered down to the street on the land side.
@@ -112,17 +132,37 @@ function addBank(b: MeshBuilder, r: BankRun, seed: number, u0: number): void {
 /** Box standing on the deck frame at (cx, cy), with its length along (tx, ty). */
 function addBox(
   b: MeshBuilder, cx: number, cy: number, tx: number, ty: number, halfAlong: number, halfAcross: number,
-  y0: number, y1: number, color: THREE.Color, seed: number,
+  y0: number, y1: number, color: THREE.Color, seed: number, plain = false,
 ): void {
   const nx = -ty, ny = tx;
   const P = (a: number, l: number, y: number) => v3(cx + tx * a + nx * l, cy + ty * a + ny * l, y);
   const a = halfAlong, l = halfAcross;
   const ua = (2 * a) / STONE_BAY, ul = (2 * l) / STONE_BAY;
-  b.quad(P(-a, -l, y0), P(a, -l, y0), P(a, -l, y1), P(-a, -l, y1), color, v3(-nx, -ny), stone(0, ua, y0, y1, seed));
-  b.quad(P(a, -l, y0), P(a, l, y0), P(a, l, y1), P(a, -l, y1), color, v3(tx, ty), stone(0, ul, y0, y1, seed));
-  b.quad(P(a, l, y0), P(-a, l, y0), P(-a, l, y1), P(a, l, y1), color, v3(nx, ny), stone(0, ua, y0, y1, seed));
-  b.quad(P(-a, l, y0), P(-a, -l, y0), P(-a, -l, y1), P(-a, l, y1), color, v3(-tx, -ty), stone(0, ul, y0, y1, seed));
-  b.quad(P(-a, -l, y1), P(a, -l, y1), P(a, l, y1), P(-a, l, y1), color, UP, stone(0, ua, 0, 2 * l, seed));
+  const gb = STONE_BAY / GRANITE_BAY_C;
+  const st = (u0: number, u1: number, v0: number, v1: number, sd: number) => (plain ? slabSurface(sd, u0 * gb, u1 * gb, v0, v1) : stone(u0, u1, v0, v1, sd));
+  if (plain) color = slabTint(color);
+  b.quad(P(-a, -l, y0), P(a, -l, y0), P(a, -l, y1), P(-a, -l, y1), color, v3(-nx, -ny), st(0, ua, y0, y1, seed));
+  b.quad(P(a, -l, y0), P(a, l, y0), P(a, l, y1), P(a, -l, y1), color, v3(tx, ty), st(0, ul, y0, y1, seed));
+  b.quad(P(a, l, y0), P(-a, l, y0), P(-a, l, y1), P(a, l, y1), color, v3(nx, ny), st(0, ua, y0, y1, seed));
+  b.quad(P(-a, l, y0), P(-a, -l, y0), P(-a, -l, y1), P(-a, l, y1), color, v3(-tx, -ty), st(0, ul, y0, y1, seed));
+  b.quad(P(-a, -l, y1), P(a, -l, y1), P(a, l, y1), P(-a, l, y1), color, UP, st(0, ua, 0, 2 * l, seed));
+}
+
+/** Arched bridges' posts with a head (B274); `?rpostcap=0` plain boxes as before. */
+const POST_CAP = typeof location === 'undefined' || new URLSearchParams(location.search).get('rpostcap') !== '0';
+/** A post's head on top of it at `y`: a 6 cm collar 2 cm proud all round, then a hipped top rising 9 cm to a ridge point. */
+function addPostCap(b: MeshBuilder, cx: number, cy: number, tx: number, ty: number, ha: number, hl: number, y: number, color: THREE.Color, seed: number): void {
+  addBox(b, cx, cy, tx, ty, ha + 0.02, hl + 0.02, y, y + 0.06, color, seed, true);
+  const nx = -ty, ny = tx, top = y + 0.06, peak = top + 0.09, a = ha + 0.02, l = hl + 0.02, k = 0.25;
+  const P = (pa: number, pl: number, z: number) => v3(cx + tx * pa + nx * pl, cy + ty * pa + ny * pl, z);
+  const c = [P(-a, -l, top), P(a, -l, top), P(a, l, top), P(-a, l, top)];
+  const t = [P(-a * k, -l * k, peak), P(a * k, -l * k, peak), P(a * k, l * k, peak), P(-a * k, l * k, peak)];
+  const slope = (fx: number, fy: number) => v3(fx, fy).add(v3(0, 0, 0.6)).normalize();
+  b.quad(c[0], c[1], t[1], t[0], color, slope(-nx, -ny), slabSurface(seed));
+  b.quad(c[1], c[2], t[2], t[1], color, slope(tx, ty), slabSurface(seed));
+  b.quad(c[2], c[3], t[3], t[2], color, slope(nx, ny), slabSurface(seed));
+  b.quad(c[3], c[0], t[0], t[3], color, slope(-tx, -ty), slabSurface(seed));
+  b.quad(t[0], t[1], t[2], t[3], color, UP, slabSurface(seed));
 }
 
 /** A level footbridge's steps (平江河's lanes, B129): riser height. */
@@ -202,6 +242,16 @@ function timberRailed(d: Deck): boolean {
   return false;
 }
 
+/**
+ * B271 复修（评审第 5 条）: where a road bridge's tarmac goes instead of the bank works' chunks, when set (main.ts): drawn
+ * with the street's own asphalt material (surfaceDetail.ts groundDetail), it darkens, shines and holds puddles in the
+ * rain as the street either side does; in the chunks' stone material it stayed a dry dark band across 人民路 (rain-rmbridge).
+ * ?rdeckwet=0 the old way. The checks (nodeWorld.ts) never set it.
+ */
+let deckTarmac: MeshBuilder | null = null;
+export const DECK_WET = typeof location === 'undefined' || new URLSearchParams(location.search).get('rdeckwet') !== '0';
+export function collectDeckTarmac(b: MeshBuilder | null): void { deckTarmac = DECK_WET ? b : null; }
+
 function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: number): void {
   const L = d.line.length;
   const timber = timberRailed(d);
@@ -273,7 +323,7 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
       b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), PJ_STONE.wall, v3(tx[i] * down, ty[i] * down), stn(-outer / STONE_BAY, outer / STONE_BAY, Math.min(top[i], top[j]), Math.max(top[i], top[j]), seed + 8));
     } else if (road) {
       // Tarmac (the street's lines are painted on by markings.ts).
-      b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.asphalt[d.tone ?? Math.min(d.k, 2)], UP);
+      (deckTarmac ?? b).quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.asphalt[d.tone ?? Math.min(d.k, 2)], UP);
     } else {
       // Paving slabs laid across the deck; a bridge's terrace (d.lift) in the pavements' grey brick.
       if (d.lift) b.quad(P(i, outer, top[i]), P(i, -outer, top[i]), P(j, -outer, top[j]), P(j, outer, top[j]), TINT.paving, UP, {
@@ -335,9 +385,24 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
     // Sloped down to the street (Deck.ends, 修A R93): only a hair (DECK_LIP) stands above the road, closed in the
     // deck's own colour and lit as if facing up, so it reads as road, not a stone kerb or a dark line across the
     // carriageway. Left open, the hair shows the bright ground under the deck as a light line.
-    if (d.ends && d.ends[dir < 0 ? 0 : 1] !== DECK_BASE)
+    // (B272 ⑩, R93 复发: a road bridge whose ends were not sloped (an arched or raised deck, which rampDeckEnds leaves
+    // alone) showed its stone end face across the carriageway, a hard black line in the sun's shade on 人民路. Closed in
+    // the road's tarmac and lit as facing up, as the sloped ends are; ?rdeck=0 as before.)
+    if ((d.ends && d.ends[dir < 0 ? 0 : 1] !== DECK_BASE) || (road && BUILD_KNOB.deck))
       chunkAt(px[i], py[i]).quad(P(i, outer, -0.3), P(i, -outer, -0.3), P(i, -outer, top[i]), P(i, outer, top[i]), road ? TINT.asphalt[d.tone ?? Math.min(d.k, 2)] : TINT.deck, UP);
     else chunkAt(px[i], py[i]).quad(P(i, outer, -0.3), P(i, -outer, -0.3), P(i, -outer, top[i]), P(i, outer, top[i]), T.wall, facing, stn(0, (2 * outer) / STONE_BAY, -0.3, top[i], seed));
+    // (B272 ⑩: the deck's tarmac carried on 0.6 m past its end, a hair under its own top, over the seam where the
+    // street's surface stops short of the bank: 人民路's bridge showed the dark under the deck there as a black line
+    // straight across the carriageway, by day and by night.)
+    // (A ramp from the deck's top at its end down to 4 mm under the street's surface 0.6 m out, going under the road some
+    // 0.45 m out, not a sheet held level a centimetre over the road, which floated over it; laid 3 mm over the road at its
+    // outer edge it still fought the road for depth from 40 m off and left a thin dark line across: B272 评审. Only where the end is
+    // sloped down to the street: a raised deck's end stands over bare ground or a ramp, where a sheet would float.)
+    if (road && BUILD_KNOB.deck && BUILD_KNOB.deckStrip && d.ends && d.ends[dir < 0 ? 0 : 1] !== DECK_BASE) {
+      const ex = tx[i] * dir * 0.6, ey = ty[i] * dir * 0.6, y = top[i], yo = top[i] - DECK_LIP - 0.004;
+      const ax = px[i] - ty[i] * outer, ay = py[i] + tx[i] * outer, bx = px[i] + ty[i] * outer, by = py[i] - tx[i] * outer;
+      (deckTarmac ?? chunkAt(px[i], py[i])).quad(v3(ax, ay, y), v3(bx, by, y), v3(bx + ex, by + ey, yo), v3(ax + ex, ay + ey, yo), TINT.asphalt[d.tone ?? Math.min(d.k, 2)], UP);
+    }
   }
 
   // Parapet ends and posts (望柱); on the moat bridges with lattice, iron lattice between the posts.
@@ -361,6 +426,10 @@ function addDeck(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, seed: 
         sampleAt(d.line, s, tmp);
         const h = deckHeight(d, s) + DECK_SKIN;
         addBox(chunkAt(tmp[0], tmp[1]), tmp[0] - tmp[3] * lat, tmp[1] + tmp[2] * lat, tmp[2], tmp[3], postHalf, (outer - inner) / 2 + 0.03, h - 0.05, h + postHeight, T.parapet, seed + 5);
+        // (B274: an arched stone bridge's 望柱 ends in a head (pj_commons_12, the town's hump bridges): a collar a little
+        // proud of the post and a hipped top over it, not a plain box. Within the post's own column, so it touches
+        // nothing else. ?rpostcap=0 as before.)
+        if (POST_CAP && d.arched && !style) addPostCap(chunkAt(tmp[0], tmp[1]), tmp[0] - tmp[3] * lat, tmp[1] + tmp[2] * lat, tmp[2], tmp[3], postHalf, (outer - inner) / 2 + 0.03, h + postHeight, T.parapet, seed + 5);
         if (d.parapet === Parapet.Lattice && last >= 0) addLattice(chunkAt(tmp[0], tmp[1]), d, last + postHalf, s - postHalf, lat, style!.wall, style!.post - 0.1, tmp2);
         last = s;
       }
@@ -658,11 +727,19 @@ function addTiedArches(chunkAt: (x: number, y: number) => MeshBuilder, d: Deck, 
 }
 
 /**
- * Water surface with a gentle animated ripple in its normals, mirroring the scene (see WaterReflection). Lambert,
- * no highlight (art-style 定稿规则 5, the canal frame's canalWaterMat; ISSUES G11): the shine is the mirror image.
+ * Water surface with a gentle animated ripple in its normals, mirroring the scene (see WaterReflection). Lambert:
+ * the shine is the mirror image, and since 12-19 (ISSUES B271, waterFx.ts) the sun's glint on the fine ripples is
+ * added by hand on the PBR tiers.
  */
+// (B271 ① the colour: a Suzhou canal is a dark green-brown body, (35,44,33) where it mirrors nothing in pj_commons_01,
+// and nearly all of what one sees of it is what it mirrors; the old #3a6563 took the sun's full diffuse light, as a
+// painted floor would, and came out pale khaki, (137,132,117) in base2 day-pj1. Now the body is dark and takes a third
+// of the sun (the light in water is scattered from within it, not off its face), and the mirror follows Schlick's
+// Fresnel from 0.03 head on (?rwater=0: the old 0.22 + 0.78·(1−cos)⁴, × 0.88).)
 function waterMaterial(): THREE.MeshLambertMaterial {
-  const material = new THREE.MeshLambertMaterial({ color: '#3a6563' });
+  const material = new THREE.MeshLambertMaterial({ color: WATER_KNOB.deep });
+  // (B271 复修: the old colour by the switch in the shader, so ?rwater flipped in the page brings it back too.)
+  const oldWater = new THREE.Color('#3a6563');
   const uniforms = {
     uTime: { value: 0 },
     uReflection: { value: null as THREE.Texture | null },
@@ -670,7 +747,16 @@ function waterMaterial(): THREE.MeshLambertMaterial {
     uReflOn: { value: 0 },
     uReflDrawn: { value: new THREE.Vector2(1, 1) },
     uRain: RAIN,
+    uCloud: CLOUD,
+    uFxWater: FX.water, uFxRipple: FX.ripple, uFxGlint: FX.glint, uFxWake: FX.wake, uOldWater: { value: oldWater },
+    uWind: WIND.uniform, uWindRipple: WIND.ripple, uWindZone: WIND.zone,
+    uWakes: WAKES,
   };
+  const glintLine = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  // (Into the sun's and the directional lights' loops only, the last part of the chunk: the point and spot lights'
+  // loops come first and use the same line.)
+  const chunk = THREE.ShaderChunk.lights_fragment_begin, dirAt = chunk.indexOf('#if ( NUM_SUN_LIGHTS > 0 )') >= 0 ? chunk.indexOf('#if ( NUM_SUN_LIGHTS > 0 )') : chunk.indexOf('#if ( NUM_DIR_LIGHTS > 0 )');
+  const glintOn = PBR && dirAt > 0 && chunk.slice(dirAt).includes(glintLine);
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -691,19 +777,40 @@ function waterMaterial(): THREE.MeshLambertMaterial {
         uniform float uReflOn;
         uniform vec2 uReflDrawn;
         uniform float uRain;
+        uniform float uCloud;
+        uniform float uFxWater, uFxRipple, uFxGlint, uFxWake;
+        uniform vec3 uOldWater;
+        uniform vec4 uWind;
+        uniform vec4 uWindRipple;
+        uniform vec2 uWindZone;
+        uniform vec4 uWakes[${WAKE_MAX}];
         varying vec2 vWaterXZ;
         varying vec4 vReflCoord;
-        // Rings spreading where the raindrops land (ISSUES B82): one drop to a 0.9 m cell now and then, at its
-        // own moment; the slope outward through the ring, fading as it widens.
-        vec2 rainRipple(vec2 p, float t) {
-          vec2 g = p / 0.9, id = floor(g), f = fract(g);
-          float h = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453);
-          vec2 d = f - (vec2(fract(h * 7.13), fract(h * 3.71)) * 0.6 + 0.2);
-          float ph = fract(t * 0.8 + h), r = length(d);
-          float ring = (1.0 - smoothstep(0.0, 0.05, abs(r - ph * 0.42))) * (1.0 - ph);
-          return ring * d / max(r, 1e-3);
+        vec3 waterGlint = vec3(0.0);
+        // Rings spreading where the raindrops land (ISSUES B82; waterFx.ts since B271, the puddles have them too).
+        ${RAIN_RIPPLE_GLSL}
+        ${FINE_RIPPLE_GLSL}
+        // A boat's wake (B271 ⑫): behind a boat going at v (m/s), the two arms of a Kelvin wake at 19.5° either side
+        // of its track and a churned strip down the middle (the oar's), fading over some 25 m and as the boat slows.
+        // b: map x, y, heading, speed. Returns the slope in map coordinates.
+        vec2 boatWake(vec2 p, vec4 b, float t) {
+          vec2 fw = vec2(sin(b.z), -cos(b.z)), sd = vec2(-fw.y, fw.x), d = p - b.xy;
+          float a = -dot(d, fw), c = dot(d, sd);
+          if (a < -1.5 || a > 28.0 || abs(c) > 0.36 * max(a, 0.0) + 2.5) return vec2(0.0);
+          float v = clamp(b.w, 0.0, 2.0), fade = (1.0 - smoothstep(4.0, 28.0, a)) * smoothstep(-1.5, 0.5, a) * v;
+          float arm = abs(c) - 0.36 * max(a, 0.0) - 0.4;
+          float armW = 0.35 + 0.06 * max(a, 0.0);
+          float armK = exp(-arm * arm / (armW * armW));
+          // Short crests along the arm, travelling out with it.
+          float crest = sin(a * 5.5 + abs(c) * 3.0 - t * 3.0);
+          vec2 g = sd * sign(c) * armK * crest * 0.22;
+          // The churned water down the track just behind the stern.
+          float churn = exp(-c * c / 0.5) * (1.0 - smoothstep(0.0, 9.0, a));
+          g += vec2(wfNoised(p * 2.7 + t * 0.9).yz) * churn * 0.12;
+          return g * fade;
         }`,
       )
+      .replace('#include <color_fragment>', '#include <color_fragment>\n        diffuseColor.rgb = mix(uOldWater, diffuseColor.rgb, uFxWater);')
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
@@ -713,16 +820,43 @@ function waterMaterial(): THREE.MeshLambertMaterial {
           cos(p.y * 1.1 - uTime * 0.9) * 0.6 + cos(p.x * 0.53 - p.y * 0.39 + uTime * 0.8) * 0.4);
         vec2 drops = uRain > 0.01 ? (rainRipple(p, uTime) + rainRipple(p + 0.43, uTime + 0.37) + rainRipple(p * 1.3 + 2.1, uTime * 1.1)) * uRain : vec2(0.0);
         waterSlope += drops * 3.0;
-        normal = normalize(normal + (viewMatrix * vec4(waterSlope.x * 0.05, 0.0, waterSlope.y * 0.05, 0.0)).xyz);`,
+        // (B271 ②: the fine ripples a breeze raises, in patches, and the boats' wakes; the surface's slope in the
+        // world's x, z. Faded where a pixel covers more than the ripples' size, so the far water doesn't shimmer.)
+        vec2 fineSlope = vec2(0.0);
+        float windZone = 0.0;
+        if (uFxRipple > 0.5 || uFxWake > 0.5) {
+          vec2 mp = vec2(p.x, -p.y);
+          float fpx = fwidth(p.x) + fwidth(p.y);
+          vec2 g = vec2(0.0);
+          if (uFxRipple > 0.5) g += fineRipple(mp, uWind, uWindRipple, uWindZone, uTime, windZone) * ${WATER_KNOB.ripple.toFixed(3)} * (1.0 - smoothstep(0.12, 0.7, fpx));
+          if (uFxWake > 0.5) for (int i = 0; i < ${WAKE_MAX}; i++) if (uWakes[i].w > 0.02) g += boatWake(mp, uWakes[i], uTime);
+          fineSlope = vec2(g.x, -g.y);
+        }
+        normal = normalize(normal + (viewMatrix * vec4(waterSlope.x * 0.05 - fineSlope.x, 0.0, waterSlope.y * 0.05 - fineSlope.y, 0.0)).xyz);`,
       )
+      .replace('#include <lights_fragment_begin>', glintOn ? chunk.slice(0, dirAt) + chunk.slice(dirAt).replaceAll(glintLine, `${glintLine}
+        // (B271 ③: the sun's glint on the ripples, from this light's own colour, so it is shaded where the light is.)
+        waterGlint += directLight.color * pow( max( dot( reflect( - geometryViewDir, geometryNormal ), directLight.direction ), 0.0 ), ${WATER_KNOB.glintPow.toFixed(1)} );`) : '#include <lights_fragment_begin>')
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        // (B271 ①: the water's body takes only a share of the sun's diffuse light.)
+        reflectedLight.directDiffuse *= mix(1.0, ${WATER_KNOB.sunDiffuse.toFixed(3)}, uFxWater);`)
       .replace(
         '#include <opaque_fragment>',
-        `if (uReflOn > 0.5) {
+        `float facing = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+        float fresnel = uFxWater > 0.5 ? ${WATER_KNOB.f0.toFixed(3)} + ${(1 - WATER_KNOB.f0).toFixed(3)} * pow(1.0 - facing, 5.0) : (0.22 + 0.78 * pow(1.0 - facing, 4.0)) * 0.88;
+        if (uReflOn > 0.5) {
           // Mirror image, wobbled by the ripples; stronger at grazing angles (Fresnel).
           // (Drawn into the corner uReflDrawn of its buffer, as the scene is: WaterReflection.setScale.)
           // (The wobble is a third of what it was, B167: 1.2 % of the screen bent the white walls' images into zigzags
           // a hand wide, a saw no canal shows; the ripples still shake it a little.)
-          vec2 ruv = clamp(vReflCoord.xy / vReflCoord.w + waterSlope * 0.004, 0.0, 0.997) * uReflDrawn;
+          vec2 shake = waterSlope * 0.004;
+          // (B271 ②: the fine ripples tilt the face toward and away from the eye, and the images of lit walls and lamps
+          // are drawn out into short upright streaks; mostly up and down on the screen, a little sideways.)
+          if (uFxRipple > 0.5 || uFxWake > 0.5) {
+            vec3 tilt = (viewMatrix * vec4(-fineSlope.x, 0.0, -fineSlope.y, 0.0)).xyz;
+            shake += clamp(vec2(tilt.x * 0.2, tilt.z) * 0.05, vec2(-${(WATER_KNOB.rippleShake * 0.3).toFixed(4)}, -${WATER_KNOB.rippleShake.toFixed(4)}), vec2(${(WATER_KNOB.rippleShake * 0.3).toFixed(4)}, ${WATER_KNOB.rippleShake.toFixed(4)}));
+          }
+          vec2 ruv = clamp(vReflCoord.xy / vReflCoord.w + shake, 0.0, 0.997) * uReflDrawn;
           // Four taps a texel apart (ISSUES B167): the half-size pass has no antialiasing, and one tap showed its
           // stair-stepped edges doubled in size and shaken by the ripples, a jagged saw along every reflected roof.
           vec2 rt = 0.75 / vec2(textureSize(uReflection, 0)), rmax = uReflDrawn - rt * 1.5;
@@ -731,21 +865,25 @@ function waterMaterial(): THREE.MeshLambertMaterial {
             texture2D(uReflection, clamp(ruv + vec2(-rt.x, rt.y), rt * 1.5, rmax)).rgb +
             texture2D(uReflection, clamp(ruv + vec2(rt.x, -rt.y), rt * 1.5, rmax)).rgb +
             texture2D(uReflection, clamp(ruv - rt, rt * 1.5, rmax)).rgb);
-          float facing = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
-          float fresnel = 0.22 + 0.78 * pow(1.0 - facing, 4.0);
-          outgoingLight = mix(outgoingLight, mirrored * 0.92, fresnel * 0.88);
+          // (B271 ①: a canal's water is not clear: what it mirrors comes back a little green and dimmer, as in the photos.)
+          outgoingLight = mix(outgoingLight, mirrored * mix(vec3(0.92), vec3(0.8, 0.9, 0.84), uFxWater), fresnel);
         }
+        // (B271 ③: under a clear sky only; the glint fades as clouds cover the sun, faster than the sun's light does.)
+        if (uFxGlint > 0.5) outgoingLight += waterGlint * ${(WATER_KNOB.glint * 2.5).toFixed(3)} * (1.0 - uCloud) * (1.0 - uCloud) * (0.4 + 0.6 * fresnel);
         // The rings catch a little of the sky.
         outgoingLight += vec3(0.06) * min(1.0, length(drops));
         #include <opaque_fragment>`,
       );
   };
+  material.customProgramCacheKey = () => `water-${glintOn ? 'glint' : 'plain'}`;
   material.userData.uniforms = uniforms;
   return material;
 }
 
 /** How far the reflection pass draws (m). */
 const REFLECTION_FAR = 900;
+/** The water's place among the solid things: after all of them (the others' renderOrder goes up to 3). */
+const WATER_LAST = 10;
 
 /**
  * Planar reflection of the canals: each frame the scene is drawn from the
@@ -778,15 +916,92 @@ export class WaterReflection {
     readonly skip: THREE.Object3D[],
     public scale = 0.5,
   ) {
-    this.target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true });
-    this.target.texture.generateMipmaps = false;
+    this.target = this.makeTarget(0);
     this.uniforms = (water.material as THREE.Material).userData.uniforms;
     this.uniforms.uReflection.value = this.target.texture;
+  }
+
+  private makeTarget(samples: number): THREE.WebGLRenderTarget {
+    // (With samples, ?sharepipes, a trial: a buffer of the picture pass's own make, grade.ts makeTarget, half-float
+    // colour, depth with stencil, as many samples. Chrome on a Mac keeps one Metal pipeline for each program and
+    // target format and only some 96 of them, ISSUES F26: into a buffer of another make every program in the mirror
+    // image is a second pipeline, 46 at the spawn. Not the default: the spawn still uses 117 with it, and no gain
+    // was measured.)
+    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true, ...(samples > 0 ? { samples, stencilBuffer: true, resolveDepthBuffer: false } : {}) });
+    target.texture.generateMipmaps = false;
+    return target;
+  }
+
+  /** ?sharepipes: the picture pass's multisampling (main.ts applyQuality), the mirror image's buffer made the same way, so both draw with the same pipelines (ISSUES F26). */
+  setSamples(samples: number): void {
+    if (this.target.samples === samples) return;
+    const { width, height } = this.target;
+    this.target.dispose();
+    const fresh = this.makeTarget(samples);
+    fresh.setSize(width, height);
+    (this as { target: THREE.WebGLRenderTarget }).target = fresh;
+    this.uniforms.uReflection.value = fresh.texture;
   }
 
   setSize(width: number, height: number): void {
     this.target.setSize(Math.max(1, Math.round(width * this.scale)), Math.max(1, Math.round(height * this.scale)));
   }
+
+  /**
+   * Whether any of the water was on screen in the last few frames of the main view (ISSUES F26). Asked of the graphics
+   * card: the water is drawn last of the solid things (WATER_LAST), so what the houses, the ground and the banks cover
+   * of it fails the depth test, and a query round its draw says whether a single sample of it got through. Most
+   * street views have water ahead (main.ts's look along the view) and none in sight, behind two rows of houses: 54 of
+   * the 68 of 112 test views that drew the mirror image had not a pixel of water, and the whole town was drawn a
+   * second time for it. The answer comes some four frames late, so water coming into view keeps the last mirror image
+   * that long, as it does on the frames between two passes. True until the first answers are in, and whenever they
+   * stop coming. `eye` is the main view's camera; call once a frame.
+   */
+  seen(renderer: THREE.WebGLRenderer, eye: THREE.Camera): boolean {
+    if (!this.cullUnseen) return true;
+    const gl = renderer.getContext() as WebGL2RenderingContext;
+    if (!this.watching) {
+      this.watching = true;
+      const { water } = this, before = water.onBeforeRender, after = water.onAfterRender;
+      water.renderOrder = WATER_LAST;
+      water.onBeforeRender = (r, scene, camera, geometry, material, group) => {
+        before.call(water, r, scene, camera, geometry, material, group);
+        if (camera !== this.eye || this.query || !this.cullUnseen) return;
+        this.query = gl.createQuery();
+        if (!this.query) return;
+        gl.beginQuery(gl.ANY_SAMPLES_PASSED, this.query);
+        this.askedAt = this.frame;
+      };
+      water.onAfterRender = (r, scene, camera, geometry, material, group) => {
+        after.call(water, r, scene, camera, geometry, material, group);
+        if (!this.query) return;
+        gl.endQuery(gl.ANY_SAMPLES_PASSED);
+        this.queries.push(this.query);
+        this.query = null;
+      };
+    }
+    this.eye = eye;
+    this.frame++;
+    while (this.queries.length && gl.getQueryParameter(this.queries[0], gl.QUERY_RESULT_AVAILABLE)) {
+      const query = this.queries.shift()!;
+      this.misses = gl.getQueryParameter(query, gl.QUERY_RESULT) ? 0 : this.misses + 1;
+      gl.deleteQuery(query);
+    }
+    // (The answers are 4 frames behind as Chrome paces the frames, 8 to 13 with its frame limit off; never coming, drawn as before.)
+    if (this.frame < 6 || this.queries.length > 60) return true;
+    // (Out of sight: two answers running with nothing of it drawn, the answers coming some frames late and several
+    // at once; or the water's plane not drawn at all, the view up at the sky.)
+    return this.misses < 2 && this.frame - this.askedAt <= 3;
+  }
+  /** Off (?nowatercull): the mirror image drawn whether or not any water is on screen, as before. */
+  cullUnseen = true;
+  private watching = false;
+  private eye: THREE.Camera | null = null;
+  private query: WebGLQuery | null = null;
+  private readonly queries: WebGLQuery[] = [];
+  private frame = 0;
+  private askedAt = 0;
+  private misses = 0;
 
   /** As ColourGrade.setScale: drawn into that share of the buffer each way, nothing reallocated. */
   setScale(k: number): void {
@@ -1042,7 +1257,25 @@ export const pjBenchSpots: { x: number; y: number; face: number; len: number }[]
  * 平江路's riverside stone, old granite gone grey (ISSUES B234, 一级清单第 4、7 项; pj_pano_南段_2017a, pj_commons_18 _19
  * _21 _29): the low slab rail along the water and the lanes' slab bridges, not the town's near-white parapets.
  */
+/** 平江路's bench seats and canal-mouth slabs drawn as one plain slab each (B274); `?rpjslab=0` in the embankment's ashlar as before. */
+const PJ_SLAB_PLAIN = typeof location === 'undefined' || new URLSearchParams(location.search).get('rpjslab') !== '0';
+/**
+ * The plain slab's surface (B274; B275): the fine-grained granite of the atlas (Facade.Granite, no joints) laid at its
+ * own scale, u along in the granite's bay and v in metres. B274's first take stretched a 19 cm patch from inside one
+ * ashlar block over a 3 m seat, about ten times along: the grain ran in streaks and read as an old wooden bench, and
+ * each seed's patch came in a different tone, so the seats went dark brown and pale beige by turns (评审 12-19).
+ */
+const GRANITE_BAY_C = FACADE_LAYOUT[Facade.Granite].bay;
+const slabSurface = (seed: number, u0 = 0, u1 = 1, v0 = 0, v1 = 1): Surface =>
+  ({ kind: Facade.Granite, seed, uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]] });
+/**
+ * The granite texture is paler than the ashlar's blocks (about 0.87 against 0.72 on average): its faces' tint taken
+ * down by that much, so a plain slab is the same grey as the blocks under it (`?rslabtone`).
+ */
+const SLAB_TONE = Number(typeof location === 'undefined' ? NaN : new URLSearchParams(location.search).get('rslabtone') ?? NaN) || 0.83;
+const slabTint = (c: THREE.Color) => c.clone().multiplyScalar(SLAB_TONE);
 const PJ_STONE = { slab: new THREE.Color('#a9a8a1'), leg: new THREE.Color('#9a9992'), wall: new THREE.Color('#a4a39c'), parapet: new THREE.Color('#adaca5'), damp: new THREE.Color('#7f8476') };
+
 
 /**
  * A long stone bench (石条凳) along a stretch of bank, where the street runs right along the water (平江路, 全景
@@ -1056,18 +1289,28 @@ function addBench(b: MeshBuilder, r: BankRun, seed: number): void {
   if (len < BENCH.gap + 0.6) return;
   const tx = (bx - ax) / len, ty = (by - ay) / len, nx = -ty, ny = tx;
   const base = BANK_TOP - 0.06;
-  const box = (a0: number, a1: number, w: number, z0: number, z1: number, s: number) => {
+  const box = (a0: number, a1: number, w: number, z0: number, z1: number, s: number, seat = false) => {
     const P = (a: number, l: number, z: number) => v3(ax + tx * a + nx * l, ay + ty * a + ny * l, z);
     const uv = stone(a0 / STONE_BAY, a1 / STONE_BAY, z0, z1, s);
-    const c = s % 2 ? PJ_STONE.leg : PJ_STONE.slab;
-    b.quad(P(a0, -w, z0), P(a1, -w, z0), P(a1, -w, z1), P(a0, -w, z1), c, v3(-nx, -ny), uv);
-    b.quad(P(a1, w, z0), P(a0, w, z0), P(a0, w, z1), P(a1, w, z1), c, v3(nx, ny), uv);
-    b.quad(P(a1, -w, z0), P(a1, w, z0), P(a1, w, z1), P(a1, -w, z1), PJ_STONE.leg, v3(tx, ty), uv);
-    b.quad(P(a0, w, z0), P(a0, -w, z0), P(a0, -w, z1), P(a0, w, z1), PJ_STONE.leg, v3(-tx, -ty), uv);
-    b.quad(P(a0, -w, z1), P(a1, -w, z1), P(a1, w, z1), P(a0, w, z1), c, UP, stone(a0 / STONE_BAY, a1 / STONE_BAY, 0, w * 2, s + 1));
+    let c = s % 2 ? PJ_STONE.leg : PJ_STONE.slab;
+    // (B274: the seat is one slab of granite, as pj_commons_12 has it: its long faces and top drawn plain, not in the
+    // embankment's ashlar, whose joints every 0.3–0.6 m and courses cut a 3 m slab into a stack of bricks. The legs keep
+    // the ashlar. ?rpjslab=0 as before.)
+    const slab = PJ_SLAB_PLAIN && seat;
+    // (Drawn in the atlas's jointless granite, slabSurface: the stone's grain and the rain's wetting without joints. A
+    // first try drew the faces with no surface at all, which stayed dry in the rain.)
+    // (B275: the fine granite at its own scale, one seed for the whole bench so its faces agree.)
+    const g0 = a0 / GRANITE_BAY_C, g1 = a1 / GRANITE_BAY_C, one = slab ? slabSurface(seed, g0, g1, z0, z1) : uv;
+    if (slab) c = slabTint(c);
+    b.quad(P(a0, -w, z0), P(a1, -w, z0), P(a1, -w, z1), P(a0, -w, z1), c, v3(-nx, -ny), one);
+    b.quad(P(a1, w, z0), P(a0, w, z0), P(a0, w, z1), P(a1, w, z1), c, v3(nx, ny), one);
+    const end = slab ? slabSurface(seed, 0, (2 * w) / GRANITE_BAY_C, z0, z1) : uv, endC = slab ? c : PJ_STONE.leg;
+    b.quad(P(a1, -w, z0), P(a1, w, z0), P(a1, w, z1), P(a1, -w, z1), endC, v3(tx, ty), end);
+    b.quad(P(a0, w, z0), P(a0, -w, z0), P(a0, -w, z1), P(a0, w, z1), endC, v3(-tx, -ty), end);
+    b.quad(P(a0, -w, z1), P(a1, -w, z1), P(a1, w, z1), P(a0, w, z1), c, UP, slab ? slabSurface(seed, g0, g1, 0, w * 2) : stone(a0 / STONE_BAY, a1 / STONE_BAY, 0, w * 2, s + 1));
   };
   const a0 = BENCH.gap / 2, a1 = len - BENCH.gap / 2;
-  box(a0, a1, BENCH.depth / 2, base + BENCH.top - BENCH.slab, base + BENCH.top, seed * 2);
+  box(a0, a1, BENCH.depth / 2, base + BENCH.top - BENCH.slab, base + BENCH.top, seed * 2, true);
   // The slab laid on short square stone blocks, open between them, the water seen under it (pj_pano_南段_2017a 新桥北_混堂巷,
   // pj_commons_12 _29, pj_pano_新桥_大新桥巷 169°; 判官 12-07 第 4 项, B240: B235's solid dwarf wall read as a wall of
   // blocks). A block at each end (the next bench's against it reads as one) and one between on a long piece.
@@ -1087,7 +1330,7 @@ function addPjWing(b: MeshBuilder, r: BankRun, seed: number): void {
   const len = Math.hypot(bx - ax, by - ay);
   if (len < 0.12) return;
   const tx = (bx - ax) / len, ty = (by - ay) / len, base = BANK_TOP - 0.06;
-  addBox(b, (ax + bx) / 2, (ay + by) / 2, tx, ty, len / 2, PJ_WING.half, base + PJ_WING.top - PJ_WING.slab, base + PJ_WING.top, PJ_STONE.parapet, seed);
+  addBox(b, (ax + bx) / 2, (ay + by) / 2, tx, ty, len / 2, PJ_WING.half, base + PJ_WING.top - PJ_WING.slab, base + PJ_WING.top, PJ_STONE.parapet, seed, PJ_SLAB_PLAIN);
   const n = Math.max(1, Math.round(len / PJ_WING.bay));
   for (let i = 0; i <= n; i++) {
     const a = Math.min(Math.max((len * i) / n, PJ_WING.block / 2), len - PJ_WING.block / 2);
@@ -1301,6 +1544,9 @@ export function addCanalStone(
   bankKind: (x: number, y: number, nx: number, ny: number) => 'landing' | 'rubble' | null = () => null,
 ): BankRail[] {
   const rails: BankRail[] = [];
+  // (The ladders in a grid, ISSUES F25: the first within reach of a piece, of those by it, not of every one in town.)
+  const ladderGrid = new BoxGrid(16);
+  for (const q of ladders) ladderGrid.add(q.x, q.y, q.x, q.y);
   const before = new Map<MeshBuilder, number>();
   const at = (x: number, y: number) => {
     const b = chunkAt(x, y);
@@ -1412,7 +1658,8 @@ export function addCanalStone(
       // Open over a ladder anywhere along the piece, not only near its middle (a 3.6 m piece ran across one, 修A P63):
       // LADDER_GAP either side of the ladder, the rest of a long piece laid as before unless shorter than LADDER_STUB
       // (a stub's two posts stood side by side, like two railings, at the opening).
-      const l = ladders.find((q) => segmentDistance(q.x, q.y, ax, ay, bx, by) < LADDER_OPEN);
+      const l = ladderGrid.within(Math.min(ax, bx) - LADDER_OPEN - 0.5, Math.min(ay, by) - LADDER_OPEN - 0.5, Math.max(ax, bx) + LADDER_OPEN + 0.5, Math.max(ay, by) + LADDER_OPEN + 0.5)
+        .map((id) => ladders[id]).find((q) => segmentDistance(q.x, q.y, ax, ay, bx, by) < LADDER_OPEN);
       if (!l) { lay(t0, t1); continue; }
       const u = ((l.x - r.ax) * (r.bx - r.ax) + (l.y - r.ay) * (r.by - r.ay)) / (len * len), g = LADDER_GAP / len;
       const a = u - g - t0 > LADDER_STUB / len ? u - g : t0, b = t1 - u - g > LADDER_STUB / len ? u + g : t1;
@@ -1486,12 +1733,18 @@ export function addCanalStone(
   const segD = (x: number, y: number, q: { ax: number; ay: number; bx: number; by: number }) => segmentDistance(x, y, q.ax, q.ay, q.bx, q.by);
   // (Not up to a deck's side: the parapet stops PJ_WING_CLEAR off it, as at a bench's end, B241.)
   const deckNear = (x: number, y: number, r: number) => { const g = r * Math.SQRT1_2; return [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r], [g, g], [g, -g], [-g, g], [-g, -g]].some(([dx, dy]) => terrain.deckAt(x + dx, y + dy)); };
+  // The rails so far, then the plan's pieces as they are added, by their place in [...rails, ...plan].
+  const pieceGrid = new BoxGrid(16);
+  for (const q of rails) pieceGrid.add(q.ax, q.ay, q.bx, q.by);
+  let planIn = 0;
   terrain.banks.forEach((r, i) => {
     if (r.underDeck || r.passable) return;
     const len = Math.hypot(r.bx - r.ax, r.by - r.ay);
     const mx = (r.ax + r.bx) / 2 - r.nx * 0.5, my = (r.ay + r.by) / 2 - r.ny * 0.5;
     if (len < 0.1 || ![[r.ax, r.ay], [mx + r.nx * 0.5, my + r.ny * 0.5], [r.bx, r.by]].some(([x, y]) => edged(x, y, r.nx, r.ny))) return;
-    const near = [...rails, ...plan].filter((q) => segD(mx, my, q) < len + 1);
+    // (From a grid of the pieces, ISSUES F25: every rail and bench in town was measured against every bank, 1.4 s.)
+    while (planIn < plan.length) { const q = plan[planIn++]; pieceGrid.add(q.ax, q.ay, q.bx, q.by); }
+    const near = pieceGrid.near(mx, my, len + 1.5).map((id) => (id < rails.length ? rails[id] : plan[id - rails.length])).filter((q) => segD(mx, my, q) < len + 1);
     const n = Math.max(1, Math.ceil(len / 0.1));
     let a = -1;
     for (let k = 0; k <= n; k++) {
@@ -1630,7 +1883,11 @@ export function addBankWorks(
   const riverSteps = addRiverSteps(terrain, (x, y) => houseAt(x, y) && !inGarden(x, y) && !museumAt(x, y) && !clNear(x, y), chunkAt, (world.rowBoats ?? []).flatMap((b) => (b.landing ? [[...b.landing] as [number, number], [...PJ_BAY_STEPS] as [number, number]] : [])));
   // The bank railing opens over each flight of river steps, and where houses stand on the bank, their walls going
   // down into the water (ISSUES R43).
-  const onSteps = (x: number, y: number) => riverSteps.some((p) => Math.hypot(p.x - x, p.y - y) < p.r);
+  // (These tests of a point against a list, asked a few hundred thousand times along the banks, from grids of the
+  // lists: ISSUES F25. Each grid only picks who is measured; the sums are as they were.)
+  const stepGrid = new BoxGrid(16);
+  for (const p of riverSteps) stepGrid.add(p.x - p.r, p.y - p.r, p.x + p.r, p.y + p.r);
+  const onSteps = (x: number, y: number) => stepGrid.near(x, y, 0.5).some((id) => { const p = riverSteps[id]; return Math.hypot(p.x - x, p.y - y) < p.r; });
   const walled = (x: number, y: number) => [[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].some(([dx, dy]) => houseAt(x + dx, y + dy));
   // Ladders up the open banks (ISSUES P42); the railing opens over them too (addCanalStone).
   const ladders = addBankLadders(terrain, (x, y) => houseAt(x, y) || inGarden(x, y) || !station(x, y), riverSteps, detailAt);
@@ -1644,7 +1901,10 @@ export function addBankWorks(
   // were narrowed to 3.6 m the lane's end stood open, and the town's white post railing went up there, not 平江河's stone.)
   // (平江河's banks only, not 干将河's at 平江路's south end: B237 laid benches on the planted kerb by the bridge #918 over
   // its grass, a stack of slabs with green between, 盲看 b237 pj-smouth; the sitters were kept off them already. B239.)
-  const nearPingjiang = (x: number, y: number) => y > PJ_RIVER_SOUTH && pjSegs.some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) < 18);
+  const segGrid = (segs: number[][]) => { const g = new BoxGrid(32); for (const q of segs) g.add(q[0], q[1], q[2], q[3]); return g; };
+  const segsNear = (g: BoxGrid, segs: number[][], x: number, y: number, r: number) => g.near(x, y, r + 0.5).some((id) => { const q = segs[id]; return segmentDistance(x, y, q[0], q[1], q[2], q[3]) < r; });
+  const pjSegGrid = segGrid(pjSegs);
+  const nearPingjiang = (x: number, y: number) => y > PJ_RIVER_SOUTH && segsNear(pjSegGrid, pjSegs, x, y, 18);
   // (Nor a railing where a wall stands on the far bank across from it, the houses' backs on the water.)
   const pjWalls: number[][] = [];
   const sw = world.streetWalls ?? [];
@@ -1652,19 +1912,21 @@ export function addBankWorks(
     const mx = (sw[i] + sw[i + 2]) / 2, my = (sw[i + 1] + sw[i + 3]) / 2;
     if (my > -55 && my < 900 && pjSegs.some(([ax, ay, bx, by]) => Math.hypot((ax + bx) / 2 - mx, (ay + by) / 2 - my) < 40)) pjWalls.push(sw.slice(i, i + 4));
   }
-  const onWall = (x: number, y: number) => pjWalls.some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) < 1.0);
+  const pjWallGrid = segGrid(pjWalls);
+  const onWall = (x: number, y: number) => segsNear(pjWallGrid, pjWalls, x, y, 1.0);
   // (Within 25 m of 平江路 the bank's bench or railing runs on up to each bridge's side: B237, invariants.mjs 水边没栏没凳.)
   // (干将河's too, by the bridge #918: there the railing, not a bench, runs on to the bridge, B239.)
   // (Not 干将河's: there a grass strip's raised kerb runs along the water and is the edge; B239's railing up to the bridge
   // #918 stood a metre behind it, two barriers with the grass between, 盲看 b239 pj-smouth, B240.)
-  const pjZone = (x: number, y: number) => y > PJ_RIVER_SOUTH && pjSegs.some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) < 25);
+  const pjZone = (x: number, y: number) => y > PJ_RIVER_SOUTH && segsNear(pjSegGrid, pjSegs, x, y, 25);
   // Where a grass strip with its kerb lines the water near 平江路, no railing on the bank behind it (B240).
   // (Any of its corners near the street, not only its first: the long strips along 干将河 start well off; and the strip a
   // metre or so in from the bank's line counts, its kerb is then the edge with only the coping before it: b240 7 places
   // of railing and kerb side by side along 干将河, invariants.mjs 同侧并排两道栏.)
   const pjAll: number[][] = [];
   for (const r of world.roads) if (r.n === pj) for (let i = 0; i + 3 < r.p.length; i += 2) pjAll.push(r.p.slice(i, i + 4));
-  const pjNear = (x: number, y: number) => pjAll.some(([ax, ay, bx, by]) => segmentDistance(x, y, ax, ay, bx, by) < 25);
+  const pjAllGrid = segGrid(pjAll);
+  const pjNear = (x: number, y: number) => segsNear(pjAllGrid, pjAll, x, y, 25);
   const grass = world.green.filter((g) => g.k === 0 && g.p.some((v, i) => i % 2 === 0 && pjAll.some(([ax, ay]) => Math.abs(v - ax) < 40 && Math.abs(g.p[i + 1] - ay) < 40))).map((g) => g.p);
   const grassIn = (x: number, y: number) => grass.some((p) => inRing(p, x, y));
   const kerbed = (x: number, y: number) => y < PJ_RIVER_SOUTH && pjNear(x, y) && [[0, 0], [1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2], [0.85, 0.85], [-0.85, 0.85], [0.85, -0.85], [-0.85, -0.85]].some(([dx, dy]) => grass.some((p) => inRing(p, x + dx, y + dy)));

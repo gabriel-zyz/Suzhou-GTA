@@ -14,10 +14,12 @@ import { WET } from '../world/weather';
 const MAX = 96;
 const REACH = 110;
 /** The pool's size on the road: across, and how far ahead of the nose. */
-const WIDE = 4.2;
-const LONG = 15;
+// (B276 ④: 4.2 m by 15 until then, the beams still half bright where they met the quad's sides, so the pool ended in
+// straight hard edges, a lit box on the road, dusk-sq; the quad is wider and the light gone well inside every edge.)
+const WIDE = 6.4;
+const LONG = 17;
 /** The red glow behind: across (a car's), how far back (m). */
-const TAIL_WIDE = 2.6, TAIL_LONG = 3.2;
+const TAIL_WIDE = 2.2, TAIL_LONG = 2.4;
 /** A lamp's streak on a wet road: how long toward the camera, how wide (m). */
 const STREAK_L = 7, STREAK_W = 0.5;
 const TAIL_RED = new THREE.Color('#ff2a12');
@@ -29,7 +31,9 @@ function tailTexture(): THREE.DataTexture {
   for (let j = 0; j < H; j++) {
     for (let i = 0; i < W; i++) {
       const x = Math.abs((i + 0.5) / W - 0.5) * 2, t = (j + 0.5) / H;
-      const v = Math.round(255 * (1 - THREE.MathUtils.smoothstep(x, 0.35, 1)) * THREE.MathUtils.smoothstep(t, 0, 0.12) * (1 - t) ** 1.6);
+      // (B276 ④: an oval, soft on every side, fading in behind the bumper rather than starting at full there.)
+      const r = Math.hypot(x, (t - 0.3) / 0.7);
+      const v = Math.round(255 * (1 - THREE.MathUtils.smoothstep(r, 0.15, 1)) * THREE.MathUtils.smoothstep(t, 0, 0.3));
       data.set([v, v, v, 255], (j * W + i) * 4);
     }
   }
@@ -88,14 +92,13 @@ function beamTexture(): THREE.DataTexture {
     const d = ((j + 0.5) / H) * LONG;
     for (let i = 0; i < W; i++) {
       const x = ((i + 0.5) / W - 0.5) * WIDE;
-      const sigma = 0.3 + d * 0.14;
+      // (B276 ④: one soft oval from the two beams, as low beams light the road seen from above: the two lobes close to
+      // the car merged by 5 m, brightest 3–7 m out, fading slowly, gone well short of the far end and of the sides.)
+      const sigma = 0.35 + d * 0.11;
       let lobes = 0;
-      for (const c of [-0.62, 0.62]) lobes += Math.exp(-((x - c * (1 + d * 0.02)) ** 2) / (2 * sigma * sigma));
-      // Dark right under the nose (the lamps aim down the road), brightest 2–6 m out, falling off
-      // with the distance (the light spreads over more road), gone by the end.
-      const along = THREE.MathUtils.smoothstep(d, 0.3, 2.4) * (1 - THREE.MathUtils.smoothstep(d, 4, LONG)) / (1 + d * 0.12);
-      // The beam's soft edge either side.
-      const edge = 1 - THREE.MathUtils.smoothstep(Math.abs(x), 0.5 + d * 0.06, 1.2 + d * 0.11);
+      for (const c of [-0.6, 0.6]) lobes += Math.exp(-((x - c) ** 2) / (2 * sigma * sigma));
+      const along = THREE.MathUtils.smoothstep(d, 0.4, 3.2) * (1 - THREE.MathUtils.smoothstep(d, 5, LONG * 0.92)) / (1 + d * 0.1);
+      const edge = 1 - THREE.MathUtils.smoothstep(Math.abs(x), 0.55 + d * 0.1, WIDE * 0.48);
       const v = lobes * along * edge;
       raw[j * W + i] = v;
       peak = Math.max(peak, v);
@@ -182,7 +185,7 @@ export class Headlights {
     // Backward: the quad's +z turned round.
     this.local.makeRotationY(Math.PI).scale(this.sc.set(width, 1, 1)).setPosition(0, 0.05, -tail + 0.1);
     this.tails.setMatrixAt(this.tailCount, this.m.multiplyMatrices(frame, this.local));
-    this.tails.setColorAt(this.tailCount++, this.c.copy(TAIL_RED).multiplyScalar((0.07 + 0.16 * brake) * fade));
+    this.tails.setColorAt(this.tailCount++, this.c.copy(TAIL_RED).multiplyScalar((0.03 + 0.08 * brake) * fade));
     const wet = WET.value * fade;
     if (wet > 0.03) for (const s of [-1, 1]) this.streak(frame, s * 0.62 * width, -tail, TAIL_RED, (0.16 + 0.3 * brake) * wet);
   }
@@ -198,9 +201,9 @@ export class Headlights {
     if (d > REACH) return;
     this.local.makeScale(width, 1, 1).setPosition(0, 0.05, nose - 0.1);
     this.mesh.setMatrixAt(this.count, this.m.multiplyMatrices(frame, this.local));
-    const k = power * 0.24 * NIGHT.value * (1 - THREE.MathUtils.smoothstep(d, REACH * 0.7, REACH));
+    const k = power * 0.2 * NIGHT.value * (1 - THREE.MathUtils.smoothstep(d, REACH * 0.7, REACH));
     this.mesh.setColorAt(this.count++, this.c.setScalar(k));
-    const wet = WET.value * k / 0.24;
+    const wet = WET.value * k / 0.2;
     if (wet > 0.03) for (const s of width < 0.6 ? [0] : [-1, 1]) this.streak(frame, s * 0.62 * width, nose, HEAD_WHITE, 0.35 * wet);
   }
 

@@ -2,6 +2,7 @@ import { NIGHT_MULLIONS, REAL_GLAZING, REAL_LAYERS, WOOD_LATTICE } from './realL
 import { REAL_LAUNDRY } from './laundry';
 import * as THREE from 'three';
 import { releaseCanvasAfterUpload } from './meshBuilder';
+import { BUILD_KNOB } from './buildLook';
 
 /**
  * Procedurally painted facade atlas: a grid of tiles, one "bay" wide and one
@@ -455,6 +456,20 @@ function streetWear(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng
 function drips(g: Ctx, x: number, y: number, w: number, len: number, rng: Rng, alpha = 0.16): void {
   for (let i = 0; i < 3; i++) {
     const sx = x + rng() * w, sw = 2 + rng() * 5, sl = len * (0.45 + rng() * 0.55), a = alpha * (0.5 + rng() * 0.5);
+    if (BUILD_KNOB.plaster) {
+      // (B272: soft-edged, a column at a time thinning to the sides, and fading in under the sill, not a hard bar.)
+      for (let k = -2; k <= Math.ceil(sw) + 2; k++) {
+        const across = 1 - Math.abs((k - sw / 2) / (sw / 2 + 2)), ak = a * Math.max(0, across) ** 1.5, lk = sl * (0.7 + 0.3 * Math.max(0, across));
+        if (ak <= 0.004) continue;
+        const grad = g.createLinearGradient(0, y, 0, y + lk);
+        grad.addColorStop(0, 'rgba(60,58,52,0)');
+        grad.addColorStop(0.12, `rgba(60,58,52,${ak})`);
+        grad.addColorStop(1, 'rgba(60,58,52,0)');
+        g.fillStyle = grad;
+        g.fillRect(sx + k, y, 1, lk);
+      }
+      continue;
+    }
     const grad = g.createLinearGradient(0, y, 0, y + sl);
     grad.addColorStop(0, `rgba(60,58,52,${a})`);
     grad.addColorStop(1, 'rgba(60,58,52,0)');
@@ -471,12 +486,19 @@ function plaster(g: Ctx, x: number, y: number, w: number, h: number, rng: Rng, d
   const streaks = Math.floor(2 + dirt * 8);
   for (let i = 0; i < streaks; i++) {
     const sx = x + rng() * w, sw = 4 + rng() * 22, sh = h * (0.2 + rng() * 0.6);
+    // (B272: not since; see below. The rng still drawn, so every other cell keeps its own dice.)
+    if (BUILD_KNOB.plaster) continue;
     const grad = g.createLinearGradient(0, y, 0, y + sh);
     grad.addColorStop(0, `rgba(70,72,70,${0.05 + dirt * 0.14})`);
     grad.addColorStop(1, 'rgba(70,72,70,0)');
     g.fillStyle = grad;
     g.fillRect(sx, y, sw, sh);
   }
+  // (B272, structure 0.3: every storey's cell drew its streaks from its own top edge down and its damp at its own
+  // foot, so each storey line was a hard horizontal seam with a row of hard-edged grey bars hanging from it, half way
+  // up every white wall. The dirt is the shader's now, by metres down from the eaves and up from the ground, unbroken
+  // (buildings.ts streaks and foot, realWalls.ts rwDirt). ?rplaster=0 as before.)
+  if (BUILD_KNOB.plaster) return;
   const damp = g.createLinearGradient(0, y + h, 0, y + h - h * 0.35);
   damp.addColorStop(0, `rgba(88,96,84,${0.06 + dirt * 0.16})`);
   damp.addColorStop(1, 'rgba(88,96,84,0)');
@@ -1611,7 +1633,7 @@ const PAINTERS: Record<number, Painter> = {
   [Row.Stone]: (g, x, y, v, rng) => {
     // 条石驳岸: courses of granite blocks. Every course has a joint at the tile
     // edges, so randomly mixed variants still line up.
-    g.fillStyle = '#6a675f';
+    g.fillStyle = BUILD_KNOB.paveWear ? '#4a4842' : '#6a675f';
     g.fillRect(x, y, S, S);
     relief(x, y, S, S, 0.74);
     const courses = 3, ch = S / courses;
@@ -1622,7 +1644,8 @@ const PAINTERS: Record<number, Painter> = {
       joints.push(S);
       for (let b = 0; b + 1 < joints.length; b++) {
         const bx0 = x + joints[b] + 2, bx1 = x + joints[b + 1] - 2;
-        const shade = 168 + rng() * 34 - v * 5;
+        // (B272 ⑤: one batch of stone, the blocks close in colour, pj_commons_12 / _07: ?rpavetone, 1 as before.)
+        const shade = 185 + (rng() * 34 - 17) * BUILD_KNOB.paveTone - v * 5;
         g.fillStyle = `rgb(${shade | 0},${(shade - 4) | 0},${(shade - 12) | 0})`;
         g.fillRect(bx0, cy + 2, bx1 - bx0, ch - 4);
         relief(bx0, cy + 2, bx1 - bx0, ch - 4, RELIEF.wall + 0.03 * (rng() - 0.5));
@@ -1645,12 +1668,12 @@ const PAINTERS: Record<number, Painter> = {
   [Row.Paving]: (g, x, y, v, rng) => {
     // 青石板: blue-grey slabs laid across the deck, polished in the middle by feet. The middle row
     // is two half slabs, so the joints break as in a laid course (the stone streets use it too).
-    g.fillStyle = '#4f5254';
+    g.fillStyle = BUILD_KNOB.paveWear ? '#33363a' : '#4f5254';
     g.fillRect(x, y, S, S);
     relief(x, y, S, S, RELIEF.joint);
     const rows = 3, rh = S / rows;
     for (let r = 0; r < rows; r++) {
-      const shade = 118 + rng() * 34 + v * 3;
+      const shade = 135 + (rng() * 34 - 17) * BUILD_KNOB.paveTone + v * 3;
       g.fillStyle = `rgb(${(shade - 6) | 0},${shade | 0},${(shade + 5) | 0})`;
       g.fillRect(x + 2, y + r * rh + 2, S - 4, rh - 4);
       relief(x + 2, y + r * rh + 2, S - 4, rh - 4, RELIEF.ground - 0.02 * rng());
@@ -1658,7 +1681,7 @@ const PAINTERS: Record<number, Painter> = {
         g.fillStyle = '#4f5254';
         g.fillRect(x + S / 2 - 2, y + r * rh + 2, 4, rh - 4);
         relief(x + S / 2 - 2, y + r * rh + 2, 4, rh - 4, RELIEF.joint);
-        const other = 118 + rng() * 34 + v * 3;
+        const other = 135 + (rng() * 34 - 17) * BUILD_KNOB.paveTone + v * 3;
         g.fillStyle = `rgb(${(other - 6) | 0},${other | 0},${(other + 5) | 0})`;
         g.fillRect(x + S / 2 + 2, y + r * rh + 2, S / 2 - 4, rh - 4);
       }
@@ -1687,14 +1710,15 @@ const PAINTERS: Record<number, Painter> = {
 Object.assign(PAINTERS, {
   [Row.Sidewalk]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
     // Granite paving (花岗岩): two courses of 60 x 30 cm slabs across the tile, staggered, in greys.
-    g.fillStyle = '#5e5f5b';
+    // (B272 ⑤: the joints dark with the dirt in them, so the slabs read by their joints and not by their shades.)
+    g.fillStyle = BUILD_KNOB.paveWear ? '#3a3b38' : '#5e5f5b';
     g.fillRect(x, y, S, S);
     relief(x, y, S, S, RELIEF.joint);
     const courses = 4, ch = S / courses;
     for (let c = 0; c < courses; c++) {
       const off = c % 2 ? S / 4 : 0;
       for (let bx = -off; bx < S; bx += S / 2) {
-        const tone = 150 + rng() * 34 - (v === 2 ? 14 : 0);
+        const tone = 167 + (rng() * 34 - 17) * BUILD_KNOB.paveTone - (v === 2 ? 14 : 0);
         const warm = v === 1 ? 6 : 0;
         g.fillStyle = `rgb(${(tone + warm) | 0},${(tone + warm / 2) | 0},${(tone - 4) | 0})`;
         g.fillRect(x + bx + 2, y + c * ch + 2, S / 2 - 4, ch - 4);
@@ -1741,16 +1765,70 @@ Object.assign(PAINTERS, {
     if (v === 1 || v === 3) {
       // Remains of whitewash.
       for (let i = 0; i < 4; i++) {
-        g.fillStyle = `rgba(235,232,224,${0.35 + rng() * 0.4})`;
-        g.fillRect(x + rng() * S * 0.8, y + rng() * S * 0.7, 30 + rng() * 80, 20 + rng() * 70);
+        const fillA = 0.35 + rng() * 0.4;
+        const fill = `rgba(235,232,224,${fillA})`;
+        const px = x + rng() * S * 0.8, py = y + rng() * S * 0.7, pw = 30 + rng() * 80, ph = 20 + rng() * 70;
+        if (!BUILD_KNOB.plaster) {
+          g.fillStyle = fill;
+          g.fillRect(px, py, pw, ph);
+          continue;
+        }
+        // (B272, materials 1.6 ⑤: a patch of old whitewash with a ragged edge, a cluster of blobs inside the old box,
+        // clipped to the cell; the boxes read as a stack of falling blocks on the gables.)
+        g.save(); g.beginPath(); g.rect(x, y, S, S); g.clip();
+        // A ragged outline: 22 points round the box's middle, each radius wandering from the last; then chips of the
+        // brick showing through inside it (the lime gone in flakes), and a few flakes left outside.
+        // (B276 ⑪: it was one crisp sheet of near-white (235,232,224) at up to 0.75 with grey chips in it, a white
+        // cartoon sticker on the grey brick, day-lane2. Now old lime gone grey-buff, thin (0.22–0.45), its edge blurred
+        // over a couple of centimetres with a fainter wash round it where it has worn to a film, and the brick's own
+        // colour through the flakes.)
+        const cx = px + pw / 2, cy = py + ph / 2;
+        const ring: number[] = [];
+        let rr = 0.75;
+        for (let k = 0; k < 22; k++) {
+          rr = Math.min(1.1, Math.max(0.45, rr + (rng() - 0.5) * 0.35));
+          ring.push(rr);
+        }
+        const outline = (grow: number) => {
+          g.beginPath();
+          for (let k = 0; k < 22; k++) {
+            const a = (k / 22) * Math.PI * 2;
+            const qx = cx + Math.cos(a) * pw * 0.5 * ring[k] * grow, qy = cy + Math.sin(a) * ph * 0.5 * ring[k] * grow;
+            if (k) g.lineTo(qx, qy); else g.moveTo(qx, qy);
+          }
+          g.closePath();
+        };
+        // (From the old patch's own die, so the dice after it fall as before.)
+        const lime = 0.22 + ((fillA - 0.35) / 0.4) * 0.23;
+        g.filter = 'blur(4px)';
+        g.fillStyle = `rgba(196,192,181,${(lime * 0.45).toFixed(3)})`;
+        outline(1.25); g.fill();
+        g.filter = 'blur(1.5px)';
+        g.fillStyle = `rgba(201,197,186,${lime.toFixed(3)})`;
+        outline(1); g.fill();
+        g.filter = 'none';
+        for (let k = 0; k < 7; k++) {
+          const shade = 78 + rng() * 26;
+          g.fillStyle = `rgba(${shade | 0},${(shade + 2) | 0},${(shade + 6) | 0},0.55)`;
+          const fx = px + pw * (0.2 + 0.6 * rng()), fy = py + ph * (0.2 + 0.6 * rng()), fw = 3 + rng() * 9, fh = 2 + rng() * 6;
+          g.beginPath();
+          g.moveTo(fx, fy); g.lineTo(fx + fw, fy + rng() * 2); g.lineTo(fx + fw * (0.6 + 0.4 * rng()), fy + fh); g.lineTo(fx - rng() * 2, fy + fh * 0.8);
+          g.closePath(); g.fill();
+        }
+        g.fillStyle = `rgba(201,197,186,${(lime * 0.8).toFixed(3)})`;
+        for (let k = 0; k < 5; k++) g.fillRect(cx + (rng() - 0.5) * pw * 1.3, cy + (rng() - 0.5) * ph * 1.3, 2 + rng() * 5, 2 + rng() * 3);
+        g.restore();
       }
     }
     if (v === 2) latticeWindow(g, x + 96, y + 74, 64, 70, rng, 'grid');
-    const damp = g.createLinearGradient(0, y + S, 0, y + S * 0.6);
-    damp.addColorStop(0, 'rgba(60,70,55,0.28)');
-    damp.addColorStop(1, 'rgba(60,70,55,0)');
-    g.fillStyle = damp;
-    g.fillRect(x, y + S * 0.6, S, S * 0.4);
+    // (B272: no damp at every storey's foot; the shader's foot is at the ground. ?rplaster=0 as before.)
+    if (!BUILD_KNOB.plaster) {
+      const damp = g.createLinearGradient(0, y + S, 0, y + S * 0.6);
+      damp.addColorStop(0, 'rgba(60,70,55,0.28)');
+      damp.addColorStop(1, 'rgba(60,70,55,0)');
+      g.fillStyle = damp;
+      g.fillRect(x, y + S * 0.6, S, S * 0.4);
+    }
     speckle(g, x, y, S, S, rng, 0.12, 500);
   },
   [Row.TimberUpper]: (g: Ctx, x: number, y: number, v: number, rng: Rng) => {
@@ -1955,16 +2033,21 @@ Object.assign(PAINTERS, {
       // (?real=1, world/realLook.ts, ISSUES B192: as a photograph has a granite square. The joints a hair's width and
       // hardly darker than the stone, no bevel line; each slab its own tone, some a good deal darker or warmer; the
       // stone's own cloudy grain; stains that run across the joints.)
-      g.fillStyle = '#a59d90';
+      // (B272 评审: with the paving's tones damped to 0.35 and the shader's broad dirt over them, 观前街 read as one sheet
+      // of terrazzo; gq_commons_08 shows grey slabs a little apart in tone with their joints plain to see. The joints
+      // now a darker grey, 0.9 px each side (a pixel 4.7 mm of the 1.2 m tile: under a centimetre; ?rpavewear=0 as before), the
+      // slabs' tones by their own knob, BUILD_KNOB.granTone.)
+      const gj = BUILD_KNOB.paveWear ? 0.9 : 0.6, gk = BUILD_KNOB.paveWear ? BUILD_KNOB.granTone : BUILD_KNOB.paveTone;
+      g.fillStyle = BUILD_KNOB.paveWear ? '#776f64' : '#a59d90';
       g.fillRect(x, y, S, S);
       relief(x, y, S, S, RELIEF.joint);
       const n = 2, t = S / n;
       for (let i = 0; i < n; i++) {
         for (let j = 0; j < n; j++) {
-          const tone = 178 + (rng() - 0.5) * 26 - (v === 2 ? 8 : 0) - (rng() < 0.2 ? 14 : 0), warm = rng() * 8;
+          const tone = 178 + (rng() - 0.5) * 26 * gk - (v === 2 ? 8 : 0) - (rng() < 0.2 ? 14 * gk : 0), warm = rng() * 8 * gk;
           g.fillStyle = `rgb(${(tone + 4 + warm * 0.5) | 0},${(tone - 2) | 0},${(tone - 12 - warm) | 0})`;
-          g.fillRect(x + i * t + 0.6, y + j * t + 0.6, t - 1.2, t - 1.2);
-          relief(x + i * t + 0.6, y + j * t + 0.6, t - 1.2, t - 1.2, RELIEF.ground - 0.02 * rng());
+          g.fillRect(x + i * t + gj, y + j * t + gj, t - 2 * gj, t - 2 * gj);
+          relief(x + i * t + gj, y + j * t + gj, t - 2 * gj, t - 2 * gj, RELIEF.ground - 0.02 * rng());
           // Clouds in the stone: a few soft lighter and darker patches a third of a slab across.
           for (let k = 0; k < 7; k++) {
             const cx = x + i * t + rng() * t, cy = y + j * t + rng() * t, r = t * (0.12 + rng() * 0.22);

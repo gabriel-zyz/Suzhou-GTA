@@ -138,5 +138,33 @@ export class RainCover {
           if (t > out[j * N + i]) out[j * N + i] = t;
         }
     this.texture.needsUpdate = true;
+    this.version++;
+  }
+
+  /** Counts the rebuilds of the map (rain.ts EaveDrips builds its drips again on a new one). */
+  version = 0;
+
+  /**
+   * Where the eaves let the rain drip off (B271 ⑩): each eave cell (covered by the eaves' reach, not under a roof
+   * itself and not under a bridge or gateway), as map x, y at its middle pushed a quarter metre out from the roof,
+   * and the roof's height there; every other such cell. Flat triples.
+   */
+  eaveEdges(): number[] {
+    const out: number[] = [];
+    const { x: x0, y: y0 } = this.origin;
+    for (let j = 1; j < N - 1; j++)
+      for (let i = 1; i < N - 1; i++) {
+        const at = j * N + i;
+        if (this.roofs[at] > OPEN || this.data[at] <= OPEN || this.data[at] > EAVE_H + 0.01 || ((i + j) & 1)) continue;
+        // The roof next to it (the nearest of the four sides), and away from it.
+        let dx = 0, dy = 0, h = OPEN;
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const r = this.roofs[(j + dj) * N + i + di];
+          if (r > h) { h = r; dx = -di; dy = -dj; }
+        }
+        if (h <= OPEN) continue;
+        out.push(x0 + (i + 0.5 + dx * 0.25) * CELL, y0 + (j + 0.5 + dy * 0.25) * CELL, h);
+      }
+    return out;
   }
 }

@@ -46,13 +46,17 @@ import { asphaltHalf, narrowLane } from '../src/world/surfaceLevels.ts';
 import { parkedOn } from './lib/parkedClear.mjs';
 import { streetWater } from './lib/waterOffStreets.mjs';
 import { checkGardenModels } from './lib/gardenModels.mjs';
+import { bareFloor, vergeIssues } from './lib/vergeChecks.mjs';
 
 const args = process.argv.slice(2), JSON_OUT = args.includes('--json'), ALL = args.includes('--all'), OLD_WALLS = args.includes('--old-walls');
 /** --geo=id,…: only these coordinate checks (geoChecks.ts), no invariants or self-test — a landmark check alone in
  *  a minute or two instead of the whole set's 11–15 (B248 写手报的拖慢). check.mjs passes it when --only names nothing else. */
 const GEO_ONLY = args.find((a) => a.startsWith('--geo='))?.slice(6).split(',').filter(Boolean);
 /** --data=<file>: another compact map than public/data's (an earlier round's, to tell what a change brought). */
-const DATA = args.find((a) => a.startsWith('--data='))?.slice(7) ?? 'public/data/suzhou-mini.json';
+const DATA = args.find((a) => a.startsWith('--data='))?.slice(7) ?? process.env.MAP ?? 'public/data/suzhou-mini.json';
+/** --bare-floor: also print where the floor shows just outside a pavement's back or a lane's edge (vergeChecks.mjs bareFloor;
+ *  print only until the whole map is made with vergeFill, when the main thread makes it a rule: ISSUES 沿街不留裸地). */
+const BARE_FLOOR = args.includes('--bare-floor');
 const PATCH = 3;
 const KNOWN_FILE = 'scripts/known-spots.json';
 /** A house over the water: more than this share of its footprint, and WET_AREA m² of it at least (check 5). */
@@ -86,6 +90,8 @@ globalThis.addEventListener ??= () => {};
 globalThis.removeEventListener ??= () => {};
 globalThis.innerWidth ??= 1280; globalThis.innerHeight ??= 720; globalThis.devicePixelRatio ??= 1;
 
+/** laneClutter.ts's door test and door stretches (B273), loaded with the game's modules. */
+let clutterInDoor, doorStretches;
 const t0 = performance.now();
 const quiet = console.info, quietLog = console.log;
 console.info = () => {};
@@ -99,6 +105,7 @@ try {
   const { RoadClass, RoadStandard, TREE_STRIDE } = await vite.ssrLoadModule('/src/world/types.ts');
   const { Paving } = await vite.ssrLoadModule('/src/world/surfaceLevels.ts');
   const { walkWidth } = await vite.ssrLoadModule('/src/world/pavements.ts');
+  ({ clutterInDoor, doorStretches } = await vite.ssrLoadModule('/src/world/laneClutter.ts'));
   const data = JSON.parse(readFileSync(DATA, 'utf8'));
   // (The 填空屋 as written, before buildNodeWorld appends them to the buildings: check 5's houses on buildings.)
   const nOsm = data.buildings.length, infill = data.infill.slice();
@@ -213,6 +220,19 @@ async function selfTest(g, { geoChecks, carRoadIntoPaved, carEdge, gatedWalk }, 
       lines.push(`树 ${at(t[k], t[k + 1])} 旁 0.5 m 放一辆电动车（车尾穿树干）：停着的车压着东西 ${hit ? '报' : '没报'}`);
     }
   }
+  // B273: a thing put against a lane's wall in the middle of a door stretch is found by 巷子杂物挡门.
+  {
+    const it0 = g.clutter?.items?.[0];
+    if (!it0) fails.push('没有巷子杂物来放自测的门口（B273）');
+    else {
+      const b = world.buildings[it0.building], n = b.p.length / 2, j = (it0.edge + 1) % n;
+      const len = Math.hypot(b.p[j * 2] - b.p[it0.edge * 2], b.p[j * 2 + 1] - b.p[it0.edge * 2 + 1]);
+      const [d0, d1] = doorStretches(len, it0.front)[0];
+      const why = clutterInDoor(world, g.shops, { ...it0, at: (d0 + d1) / 2 });
+      if (!why) fails.push(`巷子杂物挡门 没报放在门口正中的东西 ${at(it0.x, it0.y)}`);
+      lines.push(`巷子杂物 ${at(it0.x, it0.y)} 挪到第一扇门的正中：巷子杂物挡门 ${why ? '报' : '没报'}`);
+    }
+  }
   // 修C (R95): a made-up pond 3 m across on a 小马路's pavement, away from any bridge, is found by 路面在水里.
   {
     const pt = [0, 0, 0, 0];
@@ -324,6 +344,42 @@ function bridgeHeads(world, pavements, carriagewayAt, add) {
   }
 }
 
+/**
+ * Check 1 at every bridge's ends (B272 ⑩, R93 复发): a carriageway carries on onto a deck with no step standing across it.
+ * Every deck, level or arched, raised or lifted (surface-heights' 平桥桥头 only measured the level ones, and 人民路's
+ * bridge end came back as a dark line across the road): where the ground 0.6 m out past a deck's end is a carriageway
+ * (carriagewayAt), walk its middle line from there 2 m into the deck (half its length at most) every 0.1 m; heightAt
+ * jumping more than DECK_STEP between two points is a face standing up across the road, one spot per deck end.
+ * A level deck's end (sloped to the street, Terrain.rampDeckEnds) blocks; an arched, raised or lifted deck's is only
+ * printed (`note`): none of those is sloped to the street, 201 ends on 12-19's map stood 5–7 cm over the carriageway
+ * (HEAD the same), which the main thread is to decide on (ramp them or list them), 待办 ⑤. What this cannot see is a
+ * seam in the drawing (the street's surface stopping short of the deck, 人民路 12-19): the heights there are whole.
+ */
+function deckSteps(terrain, carriagewayAt, add, note) {
+  const DECK_STEP = 0.03;
+  for (const d of terrain.decks) {
+    const pts = d.line.pts, n = pts.length / 2, L = d.line.length;
+    if (n < 2) continue;
+    for (const k of [0, 1]) {
+      const [ex, ey] = k ? [pts[n * 2 - 2], pts[n * 2 - 1]] : [pts[0], pts[1]];
+      const [qx, qy] = k ? [pts[n * 2 - 4], pts[n * 2 - 3]] : [pts[2], pts[3]];
+      const len = Math.hypot(ex - qx, ey - qy) || 1, tx = (ex - qx) / len, ty = (ey - qy) / len;
+      const ox = ex + tx * 0.6, oy = ey + ty * 0.6;
+      if (terrain.deckAt(ox, oy) || terrain.inWater(ox, oy) || !carriagewayAt(ox, oy, 0)) continue;
+      let prev = terrain.heightAt(ox, oy), worst = 0;
+      for (let u = 0.5; u >= -Math.min(2, L / 2); u -= 0.1) {
+        const h = terrain.heightAt(ex + tx * u, ey + ty * u);
+        worst = Math.max(worst, Math.abs(h - prev));
+        prev = h;
+      }
+      if (worst <= DECK_STEP) continue;
+      const what = `桥头${d.arched ? '（拱桥）' : d.rise ? '（高桥）' : d.lift ? '（抬高）' : ''}和车行道之间一道 ${(worst * 100).toFixed(0)} cm 的坎`;
+      if (d.arched || d.rise || d.lift) note('车行道上有坎（拱桥高桥，只打印）', ex, ey, what);
+      else add('车行道上有坎', ex, ey, what);
+    }
+  }
+}
+
 async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkWidth, nOsm, infill, thingAt, gatedWalk }) {
   const { world, graph, terrain, belts, pavements, solids } = g;
   const roadName = (e) => (e && world.roads[e.road]?.n >= 0 ? world.names[world.roads[e.road].n] : '无名路');
@@ -380,6 +436,12 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
     if (f.hug) continue;
     const key = `${f.kind}|${Math.round(f.cx / 2)},${Math.round(f.cy / 2)}`;
     if (!seen.has(key)) { seen.add(key); add('车行道上有东西', f.cx, f.cy, `${f.kind}伸进${roadName(f.e)}画出来的沥青 ${f.need.toFixed(2)} m`); }
+  }
+
+  // (B273: nor a thing along a lane's wall, laneClutter.ts, in a doorway or against a shop's wall: clutterInDoor.)
+  for (const it of g.clutter?.items ?? []) {
+    const why = clutterInDoor(world, g.shops, it);
+    if (why) add('巷子杂物挡门', it.x, it.y, `墙边的东西${why}`);
   }
 
   // (修C, ISSUES V47: nor a parked car, e-bike or bike through a tree's trunk, a pole, a lamp or a fixture anywhere, its
@@ -469,6 +531,7 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
     }
   }
   bridgeHeads(world, pavements, carriagewayAt, add);
+  deckSteps(terrain, carriagewayAt, add, (cat, x, y, what) => notes.push({ cat, x, y, at: `(${Math.round(x)},${Math.round(y)})`, what }));
 
   // ----- 5. no house standing in the water: a building's footprint over a river, canal, moat or pond (terrain.inWater) -----
   // (A house on the bank may put its back wall on the water's edge, as the old town's canal-side houses do, and a
@@ -1078,6 +1141,11 @@ async function run(g, geo, { RoadClass, RoadStandard, TREE_STRIDE, Paving, walkW
       hit(label, v[i], v[i + 1], v[i + 3] === 0);
     }
   }
+
+  // ----- 1, 3, 5, 7 for the street edges' cover (沿街不留裸地, WorldData.verges; none on a map without it): not on water, a
+  // carriageway, a bridge, a pavement or a lane's surface, no tree in the middle of its paved way (lib/vergeChecks.mjs) -----
+  for (const s of vergeIssues(world, { paveAt: (x, y) => pavements.contains(x, y) })) add(s.cat, s.x, s.y, s.what);
+  if (BARE_FLOOR) for (const s of bareFloor(world, { paveAt: (x, y) => pavements.contains(x, y) })) notes.push({ cat: '人行道后沿、巷面外沿露底板（只打印）', x: s.x, y: s.y, at: `(${Math.round(s.x)},${Math.round(s.y)})`, what: `沿街 ${s.len} m` });
 
   // ----- 10. the Blender garden models (拙政园, 狮子林; 园林修一批, ISSUES B216): what stands over water reaches down into
   // it, no rock sliver or loose bit, no wall-coloured face pitched as a roof (scripts/lib/gardenModels.mjs) -----

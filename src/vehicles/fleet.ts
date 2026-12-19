@@ -1467,6 +1467,15 @@ export class Fleet {
   }
 
   /** Every vehicle sliding after a knock, as a body that can hit people (crowd.ts, ragdoll.ts). */
+  /** The cars and buses standing on their wheels within r of (x, y), for the contact shadows under them (carShadow.ts, ISSUES B271). */
+  bodies(x: number, y: number, r: number, fn: (x: number, y: number, z: number, heading: number, hw: number, hl: number) => void): void {
+    this.forEachNear(x, y, r, (v) => {
+      if (v.knocked || v.overturned || (v.type !== VehicleType.Car && v.type !== VehicleType.Bus)) return;
+      const [hw, hl] = sizeOf(v);
+      fn(v.x, v.y, v.z, v.heading, hw, hl);
+    });
+  }
+
   movers(out: Mover[]): void {
     for (const [v, s] of this.shoved) {
       if (Math.hypot(s.vx, s.vy) < 0.8) continue;

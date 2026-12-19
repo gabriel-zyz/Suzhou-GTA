@@ -3,6 +3,7 @@ import { LAMPS, NIGHT, SKY_HORIZON, SKY_TOP, WINDOWS } from './night';
 import { FOG, MIST, RAIN } from './weather';
 import type { WorldData } from './types';
 import { releaseAfterUpload } from './meshBuilder';
+import { polarCell, splitMesh } from './splitMesh';
 import { floatAttributes, gltfLoader } from './beisiModel';
 
 // Beyond the old town: the towers of Suzhou Industrial Park round Jinji Lake (金鸡湖) with the Gate
@@ -970,23 +971,28 @@ function outskirts(
       }
     }
   };
-  const inRing = (r: number[], x: number, y: number) => {
-    let inside = false;
-    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
-      const yi = r[i + 1], yj = r[j + 1];
-      if (yi > y !== yj > y && x < ((r[j] - r[i]) * (y - yi)) / (yj - yi) + r[i]) inside = !inside;
-    }
-    return inside;
-  };
   const markPoly = (r: number[]) => {
     let ax = Infinity, ay = Infinity, bx = -Infinity, by = -Infinity;
     for (let i = 0; i + 1 < r.length; i += 2) {
       ax = Math.min(ax, r[i]); bx = Math.max(bx, r[i]); ay = Math.min(ay, r[i + 1]); by = Math.max(by, r[i + 1]);
     }
-    for (let i = Math.max(0, ci(ax)); i <= Math.min(cols - 1, ci(bx)); i++) {
-      for (let j = Math.max(0, cj(ay)); j <= Math.min(rows - 1, cj(by)); j++) {
-        const x = x0 + (i + 0.5) * CELL, y = y0 + (j + 0.5) * CELL;
-        if (inRing(r, x, y)) taken[j * cols + i] |= 1;
+    // A row of cells at a time (ISSUES F25): where the ring's edges cross the row, worked out once for the row by
+    // inRing's own sum, then each cell inside when an odd number of them lie east of it: what inRing answers for the
+    // cell, without walking the whole ring again for every cell (3.9 s of the loading, the moat's and the parks' rings).
+    const cross: number[] = [];
+    for (let j = Math.max(0, cj(ay)); j <= Math.min(rows - 1, cj(by)); j++) {
+      const y = y0 + (j + 0.5) * CELL;
+      cross.length = 0;
+      for (let i = 0, k = r.length - 2; i < r.length; k = i, i += 2) {
+        const yi = r[i + 1], yj = r[k + 1];
+        if (yi > y !== yj > y) cross.push(((r[k] - r[i]) * (y - yi)) / (yj - yi) + r[i]);
+      }
+      if (!cross.length) continue;
+      for (let i = Math.max(0, ci(ax)); i <= Math.min(cols - 1, ci(bx)); i++) {
+        const x = x0 + (i + 0.5) * CELL;
+        let inside = false;
+        for (let c = 0; c < cross.length; c++) if (x < cross[c]) inside = !inside;
+        if (inside) taken[j * cols + i] |= 1;
       }
     }
     markLine([...r, r[0], r[1]], 2);
@@ -1768,6 +1774,9 @@ export function buildSkyline(world: WorldData, haze: THREE.Color, park: SkylineD
   ground.name = 'skyline-ground';
   ground.matrixAutoUpdate = false;
   group.add(ground);
+  // (A wedge of the ring at a time, ISSUES F24: as one mesh all round the town its million triangles were drawn every
+  // frame, the three quarters behind and beside the camera among them.)
+  for (const whole of [mesh, ground]) splitMesh(whole, polarCell(16, [2600, 5200]));
   if (lampHeads.length) group.add(parkLamps(lampHeads));
   // The Gate's own name, for the checks and the regression shots (ISSUES B6).
   const marker = new THREE.Object3D();
